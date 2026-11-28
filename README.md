@@ -4,11 +4,12 @@ Sigil の Webブラウザのリポジトリです。
 
 ## 位置づけ
 
-Sigil 本体のロードマップ（ADR 0005）の長期目標 G9・段階 P7「Webブラウザ」にあたります。目標は次の3点です。
+Sigil 本体のロードマップ（ADR 0005）の長期目標 G9・段階 P7「Webブラウザ」にあたります。目標は次の4点です。
 
 - HTML・CSS の表示
 - JavaScript の実行
 - Sigil の WebAssembly 出力の実行
+- WebMCP（Web Model Context Protocol）への対応
 
 現在は計画段階で、実装は P7 の段になってから始まります。
 
