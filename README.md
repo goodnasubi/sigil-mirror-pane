@@ -11,7 +11,12 @@ Sigil 本体のロードマップ（ADR 0005）の長期目標 G9・段階 P7「
 - Sigil の WebAssembly 出力の実行
 - WebMCP（Web Model Context Protocol）への対応
 
-現在は計画段階で、実装は P7 の段になってから始まります。
+## 現在の段階と次の一歩
+
+- **段階**: 計画のみ。実装はまだありません。範囲を決める ADR も未起草です（Sigil 本体の `docs/roadmap/index.html` の記載）。
+- **着手の前提**: ADR 0005 は、P7 を P2（UI の記述モデルと WebAssembly / JavaScript 出力）ができた後に始めるとしています。OS には依存せず、P3〜P6 と並行して進められます。
+- **次の一歩**: P2 の進み具合を見ながら、Kagami の範囲（HTML・CSS・JavaScript・WebAssembly・WebMCP のどこまでを最初に作るか）を決める ADR を Sigil 本体の側で起草します。この ADR が決まるまで、このリポジトリに実装は入れません。
+- **未決**: 最初に対応する範囲、描画の土台、JavaScript 実行環境の方式は、いずれも未決です。
 
 ## 名前の由来
 
