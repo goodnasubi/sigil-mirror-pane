@@ -111,11 +111,11 @@ URL 欄に HTTPS URL を入力し、Enter または「HTTPSで開く」で表示
 
 「戻る」は検査済みの最終 URL と本文を使い、再取得せず先頭から再配置する。
 履歴は閲覧器のメモリ内に直近32件まで保持し、ローカル文書を開くと破棄する。
-文書処理には現在の本文だけを渡す。Cookie や永続状態は持たず、JS は実行しない。
+文書処理には現在の本文だけを渡す。Cookie や永続状態は持たず、JS は既定で無効。
 
 ## 段3a　隔離した JS 実行の核
 
-閲覧画面には未接続。Linux x86-64 で段1の依存に加え、Debian の
+Linux x86-64 で段1の依存に加え、Debian の
 `libduktape207` を使う。Codex Cloud で 2.7.0-2+b2 の共有ライブラリを読み込み、
 `Duktape.version` が 20700 であることを確認した。配布物の
 `/usr/share/doc/libduktape207/copyright` では本体は Expat（MIT）、
@@ -125,7 +125,7 @@ Debian IoT Maintainers が保守する [duktape パッケージ](https://tracker
 異なる ABI への自動切替はしない。
 
 - 閲覧器は段2の検査を通した文書を `javascript.Page(document, sources)` に渡す。
-  `sources` は閲覧器が取得・検査した外部 JS のバイト列を script の src 出現順に並べる。
+  `sources` は閲覧器が取得・検査した外部 JS のバイト列を下記の対象 script の src 出現順に並べる。
   核は取得を行わず、不足・余分なソースを拒否する。文書と JS 合計はそれぞれ 64 KiB まで。
 - 初期値は 0。`allow()` 後の `click()` だけが子を起動する。`reload()` と
   `navigate(...)` は許可と表示値を破棄する。失敗時も許可を取り消し、
@@ -141,3 +141,39 @@ Debian IoT Maintainers が保守する [duktape パッケージ](https://tracker
 
 固定試験は `python3 -B -m unittest -v test_javascript`。
 段1・段2を含む全件は上記の仮想画面のコマンドで実行する。
+
+## 段3b　閲覧画面でのカウンター操作
+
+`button#add` と `span#count` を持つ文書では、この組を専用欄の「+」と数値で表示する。
+初期値は 0。「この文書の JS を許可」を選び「+」を押すと、次の例では 1 になる。
+
+```html
+<button id="add">+</button><span id="count">0</span>
+<script>
+var count = document.getElementById("count");
+document.getElementById("add").onclick = function () {
+    count.textContent = String(Number(count.textContent) + 1);
+};
+</script>
+```
+
+チェックを外すと 0 に戻る。「再読込」、リンク移動、「戻る」、別文書の読み込みでも
+許可と値を破棄する。無効のまま「+」を押しても 0。実行失敗時には理由を表示し、
+許可を取り消す。許可は保存しない。画面では埋め込みだけに対応し、外部 JS を
+取得しない。対象の外部 script があればソース不足で実行を拒否する。
+
+### script の収集契約
+
+- `type` は省略、空、`text/javascript`、`application/javascript` のみ。
+  前後の HTML 空白を除き、大文字小文字を区別しない。パラメーター付き、
+  `module`、`application/json`、`application/ld+json` などは収集・評価せず、
+  外部ソースも消費しない。段2の混在コンテンツ検査は維持する。
+- `src` なしは埋め込み。値なし・空・空白だけの `src` は本文も含め無視し、
+  その他の `src` は出現順に外部ソースを1件ずつ消費する。
+- `textarea` と `template` 内の script は収集しない。
+  HTML の `<script src="a"/>` は開始タグであり、直後の
+  `<script>…</script>` は最初の終了タグまで外部要素の本文となり実行しない。
+  その後の独立した script は収集する。完全な HTML 構文回復は対象外。
+
+固定試験は `test_javascript.py` と `test_viewer.py`。画面試験には上記の字体と
+X ディスプレイが必要。段3b は Debian 13 の CPython 3.13.5 と Xvfb でも確認した。

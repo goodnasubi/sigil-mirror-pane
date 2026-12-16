@@ -19,15 +19,15 @@ class ViewerError(Exception):
     """閲覧器で表示する理由。"""
 
 
-def layout(document: bytes, width: int, zoom: int = 100, *, links=None) -> list[dict]:
-    return _process(document, width, zoom, links, False)
+def layout(document: bytes, width: int, zoom: int = 100, *, links=None, controls=None) -> list[dict]:
+    return _process(document, width, zoom, links, False, controls)
 
 
 def check_https_document(document: bytes) -> None:
     _process(document, 1, 100, None, True)
 
 
-def _process(document, width, zoom, links, check_https):
+def _process(document, width, zoom, links, check_https, controls=None):
     if len(document) > MAX_BYTES:
         raise ViewerError("入力が64 KiBを超えています")
     if not (type(width) is int and 1 <= width <= 16384
@@ -54,7 +54,9 @@ def _process(document, width, zoom, links, check_https):
             6: "混在コンテンツを遮断しました",
             5: "入力が64 KiBを超えています",
         }.get(worker.returncode, "文書処理を中止しました"))
-    rows, targets = json.loads(worker.stdout)
+    rows, targets, counter = json.loads(worker.stdout)
+    if controls is not None:
+        controls[:] = ["counter"] if counter else []
     if links is None:
         for row in rows:
             row.pop("links", None)
@@ -123,6 +125,8 @@ def check_resource(value, *, css=False, candidates=False):
 
 
 class Document(HTMLParser):
+    CDATA_CONTENT_ELEMENTS = ("script", "style", "textarea")
+
     def __init__(self, https=False):
         self.https = https
         super().__init__()
@@ -132,6 +136,17 @@ class Document(HTMLParser):
         self.link = None
         self.current = None
         self.raw = None
+        self.templates = 0
+        self.counter = self.button = False
+        self.control = None
+
+    def handle_startendtag(self, tag, attrs):
+        if tag == "script":
+            # HTML の script は /> でも終了タグまで生テキスト。
+            self.handle_starttag(tag, attrs)
+            self.set_cdata_mode(tag)
+        else:
+            super().handle_startendtag(tag, attrs)
 
     def handle_starttag(self, tag, attrs):
         if self.https:
@@ -146,6 +161,16 @@ class Document(HTMLParser):
                       or (name == "data" and tag == "object")
                       or (name == "href" and tag not in ("a", "area"))):
                     check_resource(value)
+        if tag == "template":
+            self.templates += 1
+        if not self.templates:
+            element = (tag, dict(attrs).get("id"))
+            if element == ("button", "add"):
+                self.button = True
+                self.control = tag
+            elif element == ("span", "count"):
+                self.counter = True
+                self.control = tag
         if tag in TAGS:
             self.current = []
             self.blocks.append((tag, self.current))
@@ -159,6 +184,10 @@ class Document(HTMLParser):
             self.raw = tag
 
     def handle_endtag(self, tag):
+        if tag == "template" and self.templates:
+            self.templates -= 1
+        if tag == self.control:
+            self.control = None
         if tag in TAGS:
             self.current = None
         elif tag == "a":
@@ -179,7 +208,7 @@ class Document(HTMLParser):
                         if match:
                             self.colors[tag] = match[1]
         elif self.raw is None and self.current is not None:
-            self.current.append((data, self.link))
+            self.current.append((data, self.link, self.control))
 
     def lines(self, width, zoom):
         y = 0
@@ -187,7 +216,9 @@ class Document(HTMLParser):
             # 空白を畳んだ後も各セルとリンク番号を対応させる。
             text, links = [], []
             space = False
-            for data, link in parts:
+            for data, link, control in parts:
+                if control and self.counter and self.button:
+                    continue
                 for char in data:
                     if char.isspace():
                         space = True
@@ -245,7 +276,8 @@ def main():
             return 5
         doc.feed(data.decode("utf-8"))
         doc.close()
-        output = ([], []) if check_https else (list(doc.lines(width, zoom)), doc.targets)
+        output = ([], [], False) if check_https else (
+            list(doc.lines(width, zoom)), doc.targets, doc.counter and doc.button)
         sys.stdout.buffer.write(json.dumps(output).encode())
         return 0
     except MixedContent:
