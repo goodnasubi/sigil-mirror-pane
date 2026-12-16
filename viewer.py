@@ -1,4 +1,4 @@
-"""Kagami 段3b。文書の解釈と配置は kagami.layout に委ねる。"""
+"""Kagami 段4b。文書の解釈と配置は kagami.layout に委ねる。"""
 
 import os
 import stat
@@ -9,6 +9,7 @@ import tkinter as tk
 from tkinter import filedialog, font, ttk
 from urllib.parse import urljoin
 
+import wasm
 from fetch import fetch
 from javascript import Page
 from kagami import DISABLED, HOST, MAX_BYTES, ViewerError, layout
@@ -75,6 +76,8 @@ class Viewer:
         self.reload_button.pack(side="left")
         self.reload_button.state(["disabled"])
         self.page = None
+        self.wasm_page = None
+        self.form = None
         self.controls = []
         self.panel = ttk.Frame(root, padding=(6, 2))
         self.permission = tk.BooleanVar(root)
@@ -108,7 +111,52 @@ class Viewer:
         if font.Font(root, family=HOST[2], size=-16).actual("family") != HOST[2]:
             self.error(f"{HOST[2]} unavailable / 指定字体を利用できません", disable=True)
 
+    def clear_wasm(self):
+        if self.wasm_page:
+            self.wasm_page.reload()
+        if self.form:
+            self.form.destroy()
+            self.form = None
+            self.fields.clear()
+            self.results.clear()
+
+    def show_form(self, result):
+        self.form = ttk.Frame(self.root, padding=(8, 4))
+        self.form.pack(before=self.canvas, fill="x")
+        self.form.columnconfigure(1, weight=1)
+        self.fields = {}
+        self.results = {}
+        for row, (key, title) in enumerate((("name", "名前"), ("age", "年齢"))):
+            ttk.Label(self.form, text=title).grid(row=row, column=0, sticky="w")
+            field = ttk.Entry(self.form, exportselection=False)
+            field.grid(row=row, column=1, sticky="ew", padx=8, pady=2)
+            self.fields[key] = field
+        self.send = ttk.Button(self.form, text="送信", command=self.send_wasm)
+        self.send.grid(row=0, column=2, rowspan=2)
+        for row, key in enumerate(("#out", "#n"), 2):
+            ttk.Label(self.form, text=key).grid(row=row, column=0, sticky="w")
+            label = ttk.Label(self.form, width=1, font=(HOST[2], -18))
+            label.grid(row=row, column=1, sticky="ew", padx=8)
+            self.results[key] = label
+        self.show_result(result)
+        self.fields["name"].focus_set()
+
+    def show_result(self, result):
+        for label, value in zip(self.results.values(), result):
+            label.configure(text=value)
+
+    def send_wasm(self):
+        try:
+            for name, field in self.fields.items():
+                self.wasm_page.input(name, field.get())
+            self.show_result(self.wasm_page.submit())
+        except ViewerError as exc:
+            self.clear_wasm()
+            self.script_error(exc)
+
     def reset_page(self):
+        self.clear_wasm()
+        self.wasm_page = None
         self.permission.set(False)
         self.page = None
         self.count.configure(text="0")
@@ -117,6 +165,16 @@ class Viewer:
 
     def change_permission(self):
         self.message.pack_forget()
+        if self.wasm_page:
+            if not self.permission.get():
+                self.clear_wasm()
+                return
+            try:
+                self.wasm_page.allow()
+                self.show_form(self.wasm_page.start())
+            except ViewerError as exc:
+                self.script_error(f"Wasm 起動失敗（{exc}）")
+            return
         if self.permission.get():
             try:
                 self.page.allow()
@@ -152,6 +210,8 @@ class Viewer:
 
     def destroy(self, event):
         if event.widget is self.root:
+            if self.wasm_page:
+                self.wasm_page.reload()
             self.close_folder()
 
     def close_folder(self):
@@ -277,11 +337,21 @@ class Viewer:
         except ViewerError as exc:
             self.error(str(exc), disable=str(exc) == DISABLED)
             return
-        self.message.pack_forget()
         self.reload_button.state(["!disabled"])
-        if self.controls and self.page is None:
-            self.page = Page(self.data)
-            self.panel.pack(before=self.canvas, fill="x")
+        if self.page is None and self.wasm_page is None:
+            self.message.pack_forget()
+            if self.url and "wasm" in self.controls:
+                self.wasm_page = wasm.Page(self.url, document=self.data)
+                self.toggle.configure(text=f"この文書の JS / Wasm を許可（{self.url}）")
+                self.add.pack_forget()
+                self.count.pack_forget()
+                self.panel.pack(before=self.canvas, fill="x")
+            elif "counter" in self.controls:
+                self.page = Page(self.data)
+                self.toggle.configure(text="この文書の JS を許可")
+                self.add.pack(side="left", padx=8)
+                self.count.pack(side="left")
+                self.panel.pack(before=self.canvas, fill="x")
         height = 0
         if self.rows:
             last = self.rows[-1]

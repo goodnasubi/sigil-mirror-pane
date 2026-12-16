@@ -14,8 +14,9 @@ import time
 from urllib.parse import urljoin
 
 import fetch
-from kagami import DISABLED, MAX_BYTES, ViewerError, check_https_document
+from kagami import DISABLED, MAX_BYTES, P2_SCRIPT, ViewerError, check_https_document
 
+INPUT_BYTES = 4096
 JS = 256 * 1024
 WASM = 1024 * 1024
 TOTAL = 1536 * 1024
@@ -38,7 +39,8 @@ def _remaining(deadline, reason="実行時間上限 2 秒"):
 
 
 class Page:
-    def __init__(self, url, transport):
+    def __init__(self, url, transport=None, *, document=None):
+        self.displayed = (url, document) if document is not None else None
         self.url = url
         self.transport = transport
         self.child = None
@@ -57,11 +59,14 @@ class Page:
     def navigate(self, url):
         self.reload()
         self.url = url
+        self.displayed = None
 
     def back(self, url):
         self.navigate(url)
 
     def allow(self):
+        if self.transport is None and self.displayed is None:
+            raise ViewerError("表示中文書なし")
         self.allowed = True
 
     def _get(self, url, limit, name, body=None):
@@ -71,22 +76,7 @@ class Page:
         limit = min(limit, self.left)
         deadline = time.monotonic() + self.wait
         reason = "取得時間上限 10 秒"
-        ctx = multiprocessing.get_context("fork")
-        reader, writer = ctx.Pipe(False)
-        with reader, writer:
-            worker = ctx.Process(target=_receive, args=(
-                writer, self.transport, url, body, limit))
-            worker.start()
-            writer.close()
-            try:
-                if not reader.poll(_remaining(deadline, reason)):
-                    raise ViewerError(reason)
-                response = reader.recv_bytes(limit + 3)
-            except EOFError:
-                raise ViewerError(name + " 取得失敗") from None
-            finally:
-                worker.kill()
-                worker.join()
+        response = self._transfer(url, body, limit, deadline, reason, name)
         self.wait = _remaining(deadline, reason)
         status, data = int.from_bytes(response[:2], "big"), response[2:]
         self.left -= len(data)
@@ -102,6 +92,38 @@ class Page:
             raise ViewerError("未対応の応答")
         return dict(status=status, text=data.decode())
 
+    def _transfer(self, url, body, limit, deadline, reason, name):
+        if self.transport is None:
+            # 実通信は段2と同じく空の環境・独立した Python で行う。
+            payload = json.dumps([url, None if body is None else body.hex()]).encode()
+            try:
+                return subprocess.run(
+                    [sys.executable, "-I", "-S", str(Path(fetch.__file__).resolve()),
+                     str(limit), "resource"], input=payload, capture_output=True,
+                    env={}, cwd="/", timeout=_remaining(deadline, reason), check=True,
+                ).stdout
+            except subprocess.TimeoutExpired:
+                raise ViewerError(reason) from None
+            except subprocess.CalledProcessError:
+                raise ViewerError(name + " HTTPS 取得失敗") from None
+
+        ctx = multiprocessing.get_context("fork")
+        reader, writer = ctx.Pipe(False)
+        with reader, writer:
+            worker = ctx.Process(target=_receive, args=(
+                writer, self.transport, url, body, limit))
+            worker.start()
+            writer.close()
+            try:
+                if not reader.poll(_remaining(deadline, reason)):
+                    raise ViewerError(reason)
+                return reader.recv_bytes(limit + 3)
+            except EOFError:
+                raise ViewerError(name + " 取得失敗") from None
+            finally:
+                worker.kill()
+                worker.join()
+
     def _start(self):
         if sys.platform != "linux":
             raise ViewerError(DISABLED)
@@ -109,8 +131,10 @@ class Page:
         self.origin = fetch.validate(self.url).netloc
         document = self._get(self.url, MAX_BYTES, "文書 64 KiB")
         deadline = time.monotonic() + EXECUTION
+        if self.displayed is not None and (self.url, document) != self.displayed:
+            raise ViewerError("文書が変わりました。再読込して再許可してください")
         check_https_document(document)
-        if b'<script type="module" src="./boot.mjs"></script>' not in document:
+        if (P2_SCRIPT + "</script>").encode() not in document:
             raise ViewerError("P2 起動要素なし")
         remaining = _remaining(deadline)
         boot = self._get(urljoin(self.url, "boot.mjs"), JS, "JS 256 KiB")
@@ -202,6 +226,12 @@ class Page:
         return self._run()
 
     def input(self, field, value):
+        if not self.allowed:
+            return None
+        if (field not in ("name", "age") or not isinstance(value, str)
+                or len(value) > INPUT_BYTES or len(value.encode()) > INPUT_BYTES):
+            self.reload()
+            raise ViewerError("入力欄または入力長が不正です（上限 4096 バイト）")
         return self._run(dict(id=field, value=value))
 
     def submit(self):

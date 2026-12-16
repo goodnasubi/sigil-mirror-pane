@@ -181,7 +181,7 @@ X ディスプレイが必要。段3b は Debian 13 の CPython 3.13.5 と Xvfb 
 ## 段4a　隔離した Wasm 起動の核
 
 [Issue #13](https://github.com/goodnasubi/sigil-mirror-pane/issues/13) の P2 疎通例に限る。
-画面にはまだ接続しない。段3は引き続き Duktape を使う。
+画面操作は下記の段4bを参照。段3は引き続き Duktape を使う。
 
 ### ビルドと確認
 
@@ -252,3 +252,33 @@ dist/client の4ファイルはそのまま収録した。応答は試験用関�
 sigil build --target fullstack --emit wasm --root . --client app/client.sigil start \
   --server app/server_main.sigil serve_public -o dist
 ```
+
+## 段4b　閲覧画面からの Wasm 起動
+
+段4a のビルド後、`python3 -B viewer.py` で起動する。P2 一式の
+index.html を HTTPS で開き、表示された最終 URL を確認して
+「この文書の JS / Wasm を許可」を選ぶ。許可前は起動資源を取得しない。
+許可時に同じ URL の本文を再取得し、表示したバイト列と異なる場合は
+起動を止める。再読込してから改めて許可する。外部の起動資源は許可後に
+取得するため、本文の一致はそれらの版まで固定するものではない。
+
+起動すると名前・年齢欄、送信ボタン、#out と #n が現れる。
+送信時に名前、年齢の順で input を渡し、送信イベントを実行する。
+各値は UTF-8 で最大 4096 バイト。許可解除、再読込、遷移、戻る、
+失敗、終了で実行子と入力・結果を破棄する。Wasm 起動失敗時に
+段3のカウンターへは切り替えない。
+
+実通信は段2と同じく空の環境の別プロセスで証明書を検証する。
+起動資源・API の転送は禁止。Node 側の隔離境界は seccomp と
+RLIMIT_AS を適用したプロセスで、文書間で共有しない。
+
+X ディスプレイと openssl がある環境で次を実行する。
+
+```sh
+python3 -B -m unittest -v test_wasm_viewer
+```
+
+試験はループバックの HTTPS サーバーで fixtures/p2 を配信し、
+試験用証明書を取得子だけに信頼させる。名前 ann、年齢 42 の送信で
+`hi ann`／`42`、年齢を 200 に変えて再送信すると `422`／`42` を確認する。
+別ポートの試験用モジュールで文書間の状態分離も確認する。
