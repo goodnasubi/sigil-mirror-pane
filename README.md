@@ -177,3 +177,78 @@ document.getElementById("add").onclick = function () {
 
 固定試験は `test_javascript.py` と `test_viewer.py`。画面試験には上記の字体と
 X ディスプレイが必要。段3b は Debian 13 の CPython 3.13.5 と Xvfb でも確認した。
+
+## 段4a　隔離した Wasm 起動の核
+
+[Issue #13](https://github.com/goodnasubi/sigil-mirror-pane/issues/13) の P2 疎通例に限る。
+画面にはまだ接続しない。段3は引き続き Duktape を使う。
+
+### ビルドと確認
+
+Linux x86-64（mseal 対応の Linux 6.10 以降、procfs、seccomp TSYNC）、
+段1の Python 環境、C コンパイラ、libseccomp-dev、公式 Linux x64 版の
+Node.js 22 を使う。node は PATH 上に用意する。リポジトリ直下で実行する。
+
+```sh
+cc -Wall -Wextra -shared -fPIC isolate.c -lseccomp -o isolate.node
+python3 -B -m unittest -v test_wasm
+```
+
+isolate.node 未ビルド時は実行試験をスキップする。段4a の確認では
+スキップなしで通す。Node の別メジャー、隔離・上限の設定失敗時には実行しない。
+実行ファイル、アドオン、橋渡しは閲覧器の信頼する配布物として管理する。
+
+### エンジンの判断
+
+Codex Cloud の Debian 13、Linux 6.18.64、Node.js 22.24.0 で確認した。
+[Node.js の許諾文](https://github.com/nodejs/node/blob/v22.24.0/LICENSE) は本体が MIT で、
+再配布時は著作権表示と許諾文を保持し、V8 等の同梱物の個別条件にも従う。
+ここには同梱しない。[Node.js Release WG](https://github.com/nodejs/Release#release-schedule)
+の 22 系 LTS のセキュリティ更新を適用する。VM Modules と Promise の処理に
+実験的 API と内部 API を使うため、更新時は上の試験で再確認する。
+22 系のサポート終了前に次の版を再選定する。
+
+仮想予約と常駐量を /proc で区別した。初期1・最大16384ページの
+Node 24、SpiderMonkey 140、JavaScriptCoreGTK 2.54 では仮想サイズが
+それぞれ約 9.2、6.2、68.6 GiB に達した（詳細は Issue #13）。
+Node 22 は Wasm のトラップハンドラーを切って明示的な境界検査を使う。
+文書を読む前に、匿名のアクセス不能な予約の一部を mseal で固定し、
+アクセス権の変更・解放・再配置ができなくなった分だけを RLIMIT_AS の計算から除く。
+残りは未使用分も含め 256 MiB 以下に制限する。P2 起動後の一例で
+VmSize は 825876 KiB、VmRSS は 52816 KiB。数値を固定せず毎回封印量を測る。
+初期 2048 ページ以上は拒否し、V8 にも 2047 ページの上限を指定する。
+sigil.memory の最大値 16384 をそのまま割り当てない。
+
+子は環境変数を空にし、seccomp の許可一覧を全スレッドに適用する。
+ファイルを開く操作、通信、プロセス生成は許可しない。Node の vm は
+モジュールと DOM の名前空間に使い、権限分離は OS で行う。
+親は応答時に子を停止し、次の操作または通信応答で再開する。
+起動全体と各イベントはそれぞれ 2 秒。通信待ちだけを除き、応答後も
+同じ操作の残り時間を使う。超過・失敗時は子を破棄し ViewerError を返す。
+
+### 橋渡しと固定試験
+
+`wasm.Page(url, transport)` は既定無効。文書ごとに `allow()` して
+`start()`、`input("name", "ann")`、`input("age", "42")`、`submit()` の順に呼ぶ。
+戻り値は #out と #n の組。続けて年齢を "200" にして送信する。
+`reload()`、`navigate(url)`、`back(url)`、失敗で許可を取り消す。
+破棄時も `reload()` で子を終了する。履歴の管理は呼出側が行う。
+
+transport は閲覧器側の試験用関数で、HTTPS の検査済み資源を注入する。
+引数は URL、POST 本文（取得時は None）、読み取り上限（超過検出の1バイト込み）。
+転送せず HTTP 状態と bytes を返す。試験では同一オリジンの文書、
+boot.mjs、app.mjs、app.wasm と POST /api/greet だけを扱う。
+証明書検証を変更せず、外部通信も行わない。文書は段2の混在検査を通す。
+文書 64 KiB、JS 合計 256 KiB、Wasm 1 MiB、応答を含む取得合計 1.5 MiB・10 秒。
+モジュール名とインポートの名前・種別、必須の sigil_host.memory、SHA-256 を検査し、
+Wasm のインスタンスを作れない場合は失敗する。
+
+fixtures/p2 は [Sigil の P2 試験](https://github.com/goodnasubi/sigil/blob/cd52b80d4a9b8927e60c8e3ef72839640a76c693/tests/fullstack_browser_949.rs)
+の build と同じ手順で作成した。空の作業フォルダの app/ に同コミットの
+tests/fullstack_browser_949/*.sigil をコピーし、その親で次を実行する。
+dist/client の4ファイルはそのまま収録した。応答は試験用関数で再現する。
+
+```sh
+sigil build --target fullstack --emit wasm --root . --client app/client.sigil start \
+  --server app/server_main.sigil serve_public -o dist
+```
