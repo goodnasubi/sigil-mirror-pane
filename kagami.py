@@ -71,20 +71,53 @@ class MixedContent(Exception):
     pass
 
 
+CSS_ATTRIBUTES = {
+    "style", "fill", "stroke", "filter", "clip-path", "mask", "cursor",
+    "marker", "marker-start", "marker-mid", "marker-end",
+}
+C0_SPACE = {code: " " for code in range(0x20)}
+URL_BREAKS = {9: None, 10: None, 13: None}
+
+
+def mixed_image_set(css):
+    # 括弧の深さを追い、image-set の直下にある文字列候補だけを調べる。
+    stack = []
+    candidate = False
+    for match in re.finditer(r"""image-set\s*\(|[(),]|"[^"]*"|'[^']*'|[^\s]""", css):
+        token = match[0]
+        if token.endswith("("):
+            stack.append(token != "(")
+            candidate = stack[-1]
+        elif token == ")":
+            if stack:
+                stack.pop()
+            candidate = False
+        elif token == ",":
+            candidate = bool(stack) and stack[-1]
+        else:
+            if candidate and token[0] in "'\"" and token[1:].lstrip().startswith("http:"):
+                return True
+            candidate = False
+    return False
+
+
 def check_resource(value, *, css=False, candidates=False):
-    if candidates and re.search(r"(?:^|[,\s])http:", value.lower()):
+    # srcset の区切りにもなるタブ・改行は、URL 内から取り除く前にも検査する。
+    value = value.lower()
+    if candidates and re.search(r"(?:^|[,\s])http:", value.translate(C0_SPACE)):
         raise MixedContent
-    value = value.lower().translate({9: None, 10: None, 13: None}).strip()
+    value = value.translate(URL_BREAKS)
     if css:
         value = re.sub(r"/\*.*?\*/", "", value, flags=re.S)
         value = re.sub(r"\\([0-9a-f]{1,6})\s?|\\(.)",
                        lambda m: chr(min(int(m[1], 16), 0x10ffff)) if m[1] else m[2],
-                       value).lower()
+                       value).lower().translate(C0_SPACE)
         mixed = re.search(r"""(?:url\s*\(\s*|@import\s*)['"]?\s*http:""", value)
+        mixed = mixed or ("image-set" in value and mixed_image_set(value))
     elif candidates:
-        mixed = re.search(r"(?:^|[,\s])http:", value)
+        mixed = re.search(r"(?:^|[,\s])http:", value.translate(C0_SPACE))
     else:
-        mixed = value.startswith("http:")
+        mixed = value.translate(C0_SPACE).lstrip().startswith("http:")
     if mixed:
         raise MixedContent
 
@@ -105,13 +138,13 @@ class Document(HTMLParser):
             for name, value in attrs:
                 if not value:
                     continue
-                if name == "style":
+                if name in CSS_ATTRIBUTES:
                     check_resource(value, css=True)
                 elif name in ("srcset", "imagesrcset"):
                     check_resource(value, candidates=True)
                 elif (name in ("src", "poster", "background", "xlink:href")
                       or (name == "data" and tag == "object")
-                      or (name == "href" and tag in ("link", "image", "use", "base"))):
+                      or (name == "href" and tag not in ("a", "area"))):
                     check_resource(value)
         if tag in TAGS:
             self.current = []

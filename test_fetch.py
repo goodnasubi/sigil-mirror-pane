@@ -108,17 +108,47 @@ class FetchTests(unittest.TestCase):
         with patch("fetch._receive", return_value=(URL, body.hex())):
             return fetch.fetch(URL)
 
+    def test_mixed_c0(self):
+        self.assert_mixed(
+            b'<img src="\x00\x01 http://host/">',
+            b'<link href="\x02http://host/x">',
+            b'<base href="\x01http://host/"><img src="/x">',
+            b'<img srcset="\x01http://host/x 1x">',
+            b'<img srcset="one 1x,\x1bhttp://host/x 2x">',
+            b'<link imagesrcset="one 1x,\t\x03http://host/x 2x">',
+            b'<style>p{background:url("\x01http://host/x")}</style>',
+            b'<style>@import "\x01http://host/x";</style>',
+            b"""<p style="background:url('\x01http://host/x')">""",
+        )
+
+    def test_mixed_css_and_svg(self):
+        self.assert_mixed(
+            b'<style>p{background:image-set("http://host/x" 1x)}</style>',
+            b"""<p style="background:image-set(url(x) 1x, '\x01http://host/x' 2x)">""",
+            b'<svg><script href="http://host/x.js"/></svg>',
+            b'<svg><mpath href="http://host/x"/></svg>',
+            b'<svg><rect fill="url(http://host/x)"/></svg>',
+        )
+        safe = (PAGE + b'<area href="http://host"><svg><rect fill="url(#paint)"/></svg>'
+                b'<style>p{background:image-set("https://host/x" 1x, "x" 2x)}</style>')
+        self.assertEqual(self.inspect(safe), (URL, safe))
+
     def test_mixed(self):
-        for resource in (b'<img src="hTTp&#58;//host/">', b'<script src="http://host">',
-                         b'<link href="http://host">', b'<video poster="http://host">',
-                         b'<img srcset="one 1x, http://host 2x">',
-                         b'<style>@import "http://host";</style>',
-                         b'<p style="background:url(http://host)">'):
-            with self.subTest(resource=resource), self.assertRaisesRegex(ViewerError, "混在") as err:
-                self.inspect(PAGE + resource)
-            self.assertNotIn("private", str(err.exception))
+        self.assert_mixed(
+            b'<img src="hTTp&#58;//host/">', b'<script src="http://host">',
+            b'<link href="http://host">', b'<video poster="http://host">',
+            b'<img srcset="one 1x, http://host 2x">',
+            b'<style>@import "http://host";</style>',
+            b'<p style="background:url(http://host)">')
         safe = PAGE + b'<a href="http://host">link</a><img src="https://host">'
         self.assertEqual(self.inspect(safe), (URL, safe))
+
+    def assert_mixed(self, *resources):
+        for resource in resources:
+            with self.subTest(resource=resource):
+                with self.assertRaisesRegex(ViewerError, "混在") as err:
+                    self.inspect(PAGE + resource)
+                self.assertNotIn("private", str(err.exception))
 
     def test_real_untrusted_certificate(self):
         # TCP/DNS は使わず、socketpair の両端で本物の TLS ハンドシェイクを行う。
