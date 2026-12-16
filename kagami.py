@@ -1,0 +1,147 @@
+"""Kagami 段1a。閲覧器からは layout を呼び、文書は隔離後にだけ解釈する。"""
+
+import json
+import os
+import re
+from html.parser import HTMLParser
+from pathlib import Path
+import subprocess
+import sys
+
+MAX_BYTES = 64 * 1024
+SECONDS = 2
+MEMORY = 128 * 1024 * 1024
+HOST = ("linux", "Tk Canvas", "Noto Sans CJK JP")
+DISABLED = "隔離または上限を設定できないため閲覧を無効化しました"
+
+
+class ViewerError(Exception):
+    """閲覧器で表示する理由。"""
+
+
+def layout(document: bytes, width: int, zoom: int = 100) -> list[dict]:
+    if len(document) > MAX_BYTES:
+        raise ViewerError("入力が64 KiBを超えています")
+    if not (type(width) is int and 1 <= width <= 16384
+            and type(zoom) is int and zoom in (100, 200)):
+        raise ViewerError("幅または拡大率が対象外です")
+    if sys.platform != HOST[0]:
+        raise ViewerError(DISABLED)
+    try:
+        worker = subprocess.run(
+            [sys.executable, "-I", "-S", str(Path(__file__).resolve()),
+             str(width), str(zoom)],
+            input=document, capture_output=True, timeout=SECONDS,
+            env={}, cwd="/", start_new_session=True,
+        )
+    except subprocess.TimeoutExpired:
+        raise ViewerError("処理時間が2秒を超えました") from None
+    except OSError:
+        raise ViewerError(DISABLED) from None
+    if worker.returncode:
+        raise ViewerError({
+            2: "メモリ上限128 MiBに達しました",
+            3: "UTF-8の文書を指定してください",
+            4: DISABLED,
+            5: "入力が64 KiBを超えています",
+        }.get(worker.returncode, "文書処理を中止しました"))
+    return json.loads(worker.stdout)
+
+
+
+TAGS = ("h1", "h2", "h3", "h4", "h5", "h6", "p")
+
+
+class Document(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.blocks = []
+        self.colors = {}
+        self.current = None
+        self.raw = None
+
+    def handle_starttag(self, tag, attrs):
+        if tag in TAGS:
+            self.current = []
+            self.blocks.append((tag, self.current))
+        elif tag in ("style", "script"):
+            self.raw = tag
+
+    def handle_endtag(self, tag):
+        if tag in TAGS:
+            self.current = None
+        elif tag == self.raw:
+            self.raw = None
+
+    def handle_data(self, data):
+        if self.raw == "style":
+            for rule in data.split("}")[:-1]:
+                selector, _, declarations = rule.partition("{")
+                tag = selector.strip().lower()
+                if tag in TAGS:
+                    for value in declarations.split(";"):
+                        match = re.fullmatch(r"color\s*:\s*(#[0-9a-f]{6})", value.strip().lower())
+                        if match:
+                            self.colors[tag] = match[1]
+        elif self.raw is None and self.current is not None:
+            self.current.append(data)
+
+    def lines(self, width, zoom):
+        y = 0
+        for tag, parts in self.blocks:
+            text = " ".join("".join(parts).split())
+            size = (16 if tag == "p" else 24) * zoom // 100
+            columns = max(1, width // size)
+            for start in range(0, len(text), columns):
+                yield dict(tag=tag, text=text[start:start + columns], x=0, y=y,
+                           size=size, color=self.colors.get(tag, "#000000"))
+                y += size * 5 // 4
+
+
+def isolate():
+    import ctypes as c
+    import resource
+
+    resource.setrlimit(resource.RLIMIT_AS, (MEMORY, MEMORY))
+    lib = c.CDLL("libseccomp.so.2")
+    lib.seccomp_init.restype = c.c_void_p
+    # SCMP_ACT_KILL_PROCESS。許可したシステムコール以外は処理を終了する。
+    ctx = c.c_void_p(lib.seccomp_init(0x80000000))
+    if not ctx:
+        raise OSError()
+    for name in (b"read", b"write", b"close", b"brk", b"mmap", b"munmap",
+                 b"mremap", b"madvise", b"futex", b"clock_gettime",
+                 b"rt_sigreturn", b"exit", b"exit_group"):
+        number = lib.seccomp_syscall_resolve_name(name)
+        if number < 0 or lib.seccomp_rule_add(ctx, 0x7fff0000, number, 0):
+            raise OSError()
+    if lib.seccomp_load(ctx):
+        raise OSError()
+
+
+def main():
+    width, zoom = map(int, sys.argv[1:])
+    try:
+        isolate()
+    except (ImportError, OSError, ValueError, AttributeError):
+        return 4
+    try:
+        doc = Document()
+        data = sys.stdin.buffer.read(MAX_BYTES + 1)
+        if len(data) > MAX_BYTES:
+            return 5
+        doc.feed(data.decode("utf-8"))
+        doc.close()
+        sys.stdout.buffer.write(json.dumps(list(doc.lines(width, zoom))).encode())
+        return 0
+    except MemoryError:
+        return 2
+    except UnicodeDecodeError:
+        return 3
+
+
+if __name__ == "__main__":
+    status = main()
+    sys.stdout.buffer.flush()
+    # 隔離後は Python の終了処理で追加のシステムコールを行わない。
+    os._exit(status)
