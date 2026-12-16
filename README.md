@@ -112,3 +112,32 @@ URL 欄に HTTPS URL を入力し、Enter または「HTTPSで開く」で表示
 「戻る」は検査済みの最終 URL と本文を使い、再取得せず先頭から再配置する。
 履歴は閲覧器のメモリ内に直近32件まで保持し、ローカル文書を開くと破棄する。
 文書処理には現在の本文だけを渡す。Cookie や永続状態は持たず、JS は実行しない。
+
+## 段3a　隔離した JS 実行の核
+
+閲覧画面には未接続。Linux x86-64 で段1の依存に加え、Debian の
+`libduktape207` を使う。Codex Cloud で 2.7.0-2+b2 の共有ライブラリを読み込み、
+`Duktape.version` が 20700 であることを確認した。配布物の
+`/usr/share/doc/libduktape207/copyright` では本体は Expat（MIT）、
+再配布には著作権表示と許諾文の保持が必要。本リポジトリには同梱しない。
+Debian IoT Maintainers が保守する [duktape パッケージ](https://tracker.debian.org/pkg/duktape)
+を OS 経由で更新し、更新時は下記の実行・停止試験を再実行する。
+異なる ABI への自動切替はしない。
+
+- 閲覧器は段2の検査を通した文書を `javascript.Page(document, sources)` に渡す。
+  `sources` は閲覧器が取得・検査した外部 JS のバイト列を script の src 出現順に並べる。
+  核は取得を行わず、不足・余分なソースを拒否する。文書と JS 合計はそれぞれ 64 KiB まで。
+- 初期値は 0。`allow()` 後の `click()` だけが子を起動する。`reload()` と
+  `navigate(...)` は許可と表示値を破棄する。失敗時も許可を取り消し、
+  表示用の理由を `ViewerError` で返す。永続保存はしない。
+- 対象は固定試験のカウンターだけ。`getElementById` で button の `add.onclick`
+  と span の `count.textContent` を扱う。押下ごとにスクリプトを評価して
+  ハンドラーを1回呼び、10桁までの非負整数だけを返す。押下間で JS の変数は保持しない。
+- Duktape は組み込み用の共有ライブラリとして子だけで使う。モジュールローダー、
+  ファイル、端末、通信の API を登録しない。環境変数を空にし、段1の
+  seccomp と 128 MiB のアドレス空間上限を設定してから文書を解釈する。
+  エンジンのメモリ確保失敗時は子を即時終了する。初期化・評価・イベントを含む
+  1回の押下全体を親が2秒で打ち切る。ライブラリや隔離が利用できない場合は実行しない。
+
+固定試験は `python3 -B -m unittest -v test_javascript`。
+段1・段2を含む全件は上記の仮想画面のコマンドで実行する。
