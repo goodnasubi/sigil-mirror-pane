@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 import sys
 
+P2_SCRIPT = '<script type="module" src="./boot.mjs">'
 MAX_BYTES = 64 * 1024
 SECONDS = 2
 MEMORY = 128 * 1024 * 1024
@@ -54,9 +55,9 @@ def _process(document, width, zoom, links, check_https, controls=None):
             6: "混在コンテンツを遮断しました",
             5: "入力が64 KiBを超えています",
         }.get(worker.returncode, "文書処理を中止しました"))
-    rows, targets, counter = json.loads(worker.stdout)
+    rows, targets, detected = json.loads(worker.stdout)
     if controls is not None:
-        controls[:] = ["counter"] if counter else []
+        controls[:] = detected
     if links is None:
         for row in rows:
             row.pop("links", None)
@@ -137,7 +138,7 @@ class Document(HTMLParser):
         self.current = None
         self.raw = None
         self.templates = 0
-        self.counter = self.button = False
+        self.counter = self.button = self.wasm = False
         self.control = None
 
     def handle_startendtag(self, tag, attrs):
@@ -164,6 +165,8 @@ class Document(HTMLParser):
         if tag == "template":
             self.templates += 1
         if not self.templates:
+            if tag == "script" and self.get_starttag_text() == P2_SCRIPT:
+                self.wasm = True
             element = (tag, dict(attrs).get("id"))
             if element == ("button", "add"):
                 self.button = True
@@ -276,8 +279,11 @@ def main():
             return 5
         doc.feed(data.decode("utf-8"))
         doc.close()
-        output = ([], [], False) if check_https else (
-            list(doc.lines(width, zoom)), doc.targets, doc.counter and doc.button)
+        controls = ["counter"] if doc.counter and doc.button else []
+        if doc.wasm:
+            controls.append("wasm")
+        output = ([], [], []) if check_https else (
+            list(doc.lines(width, zoom)), doc.targets, controls)
         sys.stdout.buffer.write(json.dumps(output).encode())
         return 0
     except MixedContent:

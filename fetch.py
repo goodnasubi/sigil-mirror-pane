@@ -37,7 +37,7 @@ def validate(url):
     return parts
 
 
-def request(parts, limit):
+def request(parts, limit, *, resource=False, post=None):
     # 毎回新規接続。Cookie、認証情報、プロキシ設定を引き継がない。
     conn = http.client.HTTPSConnection(parts.hostname, parts.port, timeout=SECONDS,
                                        context=ssl.create_default_context())
@@ -45,8 +45,19 @@ def request(parts, limit):
         target = parts.path or "/"
         if parts.query:
             target += "?" + parts.query
-        conn.request("GET", target)
+        if post is None:
+            conn.request("GET", target)
+        else:
+            conn.request("POST", target, post, {"Content-Type": "application/json"})
         with conn.getresponse() as response:
+            if resource:
+                # 起動資源と API は転送しない。状態の判定は親で行う。
+                if response.getheader("Content-Encoding", "identity") != "identity":
+                    raise Rejected("未対応の符号化")
+                data = response.read(limit + 1)
+                if response.length and len(data) <= limit:
+                    raise Rejected("本文の受信が中断されました")
+                return response.status, data
             if response.status in (301, 302, 303, 307, 308):
                 locations = response.headers.get_all("Location", [])
                 if len(locations) != 1 or not locations[0]:
@@ -125,4 +136,11 @@ def fetch(url: str) -> tuple[str, bytes]:
 
 
 if __name__ == "__main__":
-    print(json.dumps(worker(sys.stdin.read(), int(sys.argv[1]))))
+    limit = int(sys.argv[1])
+    if sys.argv[2:] == ["resource"]:
+        url, body = json.load(sys.stdin)
+        status, data = request(validate(url), limit, resource=True,
+                               post=None if body is None else bytes.fromhex(body))
+        sys.stdout.buffer.write(status.to_bytes(2, "big") + data)
+    else:
+        print(json.dumps(worker(sys.stdin.read(), limit)))
