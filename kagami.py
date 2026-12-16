@@ -1,4 +1,4 @@
-"""Kagami 段1c。閲覧器からは layout を呼び、文書は隔離後にだけ解釈する。"""
+"""Kagami 段2a。閲覧器からは layout を呼び、文書は隔離後にだけ解釈する。"""
 
 import json
 import os
@@ -20,6 +20,14 @@ class ViewerError(Exception):
 
 
 def layout(document: bytes, width: int, zoom: int = 100, *, links=None) -> list[dict]:
+    return _process(document, width, zoom, links, False)
+
+
+def check_https_document(document: bytes) -> None:
+    _process(document, 1, 100, None, True)
+
+
+def _process(document, width, zoom, links, check_https):
     if len(document) > MAX_BYTES:
         raise ViewerError("入力が64 KiBを超えています")
     if not (type(width) is int and 1 <= width <= 16384
@@ -30,7 +38,7 @@ def layout(document: bytes, width: int, zoom: int = 100, *, links=None) -> list[
     try:
         worker = subprocess.run(
             [sys.executable, "-I", "-S", str(Path(__file__).resolve()),
-             str(width), str(zoom)],
+             str(width), str(zoom), str(int(check_https))],
             input=document, capture_output=True, timeout=SECONDS,
             env={}, cwd="/", start_new_session=True,
         )
@@ -43,6 +51,7 @@ def layout(document: bytes, width: int, zoom: int = 100, *, links=None) -> list[
             2: "メモリ上限128 MiBに達しました",
             3: "UTF-8の文書を指定してください",
             4: DISABLED,
+            6: "混在コンテンツを遮断しました",
             5: "入力が64 KiBを超えています",
         }.get(worker.returncode, "文書処理を中止しました"))
     rows, targets = json.loads(worker.stdout)
@@ -58,8 +67,64 @@ def layout(document: bytes, width: int, zoom: int = 100, *, links=None) -> list[
 TAGS = ("h1", "h2", "h3", "h4", "h5", "h6", "p")
 
 
+class MixedContent(Exception):
+    pass
+
+
+CSS_ATTRIBUTES = {
+    "style", "fill", "stroke", "filter", "clip-path", "mask", "cursor",
+    "marker", "marker-start", "marker-mid", "marker-end",
+}
+C0_SPACE = {code: " " for code in range(0x20)}
+URL_BREAKS = {9: None, 10: None, 13: None}
+
+
+def mixed_image_set(css):
+    # 括弧の深さを追い、image-set の直下にある文字列候補だけを調べる。
+    stack = []
+    candidate = False
+    for match in re.finditer(r"""image-set\s*\(|[(),]|"[^"]*"|'[^']*'|[^\s]""", css):
+        token = match[0]
+        if token.endswith("("):
+            stack.append(token != "(")
+            candidate = stack[-1]
+        elif token == ")":
+            if stack:
+                stack.pop()
+            candidate = False
+        elif token == ",":
+            candidate = bool(stack) and stack[-1]
+        else:
+            if candidate and token[0] in "'\"" and token[1:].lstrip().startswith("http:"):
+                return True
+            candidate = False
+    return False
+
+
+def check_resource(value, *, css=False, candidates=False):
+    # srcset の区切りにもなるタブ・改行は、URL 内から取り除く前にも検査する。
+    value = value.lower()
+    if candidates and re.search(r"(?:^|[,\s])http:", value.translate(C0_SPACE)):
+        raise MixedContent
+    value = value.translate(URL_BREAKS)
+    if css:
+        value = re.sub(r"/\*.*?\*/", "", value, flags=re.S)
+        value = re.sub(r"\\([0-9a-f]{1,6})\s?|\\(.)",
+                       lambda m: chr(min(int(m[1], 16), 0x10ffff)) if m[1] else m[2],
+                       value).lower().translate(C0_SPACE)
+        mixed = re.search(r"""(?:url\s*\(\s*|@import\s*)['"]?\s*http:""", value)
+        mixed = mixed or ("image-set" in value and mixed_image_set(value))
+    elif candidates:
+        mixed = re.search(r"(?:^|[,\s])http:", value.translate(C0_SPACE))
+    else:
+        mixed = value.translate(C0_SPACE).lstrip().startswith("http:")
+    if mixed:
+        raise MixedContent
+
+
 class Document(HTMLParser):
-    def __init__(self):
+    def __init__(self, https=False):
+        self.https = https
         super().__init__()
         self.blocks = []
         self.colors = {}
@@ -69,6 +134,18 @@ class Document(HTMLParser):
         self.raw = None
 
     def handle_starttag(self, tag, attrs):
+        if self.https:
+            for name, value in attrs:
+                if not value:
+                    continue
+                if name in CSS_ATTRIBUTES:
+                    check_resource(value, css=True)
+                elif name in ("srcset", "imagesrcset"):
+                    check_resource(value, candidates=True)
+                elif (name in ("src", "poster", "background", "xlink:href")
+                      or (name == "data" and tag == "object")
+                      or (name == "href" and tag not in ("a", "area"))):
+                    check_resource(value)
         if tag in TAGS:
             self.current = []
             self.blocks.append((tag, self.current))
@@ -91,6 +168,8 @@ class Document(HTMLParser):
 
     def handle_data(self, data):
         if self.raw == "style":
+            if self.https:
+                check_resource(data, css=True)
             for rule in data.split("}")[:-1]:
                 selector, _, declarations = rule.partition("{")
                 tag = selector.strip().lower()
@@ -154,20 +233,23 @@ def isolate():
 
 
 def main():
-    width, zoom = map(int, sys.argv[1:])
+    width, zoom, check_https = map(int, sys.argv[1:])
     try:
         isolate()
     except (ImportError, OSError, ValueError, AttributeError):
         return 4
     try:
-        doc = Document()
+        doc = Document(check_https)
         data = sys.stdin.buffer.read(MAX_BYTES + 1)
         if len(data) > MAX_BYTES:
             return 5
         doc.feed(data.decode("utf-8"))
         doc.close()
-        sys.stdout.buffer.write(json.dumps((list(doc.lines(width, zoom)), doc.targets)).encode())
+        output = ([], []) if check_https else (list(doc.lines(width, zoom)), doc.targets)
+        sys.stdout.buffer.write(json.dumps(output).encode())
         return 0
+    except MixedContent:
+        return 6
     except MemoryError:
         return 2
     except UnicodeDecodeError:

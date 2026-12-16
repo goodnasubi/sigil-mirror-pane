@@ -1,0 +1,128 @@
+"""段2a。閲覧器側で HTTPS 文書を取得し、隔離検査に通った本文だけを返す。"""
+
+import http.client
+import json
+from pathlib import Path
+import re
+import ssl
+import subprocess
+import sys
+from urllib.parse import urljoin, urlsplit
+
+SECONDS = 10
+REDIRECTS = 5
+
+
+class Rejected(Exception):
+    """通信プロセスから返せる固定の理由。"""
+
+
+def validate(url):
+    if not url or not url.isascii() or not url.isprintable() or " " in url or "\\" in url:
+        raise Rejected("URLが不正です")
+    parts = urlsplit(url)
+    if parts.scheme != "https":
+        raise Rejected("HTTPSのみ利用できます")
+    host = parts.hostname or ""
+    if (parts.username is not None or parts.netloc.endswith(":") or parts.port == 0
+            or not host or "%" in host):
+        raise Rejected("URLが不正です")
+    if ":" in host:
+        # urlsplit が IPv6 の構文を検査する。角括弧の後の余分な文字も拒否する。
+        if not re.fullmatch(r"\[[0-9a-fA-F:.]+\](?::[0-9]+)?", parts.netloc):
+            raise Rejected("URLが不正です")
+    elif not all(re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label)
+                 for label in host.removesuffix(".").split(".")):
+        raise Rejected("URLが不正です")
+    return parts
+
+
+def request(parts, limit):
+    # 毎回新規接続。Cookie、認証情報、プロキシ設定を引き継がない。
+    conn = http.client.HTTPSConnection(parts.hostname, parts.port, timeout=SECONDS,
+                                       context=ssl.create_default_context())
+    try:
+        target = parts.path or "/"
+        if parts.query:
+            target += "?" + parts.query
+        conn.request("GET", target)
+        with conn.getresponse() as response:
+            if response.status in (301, 302, 303, 307, 308):
+                locations = response.headers.get_all("Location", [])
+                if len(locations) != 1 or not locations[0]:
+                    raise Rejected("転送先が不正です")
+                return locations[0], None
+            if response.status != 200 or response.getheader("Content-Encoding", "identity") != "identity":
+                raise Rejected("対応していないHTTPS応答です")
+            if response.length is not None and response.length > limit:
+                raise Rejected("入力が64 KiBを超えています")
+            body = response.read(limit + 1)
+            if response.length:
+                raise Rejected("本文の受信が中断されました")
+            return None, body
+    finally:
+        conn.close()
+
+
+def download(url, limit, transport=request):
+    for hop in range(REDIRECTS + 1):
+        parts = validate(url)
+        location, body = transport(parts, limit)
+        if location is None:
+            if len(body) > limit:
+                raise Rejected("入力が64 KiBを超えています")
+            return url, body
+        if urlsplit(location).scheme == "http":
+            raise Rejected("平文HTTPへの降格を遮断しました")
+        if hop == REDIRECTS:
+            raise Rejected("転送が5回を超えています")
+        url = urljoin(url, location)
+
+
+def worker(url, limit, transport=request):
+    try:
+        url, body = download(url, limit, transport)
+    except ssl.SSLCertVerificationError:
+        return "証明書の検証に失敗しました"
+    except TimeoutError:
+        return "取得時間が10秒を超えました"
+    except Rejected as error:
+        return str(error)
+    except (OSError, ValueError, http.client.HTTPException):
+        return "HTTPS取得に失敗しました"
+    return [url, body.hex()]
+
+
+def _receive(url):
+    from kagami import DISABLED, HOST, MAX_BYTES, ViewerError
+
+    if sys.platform != HOST[0]:
+        raise ViewerError(DISABLED)
+    # ソケット単位の timeout だけでは DNS や少量ずつ届く応答を打ち切れない。
+    try:
+        result = subprocess.run(
+            [sys.executable, "-I", "-S", str(Path(__file__).resolve()), str(MAX_BYTES)],
+            input=url.encode(), capture_output=True, timeout=SECONDS, env={}, cwd="/",
+            check=True,
+        )
+    except subprocess.TimeoutExpired:
+        raise ViewerError("取得時間が10秒を超えました") from None
+    except (OSError, subprocess.CalledProcessError):
+        raise ViewerError(DISABLED) from None
+    reply = json.loads(result.stdout)
+    if isinstance(reply, str):
+        raise ViewerError(reply)
+    return reply
+
+
+def fetch(url: str) -> tuple[str, bytes]:
+    from kagami import check_https_document
+
+    final, encoded = _receive(url)
+    body = bytes.fromhex(encoded)
+    check_https_document(body)
+    return final, body
+
+
+if __name__ == "__main__":
+    print(json.dumps(worker(sys.stdin.read(), int(sys.argv[1]))))
