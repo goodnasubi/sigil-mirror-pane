@@ -1,10 +1,13 @@
 import os
+import ssl
+import subprocess
 import tempfile
 import tkinter as tk
 import unittest
 from pathlib import Path
-from unittest.mock import mock_open, patch
+from unittest.mock import Mock, mock_open, patch
 
+import fetch
 import kagami
 from viewer import Viewer
 
@@ -13,7 +16,7 @@ class ReadTests(unittest.TestCase):
     def test_read_limit(self):
         stream = mock_open(read_data=b"x" * 65537)
         with patch("builtins.open", stream), patch.object(Viewer, "reflow"):
-            Viewer.load(Viewer.__new__(Viewer), "page.html")
+            Viewer.load(Mock(), "page.html")
         stream().read.assert_called_once_with(65537)
 
 
@@ -115,3 +118,125 @@ class CanvasTests(unittest.TestCase):
         self.assertIn("フォルダ外", self.view.message["text"])
         self.assertEqual(click(60), "前次")
         self.assertFalse(self.view.message.winfo_ismapped())
+
+    def click_first_link(self):
+        self.root.update()
+        item = next(iter(self.view.canvas_links))
+        x, y = self.canvas.coords(item)
+        for event in ("<Motion>", "<Button-1>", "<ButtonRelease-1>"):
+            self.canvas.event_generate(event, x=int(x) + 3, y=int(y) + 5)
+        self.root.update()
+
+    def screen_text(self):
+        return "".join(self.canvas.itemcget(i, "text") for i in self.canvas.find_all()
+                       if self.canvas.type(i) == "text")
+
+    def test_https_history_and_origin(self):
+        self.require_font()
+        start = "https://a.invalid/start"
+        final = "https://a.invalid/docs/index"
+        other = "https://b.invalid/page"
+        pages = {
+            start: ("/docs/index", None),
+            final: (None, '<h1>元の見出し</h1><p><a href="next">次</a></p>'.encode()),
+            "https://a.invalid/docs/next": (
+                None, b'<h1>Next</h1><p><a href="https://b.invalid/page">B</a></p>'),
+            other: (None, b'<h1>B</h1><script>document.body.innerHTML = '
+                    b'history.state + localStorage.value + document.cookie</script>'),
+        }
+        calls = []
+
+        def send(parts, limit):
+            calls.append(parts.geturl())
+            location, body = pages[parts.geturl()]
+            if location:
+                return location, None
+            with patch("fetch.http.client.HTTPSConnection") as connection:
+                conn = connection.return_value
+                response = conn.getresponse.return_value.__enter__.return_value
+                response.status = 200
+                response.length = None
+                response.getheader.return_value = "identity"
+                response.headers["Set-Cookie"] = "private=value"
+                response.read.return_value = body
+                result = fetch.request(parts, limit)
+                # 別オリジンにも Cookie、Referer、履歴を送らない。
+                conn.request.assert_called_once_with("GET", parts.path)
+                return result
+
+        view = self.view
+        def receive(url):
+            return fetch.worker(url, kagami.MAX_BYTES, send)
+
+        with patch("fetch._receive", side_effect=receive):
+            view.address.set(start)
+            view.go.invoke()
+            self.assertEqual(view.address.get(), final)
+            self.click_first_link()
+            self.assertEqual(self.screen_text(), "NextB")
+            with patch("kagami.subprocess.run", wraps=subprocess.run) as run:
+                self.click_first_link()
+            self.assertEqual(self.screen_text(), "B")
+            self.assertFalse(view.links)
+            # 混在検査と配置の各子に渡すのは B の本文だけ。
+            self.assertEqual(run.call_count, 2)
+            for call in run.call_args_list:
+                self.assertEqual(call.kwargs["input"], pages[other][1])
+                self.assertEqual(call.kwargs["env"], {})
+            view.back_button.invoke()
+            self.assertEqual(self.screen_text(), "NextB")
+            view.back_button.invoke()
+            self.assertEqual(self.screen_text(), "元の見出し次")
+            self.assertEqual(view.address.get(), final)
+            self.assertTrue(view.back_button.instate(["disabled"]))
+            self.assertEqual(calls, list(pages))
+
+    def test_https_failure_screen(self):
+        self.require_font()
+        view = self.view
+        page = b'<h1>Old</h1><p><a href="/bad">go</a></p>'
+        for outcome, reason in [
+                (ssl.SSLCertVerificationError(), "証明書"),
+                ((None, b'<p>secret</p><img src="http://a.invalid/">'), "混在"),
+                (("http://a.invalid/", None), "降格")]:
+            def receive(url):
+                send = Mock(side_effect=[(None, page) if url.endswith("/ok") else outcome])
+                reply = fetch.worker(url, kagami.MAX_BYTES, send)
+                if isinstance(reply, str):
+                    raise kagami.ViewerError(reply)
+                return reply
+
+            with self.subTest(reason=reason), patch("fetch._receive", side_effect=receive):
+                view.address.set("https://a.invalid/ok")
+                view.go.invoke()
+                self.assertEqual(self.screen_text(), "Oldgo")
+                self.click_first_link()
+                view.reflow()
+                self.assertFalse(self.canvas.find_all())
+                self.assertIsNone(view.data)
+                self.assertFalse(view.links)
+                self.assertTrue(view.message.winfo_ismapped())
+                self.assertIn(reason, view.message["text"])
+                view.back_button.invoke()
+                self.assertEqual(self.screen_text(), "Oldgo")
+
+    def test_switch_local_and_https(self):
+        self.require_font()
+        view = self.view
+        self.path.write_bytes(b"<p>local</p>")
+        view.load(self.path)
+        url = "https://a.invalid/"
+        with patch("fetch._receive", return_value=(url, b"<p>web</p>".hex())):
+            view.navigate(url)
+            self.assertIsNone(view.root_fd)
+            view.navigate(url)
+            self.assertTrue(view.history)
+        view.load(self.path)
+        self.assertFalse(view.history)
+        self.assertIsNone(view.url)
+        self.assertEqual(self.screen_text(), "local")
+        with patch("viewer.fetch", side_effect=kagami.ViewerError(kagami.DISABLED)):
+            view.navigate(url)
+        self.assertFalse(self.canvas.find_all())
+        for widget in (view.entry, view.go, view.back_button, view.open_button):
+            self.assertTrue(widget.instate(["disabled"]))

@@ -1,12 +1,15 @@
-"""Kagami 段1c。文書の解釈と配置は kagami.layout に委ねる。"""
+"""Kagami 段2b。文書の解釈と配置は kagami.layout に委ねる。"""
 
 import os
 import stat
+from collections import deque
 from contextlib import ExitStack
 from pathlib import Path
 import tkinter as tk
 from tkinter import filedialog, font, ttk
+from urllib.parse import urljoin
 
+from fetch import fetch
 from kagami import DISABLED, HOST, MAX_BYTES, ViewerError, layout
 
 
@@ -51,6 +54,8 @@ class Viewer:
         self.rows = []
         self.width = 0
         self.root_fd = None
+        self.url = None
+        self.history = deque(maxlen=32)
         self.links = []
         self.canvas_links = {}
         root.bind("<Destroy>", self.destroy, add="+")
@@ -62,6 +67,17 @@ class Viewer:
         for scale in (100, 200):
             ttk.Radiobutton(bar, text=f"{scale}%", variable=self.zoom,
                             value=scale, command=self.reflow).pack(side="left", padx=6)
+        self.back_button = ttk.Button(bar, text="戻る", width=5, command=self.back)
+        self.back_button.pack(side="left")
+        self.back_button.state(["disabled"])
+        address = ttk.Frame(root, padding=(6, 0, 6, 4))
+        address.pack(fill="x")
+        self.address = tk.StringVar(root)
+        self.entry = ttk.Entry(address, textvariable=self.address)
+        self.entry.pack(side="left", fill="x", expand=True)
+        self.entry.bind("<Return>", self.submit)
+        self.go = ttk.Button(address, text="HTTPSで開く", command=self.submit)
+        self.go.pack(side="right")
         self.message = ttk.Label(root, foreground="#992222", padding=6)
         scroll = ttk.Scrollbar(root)
         scroll.pack(side="right", fill="y")
@@ -92,6 +108,10 @@ class Viewer:
             self.root_fd = None
 
     def load(self, path):
+        self.url = None
+        self.history.clear()
+        self.address.set("")
+        self.back_button.state(["disabled"])
         path = Path(path)
         self.directory = []
 
@@ -108,11 +128,51 @@ class Viewer:
             return
         self.reflow()
 
+    def submit(self, event=None):
+        self.navigate(self.address.get())
+
+    def navigate(self, target):
+        if self.go.instate(["disabled"]):
+            return
+        if self.url is not None:
+            self.history.append((self.url, self.data))
+            self.back_button.state(["!disabled"])
+        self.close_folder()
+        self.url = self.data = None
+        self.canvas.delete("all")
+        self.canvas_links.clear()
+        self.message.pack_forget()
+        self.address.set(target)
+        self.root.update_idletasks()
+        try:
+            self.url, self.data = fetch(target)
+        except ViewerError as exc:
+            self.error(str(exc), disable=str(exc) == DISABLED)
+            return
+        self.address.set(self.url)
+        self.reflow()
+
+    def back(self):
+        if not self.history:
+            return
+        self.url, self.data = self.history.pop()
+        if not self.history:
+            self.back_button.state(["disabled"])
+        self.address.set(self.url)
+        self.reflow()
+
     def click(self, event):
         current = self.canvas.find_withtag("current")
         if not current or current[0] not in self.canvas_links:
             return
         href = self.links[self.canvas_links[current[0]]]
+        if self.url is not None:
+            try:
+                target = urljoin(self.url, href)
+            except ValueError:
+                target = href
+            self.navigate(target)
+            return
         try:
             self.data, self.directory = read_link(self.root_fd, self.directory, href)
         except (OSError, ViewerError) as exc:
@@ -124,6 +184,8 @@ class Viewer:
 
     def error(self, reason, disable=False):
         self.close_folder()
+        self.url = None
+        self.links.clear()
         self.canvas_links.clear()
         self.data = None
         self.rows = []
@@ -132,7 +194,9 @@ class Viewer:
         self.message.configure(text=reason)
         self.message.pack(before=self.canvas, fill="x")
         if disable:
-            self.open_button.state(["disabled"])
+            self.history.clear()
+            for widget in (self.open_button, self.entry, self.go, self.back_button):
+                widget.state(["disabled"])
 
     def resize(self, event):
         self.message.configure(wraplength=max(1, event.width - 12))
