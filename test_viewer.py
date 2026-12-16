@@ -88,3 +88,30 @@ class CanvasTests(unittest.TestCase):
             run.assert_called_once()
         self.assertEqual(self.view.message["text"], kagami.DISABLED)
         self.assertTrue(self.view.open_button.instate(["disabled"]))
+
+    def test_follow_links(self):
+        self.require_font()
+        sub = self.path.parent / "sub"
+        sub.mkdir()
+        self.path.write_text('<p>前<a href="sub/next.html">次</a></p>', encoding="utf8")
+        (sub / "next.html").write_text(
+            '<h1><a href="../../outside">外</a><a href="../page.html">戻</a></h1>',
+            encoding="utf8")
+        self.view.load(self.path)
+        self.view.zoom.set(200)
+        self.view.reflow()
+
+        def click(x):
+            self.root.update()
+            self.canvas.event_generate("<Motion>", x=x, y=10)
+            self.canvas.event_generate("<Button-1>", x=x, y=10)
+            self.canvas.event_generate("<ButtonRelease-1>", x=x, y=10)
+            self.root.update()
+            return self.view.rows[0]["text"]
+
+        self.assertEqual(click(10), "前次")
+        self.assertEqual(click(40), "外戻")
+        self.assertEqual(click(10), "外戻")
+        self.assertIn("フォルダ外", self.view.message["text"])
+        self.assertEqual(click(60), "前次")
+        self.assertFalse(self.view.message.winfo_ismapped())

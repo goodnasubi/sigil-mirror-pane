@@ -1,4 +1,4 @@
-"""Kagami 段1a。閲覧器からは layout を呼び、文書は隔離後にだけ解釈する。"""
+"""Kagami 段1c。閲覧器からは layout を呼び、文書は隔離後にだけ解釈する。"""
 
 import json
 import os
@@ -19,7 +19,7 @@ class ViewerError(Exception):
     """閲覧器で表示する理由。"""
 
 
-def layout(document: bytes, width: int, zoom: int = 100) -> list[dict]:
+def layout(document: bytes, width: int, zoom: int = 100, *, links=None) -> list[dict]:
     if len(document) > MAX_BYTES:
         raise ViewerError("入力が64 KiBを超えています")
     if not (type(width) is int and 1 <= width <= 16384
@@ -45,7 +45,13 @@ def layout(document: bytes, width: int, zoom: int = 100) -> list[dict]:
             4: DISABLED,
             5: "入力が64 KiBを超えています",
         }.get(worker.returncode, "文書処理を中止しました"))
-    return json.loads(worker.stdout)
+    rows, targets = json.loads(worker.stdout)
+    if links is None:
+        for row in rows:
+            row.pop("links", None)
+    else:
+        links[:] = targets
+    return rows
 
 
 
@@ -57,6 +63,8 @@ class Document(HTMLParser):
         super().__init__()
         self.blocks = []
         self.colors = {}
+        self.targets = []
+        self.link = None
         self.current = None
         self.raw = None
 
@@ -64,12 +72,20 @@ class Document(HTMLParser):
         if tag in TAGS:
             self.current = []
             self.blocks.append((tag, self.current))
+        elif tag == "a":
+            href = dict(attrs).get("href")
+            self.link = None
+            if href:
+                self.link = len(self.targets)
+                self.targets.append(href)
         elif tag in ("style", "script"):
             self.raw = tag
 
     def handle_endtag(self, tag):
         if tag in TAGS:
             self.current = None
+        elif tag == "a":
+            self.link = None
         elif tag == self.raw:
             self.raw = None
 
@@ -84,17 +100,35 @@ class Document(HTMLParser):
                         if match:
                             self.colors[tag] = match[1]
         elif self.raw is None and self.current is not None:
-            self.current.append(data)
+            self.current.append((data, self.link))
 
     def lines(self, width, zoom):
         y = 0
         for tag, parts in self.blocks:
-            text = " ".join("".join(parts).split())
+            # 空白を畳んだ後も各セルとリンク番号を対応させる。
+            text, links = [], []
+            space = False
+            for data, link in parts:
+                for char in data:
+                    if char.isspace():
+                        space = True
+                        continue
+                    if space and text:
+                        text.append(" ")
+                        links.append(link if links[-1] == link else None)
+                    space = False
+                    text.append(char)
+                    links.append(link)
+            text = "".join(text)
             size = (16 if tag == "p" else 24) * zoom // 100
             columns = max(1, width // size)
             for start in range(0, len(text), columns):
-                yield dict(tag=tag, text=text[start:start + columns], x=0, y=y,
+                row = dict(tag=tag, text=text[start:start + columns], x=0, y=y,
                            size=size, color=self.colors.get(tag, "#000000"))
+                cells = links[start:start + columns]
+                if any(cell is not None for cell in cells):
+                    row["links"] = cells
+                yield row
                 y += size * 5 // 4
 
 
@@ -132,7 +166,7 @@ def main():
             return 5
         doc.feed(data.decode("utf-8"))
         doc.close()
-        sys.stdout.buffer.write(json.dumps(list(doc.lines(width, zoom))).encode())
+        sys.stdout.buffer.write(json.dumps((list(doc.lines(width, zoom)), doc.targets)).encode())
         return 0
     except MemoryError:
         return 2

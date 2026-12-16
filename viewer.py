@@ -1,9 +1,46 @@
-"""Kagami 段1b。文書の解釈と配置は kagami.layout に委ねる。"""
+"""Kagami 段1c。文書の解釈と配置は kagami.layout に委ねる。"""
 
+import os
+import stat
+from contextlib import ExitStack
+from pathlib import Path
 import tkinter as tk
 from tkinter import filedialog, font, ttk
 
 from kagami import DISABLED, HOST, MAX_BYTES, ViewerError, layout
+
+
+def read_link(root_fd, directory, href):
+    """最初に選択したフォルダを起点に、記号リンクをたどらずに読む。"""
+    path = href.strip().split("#", 1)[0].split("?", 1)[0]
+    *folders, name = path.split("/")
+    if (path.startswith("/") or name in ("", ".", "..")
+            or ":" in path or "\\" in path or "\0" in path):
+        raise ViewerError("対象外のリンクです")
+
+    parts = []
+    descriptors = [root_fd]
+    with ExitStack() as stack:
+        for part in [*directory, *folders]:
+            if part in ("", "."):
+                continue
+            if part == "..":
+                if not parts:
+                    raise ViewerError("フォルダ外への移動はできません")
+                parts.pop()
+                descriptors.pop()
+                continue
+            fd = os.open(part, os.O_PATH | os.O_DIRECTORY | os.O_NOFOLLOW,
+                         dir_fd=descriptors[-1])
+            stack.callback(os.close, fd)
+            descriptors.append(fd)
+            parts.append(part)
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK,
+                     dir_fd=descriptors[-1])
+        stack.callback(os.close, fd)
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ViewerError("通常ファイルのみ開けます")
+        return os.read(fd, MAX_BYTES + 1), parts
 
 
 class Viewer:
@@ -13,6 +50,10 @@ class Viewer:
         self.data = None
         self.rows = []
         self.width = 0
+        self.root_fd = None
+        self.links = []
+        self.canvas_links = {}
+        root.bind("<Destroy>", self.destroy, add="+")
         self.zoom = tk.IntVar(root, 100)
         bar = ttk.Frame(root, padding=6)
         bar.pack(fill="x")
@@ -28,6 +69,7 @@ class Viewer:
                                 yscrollcommand=scroll.set, yscrollincrement=1)
         self.canvas.pack(fill="both", expand=True)
         scroll.configure(command=self.canvas.yview)
+        self.canvas.bind("<Button-1>", self.click)
         self.canvas.bind("<Configure>", self.resize)
         self.canvas.bind("<Button-4>", lambda e: self.canvas.yview_scroll(-60, "units"))
         self.canvas.bind("<Button-5>", lambda e: self.canvas.yview_scroll(60, "units"))
@@ -40,16 +82,49 @@ class Viewer:
         if path:
             self.load(path)
 
+    def destroy(self, event):
+        if event.widget is self.root:
+            self.close_folder()
+
+    def close_folder(self):
+        if self.root_fd is not None:
+            os.close(self.root_fd)
+            self.root_fd = None
+
     def load(self, path):
+        path = Path(path)
+        self.directory = []
+
+        def open_selected(name, flags):
+            self.close_folder()
+            self.root_fd = os.open(path.parent, os.O_PATH | os.O_DIRECTORY)
+            return os.open(name, flags, dir_fd=self.root_fd)
+
         try:
-            with open(path, "rb", buffering=0) as stream:
+            with open(path.name, "rb", buffering=0, opener=open_selected) as stream:
                 self.data = stream.read(MAX_BYTES + 1)
         except OSError as exc:
             self.error(f"読み込み失敗 ({exc.strerror})")
             return
         self.reflow()
 
+    def click(self, event):
+        current = self.canvas.find_withtag("current")
+        if not current or current[0] not in self.canvas_links:
+            return
+        href = self.links[self.canvas_links[current[0]]]
+        try:
+            self.data, self.directory = read_link(self.root_fd, self.directory, href)
+        except (OSError, ViewerError) as exc:
+            reason = exc.strerror if isinstance(exc, OSError) else str(exc)
+            self.message.configure(text=f"リンクを開けません ({reason})")
+            self.message.pack(before=self.canvas, fill="x")
+            return
+        self.reflow()
+
     def error(self, reason, disable=False):
+        self.close_folder()
+        self.canvas_links.clear()
         self.data = None
         self.rows = []
         self.canvas.delete("all")
@@ -69,7 +144,7 @@ class Viewer:
         if self.data is None or not self.width:
             return
         try:
-            self.rows = layout(self.data, self.width, self.zoom.get())
+            self.rows = layout(self.data, self.width, self.zoom.get(), links=self.links)
         except ViewerError as exc:
             self.error(str(exc), disable=str(exc) == DISABLED)
             return
@@ -85,12 +160,19 @@ class Viewer:
     def draw(self, height):
         canvas = self.canvas
         canvas.delete("all")
+        self.canvas_links.clear()
         canvas.create_rectangle(0, 0, self.width, height, fill="white", outline="")
         for row in self.rows:
             size = row["size"]
             for i, char in enumerate(row["text"]):
-                canvas.create_text(row["x"] + i * size, row["y"], anchor="nw",
-                                   text=char, fill=row["color"], font=(HOST[2], -size))
+                link = row["links"][i] if "links" in row else None
+                face = (HOST[2], -size)
+                if link is not None:
+                    face += ("underline",)
+                item = canvas.create_text(row["x"] + i * size, row["y"], anchor="nw",
+                                          text=char, fill=row["color"], font=face)
+                if link is not None:
+                    self.canvas_links[item] = link
 
 
 if __name__ == "__main__":
