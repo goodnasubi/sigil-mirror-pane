@@ -11,6 +11,24 @@ Sigil 本体のロードマップ（ADR 0005）の長期目標 G9・段階 P7「
 - Sigil の WebAssembly 出力の実行
 - WebMCP（Web Model Context Protocol）への対応
 
+## 段 1b の閲覧画面
+
+Linux x86-64 のデスクトップで CPython 3.12、libseccomp.so.2、
+Tkinter、Noto Sans CJK JP を用意し、次のコマンドで起動する。
+日本語の字体を利用できる Tk が必要（Debian 13 の Tk 8.6.16 で確認）。
+
+```sh
+python3 -B viewer.py
+```
+
+「開く…」でローカルの UTF-8 文書を選ぶ。ウィンドウの幅を変えるか、
+100%・200% を選ぶと先頭から再配置する。縦スクロールには右側のバーか
+マウスホイールを使う。リンクは文字表示のみで、移動は段 1c で扱う。
+
+下記の試験コマンドは描画試験も実行する。DISPLAY がない場合は Tk の試験を、
+指定字体が使えない場合はその字体を必要とする試験をスキップする。
+仮想画面で全件を確認する場合は `xvfb-run -a python3 -B -m unittest -v` を使う。
+
 ## 段 1a の配置計算
 
 [ADR 0104](https://github.com/goodnasubi/sigil/blob/main/docs/decisions/0104-p7-kagami.md)
