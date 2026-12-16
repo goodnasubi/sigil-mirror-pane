@@ -1,4 +1,4 @@
-"""Kagami 段2b。文書の解釈と配置は kagami.layout に委ねる。"""
+"""Kagami 段3b。文書の解釈と配置は kagami.layout に委ねる。"""
 
 import os
 import stat
@@ -10,6 +10,7 @@ from tkinter import filedialog, font, ttk
 from urllib.parse import urljoin
 
 from fetch import fetch
+from javascript import Page
 from kagami import DISABLED, HOST, MAX_BYTES, ViewerError, layout
 
 
@@ -70,6 +71,20 @@ class Viewer:
         self.back_button = ttk.Button(bar, text="戻る", width=5, command=self.back)
         self.back_button.pack(side="left")
         self.back_button.state(["disabled"])
+        self.reload_button = ttk.Button(bar, text="再読込", width=6, command=self.reload)
+        self.reload_button.pack(side="left")
+        self.reload_button.state(["disabled"])
+        self.page = None
+        self.controls = []
+        self.panel = ttk.Frame(root, padding=(6, 2))
+        self.permission = tk.BooleanVar(root)
+        self.toggle = ttk.Checkbutton(self.panel, text="この文書の JS を許可",
+                                      variable=self.permission, command=self.change_permission)
+        self.toggle.pack(side="left")
+        self.add = ttk.Button(self.panel, text="+", width=4, command=self.increment)
+        self.add.pack(side="left", padx=8)
+        self.count = ttk.Label(self.panel, text="0", font=(HOST[2], -20))
+        self.count.pack(side="left")
         address = ttk.Frame(root, padding=(6, 0, 6, 4))
         address.pack(fill="x")
         self.address = tk.StringVar(root)
@@ -93,6 +108,43 @@ class Viewer:
         if font.Font(root, family=HOST[2], size=-16).actual("family") != HOST[2]:
             self.error(f"{HOST[2]} unavailable / 指定字体を利用できません", disable=True)
 
+    def reset_page(self):
+        self.permission.set(False)
+        self.page = None
+        self.count.configure(text="0")
+        self.panel.pack_forget()
+        self.reload_button.state(["disabled"])
+
+    def change_permission(self):
+        self.message.pack_forget()
+        if self.permission.get():
+            try:
+                self.page.allow()
+            except ViewerError as exc:
+                self.script_error(exc)
+        else:
+            self.page.reload()
+            self.count.configure(text="0")
+
+    def increment(self):
+        try:
+            self.count.configure(text=str(self.page.click()))
+        except ViewerError as exc:
+            self.script_error(exc)
+
+    def script_error(self, exc):
+        self.permission.set(False)
+        self.message.configure(text=str(exc))
+        self.message.pack(before=self.canvas, fill="x")
+
+    def reload(self):
+        if self.url is not None:
+            self.navigate(self.url, reload=True)
+        elif self.selected is not None:
+            self.load(self.selected)
+        else:
+            self.open_link(*self.local_link)
+
     def choose(self):
         path = filedialog.askopenfilename(parent=self.root)
         if path:
@@ -108,6 +160,8 @@ class Viewer:
             self.root_fd = None
 
     def load(self, path):
+        self.reset_page()
+        self.selected = path
         self.url = None
         self.history.clear()
         self.address.set("")
@@ -131,10 +185,11 @@ class Viewer:
     def submit(self, event=None):
         self.navigate(self.address.get())
 
-    def navigate(self, target):
+    def navigate(self, target, reload=False):
         if self.go.instate(["disabled"]):
             return
-        if self.url is not None:
+        self.reset_page()
+        if self.url is not None and not reload:
             self.history.append((self.url, self.data))
             self.back_button.state(["!disabled"])
         self.close_folder()
@@ -155,6 +210,7 @@ class Viewer:
     def back(self):
         if not self.history:
             return
+        self.reset_page()
         self.url, self.data = self.history.pop()
         if not self.history:
             self.back_button.state(["disabled"])
@@ -173,16 +229,24 @@ class Viewer:
                 target = href
             self.navigate(target)
             return
+        self.open_link(self.directory, href)
+
+    def open_link(self, directory, href):
+        self.reset_page()
         try:
-            self.data, self.directory = read_link(self.root_fd, self.directory, href)
+            self.data, self.directory = read_link(self.root_fd, directory, href)
         except (OSError, ViewerError) as exc:
+            self.reflow()
             reason = exc.strerror if isinstance(exc, OSError) else str(exc)
             self.message.configure(text=f"リンクを開けません ({reason})")
             self.message.pack(before=self.canvas, fill="x")
             return
+        self.selected = None
+        self.local_link = directory, href
         self.reflow()
 
     def error(self, reason, disable=False):
+        self.reset_page()
         self.close_folder()
         self.url = None
         self.links.clear()
@@ -208,11 +272,16 @@ class Viewer:
         if self.data is None or not self.width:
             return
         try:
-            self.rows = layout(self.data, self.width, self.zoom.get(), links=self.links)
+            self.rows = layout(self.data, self.width, self.zoom.get(), links=self.links,
+                               controls=self.controls)
         except ViewerError as exc:
             self.error(str(exc), disable=str(exc) == DISABLED)
             return
         self.message.pack_forget()
+        self.reload_button.state(["!disabled"])
+        if self.controls and self.page is None:
+            self.page = Page(self.data)
+            self.panel.pack(before=self.canvas, fill="x")
         height = 0
         if self.rows:
             last = self.rows[-1]

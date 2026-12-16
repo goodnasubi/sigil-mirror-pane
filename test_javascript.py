@@ -91,3 +91,55 @@ class JavascriptTests(unittest.TestCase):
             with self.assertRaisesRegex(ViewerError, "無効化"):
                 page.allow()
         self.assertEqual(page.click(), 0)
+
+    def test_script_types_and_sources(self):
+        for kind in (b"", b" Text/JavaScript ", b"application/javascript"):
+            page = Page(DOM + b'<script type="' + kind + b'">' + ADD + b'</script>')
+            page.allow()
+            self.assertEqual(page.click(), 1)
+        for kind in (b"application/json", b"application/ld+json", b"module",
+                     b"text/javascript;charset=utf-8", b"unknown"):
+            tag = b'<script type="' + kind + b'"'
+            ignored = tag + b'>throw Error()</script>' + tag + b' src="data"></script>'
+            page = Page(DOM + ignored + EXTERNAL, [ADD])
+            page.allow()
+            self.assertEqual(page.click(), 1)
+        for src in (b'src', b'src=""', b'src="  "'):
+            page = Page(PAGE + b'<script ' + src + b'>throw Error()</script>')
+            page.allow()
+            self.assertEqual(page.click(), 1)
+
+    def test_inert_and_nonvoid_script(self):
+        for container in (b"textarea", b"template"):
+            page = Page(PAGE + b"<" + container + b">" + EXTERNAL +
+                        b"<script>throw Error()</script></" + container + b">")
+            page.allow()
+            self.assertEqual(page.click(), 1)
+        # 最初の </script> までは外部 script の本文。次の要素は評価する。
+        page = Page(DOM + b'<script src="a"/><script>throw Error()</script>'
+                    b'<script>' + ADD + b'</script>', [b""])
+        page.allow()
+        self.assertEqual(page.click(), 1)
+
+    def test_source_count_and_non_numeric(self):
+        for sources in ([], [ADD, ADD]):
+            page = Page(DOM + EXTERNAL, sources)
+            page.allow()
+            with self.assertRaisesRegex(ViewerError, "外部"):
+                page.click()
+            self.assertEqual(page.click(), 0)
+        self.check_failure(ADD.replace(b"String(Number(count.textContent) + 1)", b"'abc'"),
+                           "対象外")
+
+    def test_missing_library(self):
+        import javascript
+        with patch("javascript.engine", side_effect=OSError):
+            self.assertEqual(javascript.main(), 4)
+        page = Page(PAGE)
+        page.allow()
+        with patch("javascript.subprocess.run") as worker:
+            worker.return_value.returncode = 4
+            with self.assertRaisesRegex(ViewerError, "無効化"):
+                page.click()
+            self.assertEqual(page.click(), 0)
+            worker.assert_called_once()

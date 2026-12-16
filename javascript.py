@@ -80,20 +80,21 @@ class CounterDocument(Document):
         super().__init__(https=True)
         self.sources = iter(sources)
         self.scripts = []
-        self.counter = self.button = False
         self.inline = False
 
     def handle_starttag(self, tag, attrs):
         super().handle_starttag(tag, attrs)
+        if tag != "script":
+            return
         attributes = dict(attrs)
-        if tag == "button" and attributes.get("id") == "add":
-            self.button = True
-        if tag == "span" and attributes.get("id") == "count":
-            self.counter = True
-        if tag == "script":
-            self.inline = "src" not in attributes
-            if not self.inline:
-                self.scripts.append(next(self.sources, None))
+        kind = (attributes.get("type") or "").strip(" \t\n\r\f").lower()
+        self.inline = False
+        if self.templates or kind not in ("", "text/javascript", "application/javascript"):
+            return
+        if "src" not in attributes:
+            self.inline = True
+        elif (attributes["src"] or "").strip():
+            self.scripts.append(next(self.sources, None))
 
     def handle_data(self, data):
         if self.raw == "script" and self.inline:

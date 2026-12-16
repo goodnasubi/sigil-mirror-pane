@@ -240,3 +240,74 @@ class CanvasTests(unittest.TestCase):
         self.assertFalse(self.canvas.find_all())
         for widget in (view.entry, view.go, view.back_button, view.open_button):
             self.assertTrue(widget.instate(["disabled"]))
+
+    def test_counter_screen(self):
+        from test_javascript import PAGE
+        self.require_font()
+        self.root.geometry("620x300")
+        self.path.write_bytes(PAGE)
+        v = self.view
+        v.load(self.path)
+        self.root.update()
+        self.assertTrue(v.toggle.winfo_ismapped())
+        v.add.invoke()
+        self.assertEqual(str(v.count["text"]), "0")
+        v.toggle.invoke()
+        v.add.invoke()
+        self.assertEqual(str(v.count["text"]), "1")
+        v.toggle.invoke()
+        self.path.write_bytes(b"<p>updated</p>" + PAGE)
+        v.reload_button.invoke()
+        self.assertEqual(self.screen_text(), "updated")
+        self.assertFalse(v.permission.get())
+        v.add.invoke()
+        self.assertEqual(str(v.count["text"]), "0")
+        v.toggle.invoke()
+        v.reload_button.invoke()
+        v.add.invoke()
+        self.assertFalse(v.permission.get())
+        self.assertEqual(str(v.count["text"]), "0")
+
+    def test_timeout_then_open(self):
+        from test_javascript import DOM
+        self.require_font()
+        v = self.view
+        self.path.write_bytes(DOM + b"<script>while(true){}</script>")
+        v.load(self.path)
+        v.toggle.invoke()
+        v.add.invoke()
+        self.root.update()
+        self.assertIn("2秒", v.message["text"])
+        self.assertTrue(v.message.winfo_ismapped())
+        self.assertFalse(v.permission.get())
+        self.path.write_bytes(b"<p>next</p>")
+        with patch("viewer.filedialog.askopenfilename", return_value=self.path):
+            v.open_button.invoke()
+        self.root.update()
+        self.assertEqual(self.screen_text(), "next")
+        self.assertFalse(v.panel.winfo_ismapped())
+
+    def test_counter_origins(self):
+        from test_javascript import PAGE
+        self.require_font()
+        v = self.view
+        first = PAGE + b'<p id="private">A</p><script>var marker=42;</script>'
+        second = PAGE + b"""<script>
+            if (typeof marker !== 'undefined' || document.getElementById('private') ||
+                document.cookie !== undefined || typeof localStorage !== 'undefined' ||
+                typeof sessionStorage !== 'undefined' || typeof indexedDB !== 'undefined' ||
+                count.textContent !== '0') throw Error();
+            </script>"""
+        for url, data in (("https://a.example/", first), ("https://b.example/", second)):
+            with patch("viewer.fetch", return_value=(url, data)):
+                v.address.set(url)
+                v.go.invoke()
+            self.assertFalse(v.permission.get())
+            v.add.invoke()
+            self.assertEqual(str(v.count["text"]), "0")
+            v.toggle.invoke()
+            v.add.invoke()
+            self.assertEqual(str(v.count["text"]), "1")
+        v.back_button.invoke()
+        self.assertFalse(v.permission.get())
+        self.assertEqual(str(v.count["text"]), "0")
