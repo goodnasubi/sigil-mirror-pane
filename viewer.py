@@ -1,5 +1,6 @@
-"""Kagami 段4b。文書の解釈と配置は kagami.layout に委ねる。"""
+"""Kagami 段5b。文書の解釈と配置は kagami.layout に委ねる。"""
 
+import json
 import os
 import stat
 from collections import deque
@@ -10,6 +11,7 @@ from tkinter import filedialog, font, ttk
 from urllib.parse import urljoin
 
 import wasm
+import webmcp
 from fetch import fetch
 from javascript import Page
 from kagami import DISABLED, HOST, MAX_BYTES, ViewerError, layout
@@ -107,6 +109,36 @@ class Viewer:
         self.canvas.bind("<Configure>", self.resize)
         self.canvas.bind("<Button-4>", lambda e: self.canvas.yview_scroll(-60, "units"))
         self.canvas.bind("<Button-5>", lambda e: self.canvas.yview_scroll(60, "units"))
+        # 段5b: WebMCP許可画面。ページ実行許可と呼出の一回許可は分ける。
+        self.webmcp_page = None
+        self.webmcp_tool = None
+        self.webmcp_panel = ttk.Frame(root, padding=(6, 2))
+        self.webmcp_permission = tk.BooleanVar(root)
+        self.webmcp_toggle = ttk.Checkbutton(
+            self.webmcp_panel, text="この文書の実行を許可（WebMCP列挙用）",
+            variable=self.webmcp_permission, command=self.change_webmcp_permission)
+        self.webmcp_toggle.grid(row=0, column=0, sticky="w")
+        self.webmcp_enumerate = ttk.Button(
+            self.webmcp_panel, text="読み取り専用操作を列挙",
+            command=self.enumerate_webmcp)
+        self.webmcp_enumerate.grid(row=0, column=1, padx=8, sticky="w")
+        self.webmcp_status = ttk.Label(root, padding=(6, 2), wraplength=760)
+        self.webmcp_args = tk.StringVar(root, "{}")
+        self.webmcp_entry = ttk.Entry(self.webmcp_panel,
+                                      textvariable=self.webmcp_args, width=24)
+        self.webmcp_entry.grid(row=1, column=0, pady=2, sticky="w")
+        self.webmcp_request = ttk.Button(
+            self.webmcp_panel, text="呼出を要求", command=self.request_webmcp)
+        self.webmcp_request.grid(row=1, column=1, padx=4, sticky="w")
+        self.webmcp_allow = ttk.Button(
+            self.webmcp_panel, text="一回だけ許可", command=self.allow_webmcp)
+        self.webmcp_allow.grid(row=1, column=2, padx=4, sticky="w")
+        self.webmcp_deny = ttk.Button(
+            self.webmcp_panel, text="拒否", command=self.deny_webmcp)
+        self.webmcp_deny.grid(row=1, column=3, padx=4, sticky="w")
+        self.webmcp_allow.state(["disabled"])
+        self.webmcp_deny.state(["disabled"])
+        self.webmcp_result = ttk.Label(root, padding=(6, 2), wraplength=760)
         # Tk が代替字体に置き換える場合も表示しない。
         if font.Font(root, family=HOST[2], size=-16).actual("family") != HOST[2]:
             self.error(f"{HOST[2]} unavailable / 指定字体を利用できません", disable=True)
@@ -154,8 +186,107 @@ class Viewer:
             self.clear_wasm()
             self.script_error(exc)
 
+    def reset_webmcp(self):
+        # 遷移・再読込・戻る・許可解除で未使用の一回許可と結果を破棄する。
+        if self.webmcp_page:
+            self.webmcp_page.reload()
+        self.webmcp_page = None
+        self.webmcp_tool = None
+        self.webmcp_permission.set(False)
+        self.webmcp_args.set("{}")
+        self.webmcp_status.configure(text="")
+        self.webmcp_result.configure(text="")
+        self.webmcp_allow.state(["disabled"])
+        self.webmcp_deny.state(["disabled"])
+        self.webmcp_panel.pack_forget()
+        self.webmcp_status.pack_forget()
+        self.webmcp_result.pack_forget()
+
+    def webmcp_error(self, exc):
+        self.webmcp_status.configure(text=str(exc))
+        self.webmcp_status.pack(before=self.canvas, fill="x")
+        self.webmcp_allow.state(["disabled"])
+        self.webmcp_deny.state(["disabled"])
+
+    def change_webmcp_permission(self):
+        if not self.webmcp_permission.get():
+            page = self.webmcp_page
+            self.reset_webmcp()
+            # 文書自体は残し、実行許可だけを取り消して再び列挙できる形に戻す。
+            self.webmcp_page = page
+            if page:
+                self.webmcp_panel.pack(before=self.canvas, fill="x")
+            return
+        try:
+            self.webmcp_page.allow_page_execution()
+        except ViewerError as exc:
+            self.webmcp_permission.set(False)
+            self.webmcp_error(exc)
+
+    def enumerate_webmcp(self):
+        # 再列挙で確認表示が置き換わるため、保留中の要求は破棄する。
+        self.webmcp_page.deny()
+        self.webmcp_allow.state(["disabled"])
+        self.webmcp_deny.state(["disabled"])
+        try:
+            tools = self.webmcp_page.enumerate_tools()
+        except ViewerError as exc:
+            self.webmcp_error(exc)
+            return
+        self.webmcp_tool = tools[0]["name"] if tools else None
+        lines = [f"操作: {tool['name']}"
+                 + (f"（{tool['description']}）" if tool["description"] else "")
+                 for tool in tools]
+        lines += self.webmcp_page.rejected
+        self.webmcp_status.configure(
+            text="\n".join(lines) or "読み取り専用操作はありません")
+        self.webmcp_status.pack(before=self.canvas, fill="x")
+        self.webmcp_result.configure(text="")
+        self.webmcp_result.pack_forget()
+
+    def request_webmcp(self):
+        if not self.webmcp_tool:
+            self.webmcp_error(ViewerError("先に読み取り専用操作を列挙してください"))
+            return
+        try:
+            arguments = json.loads(self.webmcp_args.get())
+        except ValueError:
+            self.webmcp_error(ViewerError("引数はJSONのオブジェクトで指定してください"))
+            return
+        try:
+            prompt = self.webmcp_page.request(self.webmcp_tool, arguments)
+        except ViewerError as exc:
+            self.webmcp_error(exc)
+            return
+        # 許可画面には提供元・操作名・引数・結果の送付先を示す。まだ呼ばない。
+        self.webmcp_status.configure(text=(
+            f"提供元: {prompt['provider']}\n操作: {prompt['name']}\n"
+            f"引数: {json.dumps(prompt['arguments'], ensure_ascii=False)}\n"
+            f"結果の送付先: {prompt['destination']}"))
+        self.webmcp_status.pack(before=self.canvas, fill="x")
+        self.webmcp_allow.state(["!disabled"])
+        self.webmcp_deny.state(["!disabled"])
+
+    def allow_webmcp(self):
+        try:
+            result = self.webmcp_page.allow_once()
+        except ViewerError as exc:
+            self.webmcp_error(exc)
+            return
+        self.webmcp_allow.state(["disabled"])
+        self.webmcp_deny.state(["disabled"])
+        self.webmcp_result.configure(text=f"結果: {result}")
+        self.webmcp_result.pack(before=self.canvas, fill="x")
+
+    def deny_webmcp(self):
+        self.webmcp_page.deny()
+        self.webmcp_allow.state(["disabled"])
+        self.webmcp_deny.state(["disabled"])
+        self.webmcp_status.configure(text="拒否しました。操作は呼び出していません")
+
     def reset_page(self):
         self.clear_wasm()
+        self.reset_webmcp()
         self.wasm_page = None
         self.permission.set(False)
         self.page = None
@@ -352,6 +483,11 @@ class Viewer:
                 self.add.pack(side="left", padx=8)
                 self.count.pack(side="left")
                 self.panel.pack(before=self.canvas, fill="x")
+        if self.webmcp_page is None and b"modelContext" in self.data \
+                and b"registerTool" in self.data:
+            origin = self.url or "ローカル文書"
+            self.webmcp_page = webmcp.Page(origin, self.data)
+            self.webmcp_panel.pack(before=self.canvas, fill="x")
         height = 0
         if self.rows:
             last = self.rows[-1]
