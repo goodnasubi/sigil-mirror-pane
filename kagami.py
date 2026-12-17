@@ -245,11 +245,11 @@ class Document(HTMLParser):
                 y += size * 5 // 4
 
 
-def isolate():
+def isolate(memory=MEMORY):
     import ctypes as c
     import resource
 
-    resource.setrlimit(resource.RLIMIT_AS, (MEMORY, MEMORY))
+    resource.setrlimit(resource.RLIMIT_AS, (memory, memory))
     lib = c.CDLL("libseccomp.so.2")
     lib.seccomp_init.restype = c.c_void_p
     # SCMP_ACT_KILL_PROCESS。許可したシステムコール以外は処理を終了する。
