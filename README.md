@@ -286,7 +286,7 @@ python3 -B -m unittest -v test_wasm_viewer
 ## 段5a　WebMCPの列挙と一回許可の核
 
 [Issue #16](https://github.com/goodnasubi/sigil-mirror-pane/issues/16) の
-5a。画面への接続は5bで扱う。外部のAIエージェントや外部プロセスへの
+5a。画面への接続は下記の5b。外部のAIエージェントや外部プロセスへの
 公開・接続は範囲外で、接続相手は閲覧器内の許可画面を介した利用者本人に限る。
 
 試験ページは `navigator.modelContext.registerTool`（または
@@ -319,3 +319,19 @@ navigator.modelContext.registerTool({
 WebMCPの許可で迂回できない。
 
 固定試験は `python3 -B -m unittest -v test_webmcp`。
+
+## 段5b　閲覧画面でのWebMCP許可
+
+`modelContext.registerTool` を含む文書を開くと、閲覧画面にWebMCP欄が現れる。
+「この文書の実行を許可（WebMCP列挙用）」を選んで「読み取り専用操作を列挙」を
+押すと、読み取り専用操作一つと、列挙しなかった操作の理由を表示する。
+引数をJSONのオブジェクトで入力して「呼出を要求」を押すと、提供元、操作名、
+引数、結果の送付先（閲覧器の利用者画面）を示す。この時点ではまだ呼び出さない。
+「一回だけ許可」を押した場合だけ操作を呼び、結果文字列を表示する。
+「拒否」では呼び出さない。ページ実行許可だけでは呼び出せず、許可は保存しない。
+実行許可の解除、再読込、遷移、「戻る」で、未使用の一回許可と結果を破棄する。
+別オリジンの文書から元の文書や保存状態（Cookie・localStorage等）は読めない。
+
+![段5bの許可画面](docs/stage5b.png)
+
+固定試験は `xvfb-run -a python3 -B -m unittest -v test_webmcp_viewer`。
