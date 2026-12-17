@@ -3,6 +3,7 @@ import tkinter as tk
 import unittest
 from unittest.mock import patch
 
+from test_viewer import collect_tk
 from viewer import Viewer
 
 
@@ -36,6 +37,7 @@ navigator.modelContext.registerTool({
 class WebMcpViewerTests(unittest.TestCase):
     def setUp(self):
         self.root = tk.Tk()
+        self.addCleanup(collect_tk, self)
         self.addCleanup(self.root.destroy)
         self.view = Viewer(self.root)
         self.root.geometry("800x500")

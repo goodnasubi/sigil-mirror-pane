@@ -1,3 +1,4 @@
+import gc
 import os
 import ssl
 import subprocess
@@ -12,6 +13,14 @@ import kagami
 from viewer import Viewer
 
 
+def collect_tk(case):
+    """Tk の変数と解釈系は作ったスレッドで破棄しないと Tcl が異常終了する。
+    後の試験の別スレッドで循環参照の回収が走らないよう、主スレッドで回収しておく。"""
+    for name in ("view", "canvas", "root"):
+        case.__dict__.pop(name, None)
+    gc.collect()
+
+
 class ReadTests(unittest.TestCase):
     def test_read_limit(self):
         stream = mock_open(read_data=b"x" * 65537)
@@ -24,6 +33,7 @@ class ReadTests(unittest.TestCase):
 class CanvasTests(unittest.TestCase):
     def setUp(self):
         self.root = tk.Tk()
+        self.addCleanup(collect_tk, self)
         self.addCleanup(self.root.destroy)
         self.view = Viewer(self.root)
         self.root.geometry("400x160")

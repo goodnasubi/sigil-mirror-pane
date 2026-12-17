@@ -335,3 +335,9 @@ WebMCPの許可で迂回できない。
 ![段5bの許可画面](docs/stage5b.png)
 
 固定試験は `xvfb-run -a python3 -B -m unittest -v test_webmcp_viewer`。
+
+## CI
+
+`.github/workflows/ci.yml` が main への push と Pull Request ごとに、GitHub Actions の
+ubuntu-24.04（CPython 3.12、Debian 系の libduktape207、Node.js 22）で isolate.node を
+ビルドし、Xvfb の仮想画面で段1〜5の固定試験を全件実行する。スキップが1件でもあれば失敗とする。
