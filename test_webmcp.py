@@ -41,6 +41,20 @@ class WebMcpTests(unittest.TestCase):
             page.allow_once()
         self.assertEqual(page.call_count, 1)
 
+    def test_non_bmp_result_is_utf8(self):
+        # Duktapeは非BMP文字をCESU-8で返す。標準UTF-8へ変換して返すこと。
+        for returned in ('"😀"', '"\\ud83d\\ude00"'):
+            script = TOOL.replace(
+                b'description: "greeting"',
+                'description: "😀"'.encode()).replace(
+                b'return "hello " + args.name;',
+                f"return {returned};".encode())
+            page = ready(b"<script>" + script + b"</script>")
+            self.assertEqual(page.enumerate_tools(),
+                             [{"name": "greet", "description": "😀"}])
+            page.request("greet", {})
+            self.assertEqual(page.allow_once(), "😀")
+
     def test_deny_and_navigation_do_not_call(self):
         page = ready()
         page.enumerate_tools()

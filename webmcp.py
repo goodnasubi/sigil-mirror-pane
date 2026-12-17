@@ -188,6 +188,52 @@ BRIDGE = b"""
 """
 
 
+def utf8_from_cesu8(raw):
+    """Duktapeの文字列（CESU-8）を標準UTF-8へ変換する。
+
+    非BMP文字はサロゲート対の3バイト列×2で返るため、そのままでは
+    親側のUTF-8復号に失敗する。対にならないサロゲートは置換文字にする。
+    """
+    # 隔離後はコーデックの追加読み込みができないため、バイト列で変換する。
+    units, index = [], 0
+    while index < len(raw):
+        first = raw[index]
+        if first < 0x80:
+            units.append(first)
+            index += 1
+            continue
+        size = 2 if first < 0xE0 else 3 if first < 0xF0 else 4
+        chunk = raw[index:index + size]
+        if len(chunk) < size or any(byte & 0xC0 != 0x80 for byte in chunk[1:]):
+            raise UnicodeDecodeError("cesu-8", raw, index, index + size, "invalid")
+        value = first & (0x7F >> size)
+        for byte in chunk[1:]:
+            value = value << 6 | byte & 0x3F
+        units.append(value)
+        index += size
+    converted, index = bytearray(), 0
+    while index < len(units):
+        value = units[index]
+        if 0xD800 <= value < 0xDC00 and index + 1 < len(units) \
+                and 0xDC00 <= units[index + 1] < 0xE000:
+            value = 0x10000 + ((value - 0xD800) << 10) + units[index + 1] - 0xDC00
+            index += 1
+        elif 0xD800 <= value < 0xE000:
+            value = 0xFFFD
+        index += 1
+        if value < 0x80:
+            converted.append(value)
+        elif value < 0x800:
+            converted += bytes((0xC0 | value >> 6, 0x80 | value & 0x3F))
+        elif value < 0x10000:
+            converted += bytes((0xE0 | value >> 12, 0x80 | value >> 6 & 0x3F,
+                                0x80 | value & 0x3F))
+        else:
+            converted += bytes((0xF0 | value >> 18, 0x80 | value >> 12 & 0x3F,
+                                0x80 | value >> 6 & 0x3F, 0x80 | value & 0x3F))
+    return bytes(converted)
+
+
 def run(lib, callbacks, scripts, mode, extra):
     ctx = lib.duk_create_heap(*callbacks, None, None)
     if not ctx:
@@ -219,10 +265,14 @@ def run(lib, callbacks, scripts, mode, extra):
         return 8
     length = c.c_size_t()
     result = lib.duk_safe_to_lstring(ctx, -1, c.byref(length))
+    try:
+        converted = utf8_from_cesu8(c.string_at(result, length.value))
+    except UnicodeDecodeError:
+        return 8
     limit = RESULT_MAX if mode == "call" else MAX_BYTES
-    if length.value > limit:
+    if len(converted) > limit:
         return 9 if mode == "call" else 7
-    os.write(1, c.string_at(result, length.value))
+    os.write(1, converted)
     return 0
 
 
