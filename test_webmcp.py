@@ -55,6 +55,17 @@ class WebMcpTests(unittest.TestCase):
             page.request("greet", {})
             self.assertEqual(page.allow_once(), "😀")
 
+    def test_non_bmp_tool_name_can_be_called(self):
+        # 列挙で返る非BMPの操作名は、呼出時もDuktape側の名前と一致すること。
+        for registered in ('"😀"', '"\\ud83d\\ude00"'):
+            script = TOOL.replace(b'name: "greet"',
+                                  f"name: {registered}".encode())
+            page = ready(b"<script>" + script + b"</script>")
+            self.assertEqual(page.enumerate_tools(),
+                             [{"name": "😀", "description": "greeting"}])
+            page.request("😀", {"name": "😀"})
+            self.assertEqual(page.allow_once(), "hello 😀")
+
     def test_deny_and_navigation_do_not_call(self):
         page = ready()
         page.enumerate_tools()

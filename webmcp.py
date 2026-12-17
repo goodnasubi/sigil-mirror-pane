@@ -234,6 +234,28 @@ def utf8_from_cesu8(raw):
     return bytes(converted)
 
 
+def cesu8_from_utf8(value):
+    """文字列をDuktapeの文字列（CESU-8）へ符号化する。
+
+    非BMP文字を4バイトUTF-8のまま渡すと、JavaScript側でサロゲート対
+    として保持された操作名と一致しないため、対に分けて3バイトずつ書く。
+    """
+    encoded = bytearray()
+    for character in value:
+        code = ord(character)
+        units = (code,) if code < 0x10000 else (
+            0xD800 + (code - 0x10000 >> 10), 0xDC00 + (code - 0x10000 & 0x3FF))
+        for unit in units:
+            if unit < 0x80:
+                encoded.append(unit)
+            elif unit < 0x800:
+                encoded += bytes((0xC0 | unit >> 6, 0x80 | unit & 0x3F))
+            else:
+                encoded += bytes((0xE0 | unit >> 12, 0x80 | unit >> 6 & 0x3F,
+                                  0x80 | unit & 0x3F))
+    return bytes(encoded)
+
+
 def run(lib, callbacks, scripts, mode, extra):
     ctx = lib.duk_create_heap(*callbacks, None, None)
     if not ctx:
@@ -259,7 +281,7 @@ def run(lib, callbacks, scripts, mode, extra):
         name = json.loads(head)["name"]
         args = args.decode()
     for value in (mode, name, args):
-        encoded = value.encode()
+        encoded = cesu8_from_utf8(value)
         lib.duk_push_lstring(ctx, encoded, len(encoded))
     if lib.duk_pcall(ctx, 3):
         return 8
