@@ -1,0 +1,56 @@
+name: CI
+
+# 段1〜5 の固定試験を全件、スキップなしで実行する（README の「仮想画面で全件を確認する」手順）。
+# 対象環境は README のとおり Linux x86-64・CPython 3.12・Node.js 22。
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    # CPython 3.12 と libduktape207 を OS の版で固定するため ubuntu-latest にしない。
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      # 段4a: 公式 Linux x64 版の Node.js 22。
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+
+      - name: 依存の導入
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            python3-tk fonts-noto-cjk libseccomp2 libseccomp-dev \
+            libduktape207 xvfb xauth openssl build-essential
+
+      - name: 実行環境の記録
+        run: |
+          uname -r
+          /usr/bin/python3 --version
+          node --version
+          dpkg-query -W libduktape207 libseccomp2 python3-tk fonts-noto-cjk
+          fc-list | grep -c "Noto Sans CJK JP"
+
+      - name: isolate.node のビルド（段4a）
+        run: cc -Wall -Wextra -shared -fPIC isolate.c -lseccomp -o isolate.node
+
+      # スキップがあれば失敗にする（README: 段4a の確認ではスキップなしで通す）。
+      - name: 固定試験（全件・スキップなし）
+        run: |
+          xvfb-run -a /usr/bin/python3 -B -m unittest -v 2>&1 | tee unittest.log
+          tail -n 1 unittest.log | grep -qx 'OK' || {
+            echo "::error::スキップまたは失敗した試験があります"
+            grep -E 'skipped|FAIL|ERROR' unittest.log || true
+            exit 1
+          }
