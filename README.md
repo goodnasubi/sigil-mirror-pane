@@ -282,3 +282,40 @@ python3 -B -m unittest -v test_wasm_viewer
 試験用証明書を取得子だけに信頼させる。名前 ann、年齢 42 の送信で
 `hi ann`／`42`、年齢を 200 に変えて再送信すると `422`／`42` を確認する。
 別ポートの試験用モジュールで文書間の状態分離も確認する。
+
+## 段5a　WebMCPの列挙と一回許可の核
+
+[Issue #16](https://github.com/goodnasubi/sigil-mirror-pane/issues/16) の
+5a。画面への接続は5bで扱う。外部のAIエージェントや外部プロセスへの
+公開・接続は範囲外で、接続相手は閲覧器内の許可画面を介した利用者本人に限る。
+
+試験ページは `navigator.modelContext.registerTool`（または
+`document.modelContext.registerTool`）で操作を公開する。列挙するのは
+`annotations.readOnlyHint` が真の読み取り専用操作一つだけであり、
+書き込み系や読み取り専用と明示されていない操作は理由を示して列挙しない。
+
+```js
+navigator.modelContext.registerTool({
+    name: "greet",
+    description: "greeting",
+    annotations: {readOnlyHint: true},
+    execute: function (args) { return "hello " + args.name; }
+});
+```
+
+閲覧器側は `webmcp.Page(origin, document)` を作り、文書ごとのページ実行を
+`allow_page_execution()` で許可してから `enumerate_tools()` で列挙する。
+ページ実行許可だけでは操作を呼び出せない。`request(name, arguments)` は
+提供元、操作名、引数、結果の送付先（閲覧器の利用者画面）を返し、
+呼び出しは行わない。利用者が `allow_once()` で一回許可した場合だけ
+`execute` を呼び、文字列の結果を返す。`deny()`、再読込、遷移、戻る操作で
+未使用の許可は破棄され、呼出回数（`call_count`）は増えない。許可は
+永続保存しない。
+
+操作の実行は段3と同じ Duktape を、環境変数を空にした隔離サブプロセスで
+行う。文書64 KiB、操作名128バイト、引数の合計4 KiB、結果文字列16 KiB、
+実行時間2秒、メモリ256 MiBを上限とし、超過時は理由を示して止める。
+隔離と上限を強制できない環境では無効化する。混在コンテンツの遮断は
+WebMCPの許可で迂回できない。
+
+固定試験は `python3 -B -m unittest -v test_webmcp`。
