@@ -15,6 +15,7 @@ from unittest.mock import patch
 import fetch
 import wasm
 from test_wasm import ROOT, transport
+from test_viewer import collect_tk
 from viewer import Viewer
 
 
@@ -87,6 +88,7 @@ class WasmScreen(unittest.TestCase):
                             for name in ("index.html", "boot.mjs", "app.mjs", "app.wasm")}
         self.first, self.second = self.servers
         self.root = tk.Tk()
+        self.addCleanup(collect_tk, self)
         self.addCleanup(self.root.destroy)
         self.root.geometry("800x480")
         self.view = Viewer(self.root)
