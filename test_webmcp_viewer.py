@@ -74,7 +74,15 @@ class WebMcpViewerTests(unittest.TestCase):
                      '"name": "ann"', "結果の送付先: 閲覧器の利用者画面"):
             self.assertIn(text, v.webmcp_status["text"])
         self.assertEqual(v.webmcp_page.call_count, 0)
+        # 再列挙で保留中の要求と許可・拒否ボタンは無効になる。
+        v.webmcp_enumerate.invoke()
+        self.assertIn("操作: greet", v.webmcp_status["text"])
+        self.assertTrue(v.webmcp_allow.instate(["disabled"]))
+        self.assertTrue(v.webmcp_deny.instate(["disabled"]))
+        v.webmcp_allow.invoke()
+        self.assertEqual(v.webmcp_page.call_count, 0)
         # 拒否では呼出回数が増えない。
+        v.webmcp_request.invoke()
         v.webmcp_deny.invoke()
         self.assertIn("拒否しました", v.webmcp_status["text"])
         self.assertTrue(v.webmcp_allow.instate(["disabled"]))

@@ -224,6 +224,10 @@ class Viewer:
             self.webmcp_error(exc)
 
     def enumerate_webmcp(self):
+        # 再列挙で確認表示が置き換わるため、保留中の要求は破棄する。
+        self.webmcp_page.deny()
+        self.webmcp_allow.state(["disabled"])
+        self.webmcp_deny.state(["disabled"])
         try:
             tools = self.webmcp_page.enumerate_tools()
         except ViewerError as exc:
