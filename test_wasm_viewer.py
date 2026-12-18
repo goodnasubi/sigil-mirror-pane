@@ -1,5 +1,6 @@
 """段4b。試験用の信頼設定は HTTPS 取得子だけに渡す。"""
 
+from functools import partial
 import os
 import shutil
 import ssl
@@ -71,15 +72,30 @@ class WasmScreen(unittest.TestCase):
             cls.servers.append(server)
 
         run = subprocess.run
-        cls.real_run = staticmethod(run)
 
-        def trust_test_server(args, **kwargs):
+        # 試験子だけで接続先をこの二つのサーバーに限定し、実際の TLS 検証は残す。
+        addresses = [server.server_address for server in cls.servers]
+        bootstrap = f"""
+import socket, sys
+sys.path.insert(0, {str(Path(fetch.__file__).resolve().parent)!r})
+import fetch
+def local_connect(address, timeout, source_address):
+    assert address in {addresses!r}
+    return socket.create_connection(address, timeout, source_address)
+fetch.public_connect = local_connect
+fetch.main()
+"""
+
+        def test_run(args, *, trust=True, **kwargs):
             if args[1:4] == ["-I", "-S", str(Path(fetch.__file__).resolve())]:
                 assert kwargs["env"] == {} and kwargs["cwd"] == "/"
-                kwargs["env"] = {"SSL_CERT_FILE": cert}
+                if trust:
+                    kwargs["env"] = {"SSL_CERT_FILE": cert}
+                args = [*args[:3], "-c", bootstrap, *args[4:]]
             return run(args, **kwargs)
 
-        cls.enterClassContext(patch("subprocess.run", trust_test_server))
+        cls.untrusted_run = staticmethod(partial(test_run, trust=False))
+        cls.enterClassContext(patch("subprocess.run", test_run))
 
     def setUp(self):
         for server in self.servers:
@@ -146,7 +162,7 @@ class WasmScreen(unittest.TestCase):
         self.result("", "0")
 
     def test_untrusted_certificate(self):
-        with patch("subprocess.run", self.real_run):
+        with patch("subprocess.run", self.untrusted_run):
             self.view.toggle.invoke()
         self.failed("HTTPS 取得失敗")
         self.assertEqual(self.first.requests, [("/index.html", None)])

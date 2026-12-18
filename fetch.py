@@ -1,9 +1,11 @@
 """段2a。閲覧器側で HTTPS 文書を取得し、隔離検査に通った本文だけを返す。"""
 
 import http.client
+import ipaddress
 import json
 from pathlib import Path
 import re
+import socket
 import ssl
 import subprocess
 import sys
@@ -37,10 +39,43 @@ def validate(url):
     return parts
 
 
+def public_connect(address, timeout, source_address):
+    # 全候補を接続前に検査し、再解決せずに同じ sockaddr に接続する。
+    answers = socket.getaddrinfo(*address, type=socket.SOCK_STREAM)
+    for _, _, _, _, target in answers:
+        ip = ipaddress.ip_address(target[0])
+        if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
+            ip = ip.ipv4_mapped
+        if (not ip.is_global or ip.is_loopback or ip.is_link_local
+                or ip.is_multicast or ip.is_unspecified or ip.is_reserved
+                or (isinstance(ip, ipaddress.IPv6Address) and ip.is_site_local)):
+            raise Rejected("内部IPなど公開先以外への接続を遮断しました")
+
+    error = OSError("接続先がありません")
+    for family, kind, proto, _, target in answers:
+        try:
+            sock = socket.socket(family, kind, proto)
+        except OSError as exc:
+            error = exc
+            continue
+        try:
+            sock.settimeout(timeout)
+            if source_address:
+                sock.bind(source_address)
+            sock.connect(target)
+            return sock
+        except OSError as exc:
+            sock.close()
+            error = exc
+    raise error
+
+
 def request(parts, limit, *, resource=False, post=None):
     # 毎回新規接続。Cookie、認証情報、プロキシ設定を引き継がない。
     conn = http.client.HTTPSConnection(parts.hostname, parts.port, timeout=SECONDS,
                                        context=ssl.create_default_context())
+    # TLS の証明書検証と Host には元のホスト名を残す。
+    conn._create_connection = public_connect
     try:
         target = parts.path or "/"
         if parts.query:
@@ -135,7 +170,7 @@ def fetch(url: str) -> tuple[str, bytes]:
     return final, body
 
 
-if __name__ == "__main__":
+def main():
     limit = int(sys.argv[1])
     if sys.argv[2:] == ["resource"]:
         url, body = json.load(sys.stdin)
@@ -144,3 +179,7 @@ if __name__ == "__main__":
         sys.stdout.buffer.write(status.to_bytes(2, "big") + data)
     else:
         print(json.dumps(worker(sys.stdin.read(), limit)))
+
+
+if __name__ == "__main__":
+    main()

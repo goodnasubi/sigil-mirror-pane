@@ -24,6 +24,40 @@ class FetchTests(unittest.TestCase):
             with self.subTest(url=url), self.assertRaises(ViewerError):
                 fetch.fetch(url)
 
+    def test_internal_addresses_before_connect(self):
+        public = (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("8.8.8.8", 443))
+        for ip in ("10.1.2.3", "172.16.0.1", "192.168.0.1", "127.0.0.2",
+                   "169.254.1.2", "0.0.0.0", "::1", "fd00::1", "fe80::1",
+                   "64:ff9b::7f00:1", "64:ff9b::a9fe:a9fe", "fec0::1", "::127.0.0.1",
+                   "::ffff:127.0.0.1", "::ffff:192.168.1.1"):
+            answers = socket.getaddrinfo(ip, 443, type=socket.SOCK_STREAM,
+                                         flags=socket.AI_NUMERICHOST)
+            for redirected in (False, True):
+                def send(parts, limit):
+                    if redirected and parts.hostname == "example.invalid":
+                        return "//next.invalid/path", None
+                    return fetch.request(parts, limit)
+
+                with (
+                    self.subTest(ip=ip, redirected=redirected),
+                    patch("fetch.socket.getaddrinfo", return_value=[public, *answers]) as resolve,
+                    patch("fetch.socket.socket") as sock,
+                    self.assertRaisesRegex(fetch.Rejected, "内部IP"),
+                ):
+                    fetch.download(URL, MAX_BYTES, send)
+                host = "next.invalid" if redirected else "example.invalid"
+                resolve.assert_called_once_with(host, 443, type=socket.SOCK_STREAM)
+                sock.assert_not_called()
+
+    def test_connect_uses_checked_address(self):
+        target = ("2606:4700:4700::1111", 8443, 0, 0)
+        answers = [(socket.AF_INET6, socket.SOCK_STREAM, 6, "", target)]
+        with patch("fetch.socket.getaddrinfo", return_value=answers) as resolve, \
+                patch("fetch.socket.socket") as sock:
+            fetch.public_connect(("example.invalid", 8443), 10, None)
+            resolve.assert_called_once()
+            sock.return_value.connect.assert_called_once_with(target)
+
     def test_redirects(self):
         calls = []
 

@@ -345,3 +345,34 @@ WebMCPの許可で迂回できない。
 `.github/workflows/ci.yml` が main への push と Pull Request ごとに、GitHub Actions の
 ubuntu-24.04（CPython 3.12、Debian 系の libduktape207、Node.js 22）で isolate.node を
 ビルドし、Xvfb の仮想画面で段1〜5の固定試験を全件実行する。スキップが1件でもあれば失敗とする。
+
+## 段6b　外部の静的ページ
+
+段2の文書取得は利用者が指定した HTTPS URL とその HTTPS 転送先に限る。
+HTTP への転送は拒否し、自動取得や巡回はしない。初回と各転送で名前解決し、
+IPv4・IPv6（IPv4 射影アドレスを含む）の候補に一つでもプライベート、
+ループバック、リンクローカルなどの非公開先やマルチキャストがあれば接続しない。
+検査したアドレスに直接接続し、証明書は元のホスト名で検証する。
+段4b のループバック接続は試験子だけで試験サーバーに限定して行う。
+
+取得全体10秒、転送5回、本文64 KiB の上限を維持する。サブリソース取得、
+Cookie、永続状態はなく、JS は既定で無効。文書検査と配置は引き続き
+seccomp 隔離下で行う。終了タグが省略されたリスト項目などは親要素の終了時に
+まとめて閉じ、同じリストの次の項目にも文字色を持ち越さない。
+`template` 内の項目は番号に含めない。
+
+### 実ページの確認（2026-12-19 JST、Codex Cloud）
+
+この環境では直接の名前解決ができず、`fetch.fetch` は下記3件とも
+「HTTPS取得に失敗しました」となった。本文の読解を別途確認するため、
+Cloud の許可済みプロキシ経由で各 URL を個別に
+`curl --max-time 10 --max-filesize 65536 -H 'Accept-Encoding: identity'`
+で取得した（証明書検証あり、転送追跡なし）。非圧縮の本文をそのまま
+`check_https_document` と `layout`（幅900）に渡した結果を示す。
+閲覧器からの直接接続の成功は未確認。
+
+| URL | 本文の確認結果 |
+| --- | --- |
+| https://deb.debian.org/ | 読める（1,876 バイト）。Debian ミラーの説明と、先頭が「・/debian/」のリストを確認。 |
+| https://archive.apache.org/ | 読める（3,596 バイト）。Apache Software Foundation の過去の資料を収録する旨の本文を確認。 |
+| https://apt.llvm.org/ | 開けない。非圧縮を指定しても HTTP 200 の応答が gzip 符号化されており、段2の対象外。展開は行わなかった。 |

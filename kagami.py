@@ -179,7 +179,9 @@ class Document(HTMLParser):
             elif element == ("span", "count"):
                 self.counter = True
                 self.control = tag
-        if tag in TAGS:
+        if tag in TAGS and not self.templates:
+            if tag == "li":
+                self.close_element("li", stop_at_list=True)
             parent = self.stack[-1][1] if self.stack else None
             style = len(self.styles)
             self.styles.append((tag, parent))
@@ -211,16 +213,27 @@ class Document(HTMLParser):
             self.templates -= 1
         if tag == self.control:
             self.control = None
-        if self.stack and tag == self.stack[-1][0]:
-            self.stack.pop()
-            if tag in BLOCKS:
-                self.current = None
-            if tag in ("ul", "ol"):
-                self.lists.pop()
+        if tag in TAGS and not self.templates:
+            self.close_element(tag)
         elif tag == "a":
             self.link = None
         elif tag == self.raw:
             self.raw = None
+
+    def close_element(self, tag, *, stop_at_list=False):
+        # 省略された終了タグも内側から閉じる。入れ子のリストでは外側の li を残す。
+        for index in reversed(range(len(self.stack))):
+            name = self.stack[index][0]
+            if stop_at_list and name in ("ul", "ol"):
+                return
+            if name == tag:
+                while len(self.stack) > index:
+                    closed, _, _ = self.stack.pop()
+                    if closed in BLOCKS:
+                        self.current = None
+                    if closed in ("ul", "ol"):
+                        self.lists.pop()
+                return
 
     def handle_data(self, data):
         if self.raw == "style":

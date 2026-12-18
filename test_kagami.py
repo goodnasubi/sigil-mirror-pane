@@ -12,6 +12,17 @@ PAGE = """<style>h1 { color: #AA1122 } p {color:#234567;}</style>
 
 
 class LayoutTests(unittest.TestCase):
+    def test_omitted_end_tags_and_template(self):
+        rows = layout(b"""<ol><li>A<ul><li>B</ul>
+            <template><li>hidden</li></template><li><span>C<li>D</ol>
+            <div><span>E</div><p>F</p>
+            <style>ol{color:#112233}ul{color:#445566}span{color:#778899}</style>""", 300)
+        self.assertEqual([(r["text"], r["color"]) for r in rows], [
+            ("1. A", "#112233"), ("・B", "#445566"), ("2. ", "#112233"),
+            ("C", "#778899"), ("3. D", "#112233"), ("E", "#778899"),
+            ("F", "#000000"),
+        ])
+
     def test_stage6a_page(self):
         page = Path(__file__).with_name("fixtures") / "stage6a.html"
         rows = layout(page.read_bytes(), 64)
