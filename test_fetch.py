@@ -28,6 +28,7 @@ class FetchTests(unittest.TestCase):
         public = (socket.AF_INET, socket.SOCK_STREAM, 6, "", ("8.8.8.8", 443))
         for ip in ("10.1.2.3", "172.16.0.1", "192.168.0.1", "127.0.0.2",
                    "169.254.1.2", "0.0.0.0", "::1", "fd00::1", "fe80::1",
+                   "64:ff9b::7f00:1", "64:ff9b::a9fe:a9fe", "fec0::1", "::127.0.0.1",
                    "::ffff:127.0.0.1", "::ffff:192.168.1.1"):
             answers = socket.getaddrinfo(ip, 443, type=socket.SOCK_STREAM,
                                          flags=socket.AI_NUMERICHOST)

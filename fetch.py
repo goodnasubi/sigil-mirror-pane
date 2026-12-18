@@ -47,7 +47,8 @@ def public_connect(address, timeout, source_address):
         if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
             ip = ip.ipv4_mapped
         if (not ip.is_global or ip.is_loopback or ip.is_link_local
-                or ip.is_multicast or ip.is_unspecified):
+                or ip.is_multicast or ip.is_unspecified or ip.is_reserved
+                or (isinstance(ip, ipaddress.IPv6Address) and ip.is_site_local)):
             raise Rejected("内部IPなど公開先以外への接続を遮断しました")
 
     error = OSError("接続先がありません")
