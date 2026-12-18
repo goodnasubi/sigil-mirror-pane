@@ -73,8 +73,10 @@ GROUPS = ("thead", "tbody", "tfoot")
 TABLE_PARTS = ("table",) + GROUPS + ("tr",)
 CELLS = ("td", "th")
 TABLE_TAGS = TABLE_PARTS + ("caption",) + CELLS
-BLOCKS = HEADINGS + ("p", "div", "ul", "ol", "li", "blockquote", "pre") + TABLE_TAGS
-TAGS = BLOCKS + ("span", "strong", "em", "code")
+ITEMS = ("dt", "dd")
+BODY_TAGS = ("details", "summary", "figure", "figcaption", "dl") + ITEMS
+BLOCKS = HEADINGS + ("p", "div", "ul", "ol", "li", "blockquote", "pre") + TABLE_TAGS + BODY_TAGS
+TAGS = BLOCKS + ("img", "span", "strong", "em", "code")
 MAX_SPAN = 1000
 MAX_TABLE_DEPTH = 8
 SEPARATOR = "│"
@@ -170,6 +172,7 @@ class Document(HTMLParser):
         self.targets = []
         self.link = None
         self.stack = []
+        self.positions = {tag: [] for tag in TAGS}
         self.styles = []
         self.lists = []
         self.containers = [self.blocks]
@@ -219,12 +222,23 @@ class Document(HTMLParser):
             if tag in TABLE_TAGS and not self.open_table_part(tag):
                 return
             if tag == "li":
-                self.close_element("li", stop_at_list=True)
+                self.close_element("li", ("ul", "ol"))
+            elif tag in ITEMS:
+                # 直前の項目だけを閉じ、外側の dl や表のセルを越えない。
+                previous = max(ITEMS, key=self.last)
+                self.close_element(previous)
+            elif tag == "img" and not (alt := dict(attrs).get("alt")):
+                return
             parent = self.stack[-1][1] if self.stack else None
             style = len(self.styles)
             self.styles.append((tag, parent))
             pre = tag == "pre" or bool(self.stack and self.stack[-1][2])
+            self.positions[tag].append(len(self.stack))
             self.stack.append((tag, style, pre))
+            if tag == "img":
+                self.add_text(alt)
+                self.pop_element()
+                return
             if tag in BLOCKS:
                 self.current = None
             if tag in ("ul", "ol"):
@@ -308,6 +322,7 @@ class Document(HTMLParser):
 
     def pop_element(self):
         closed, _, _ = self.stack.pop()
+        self.positions[closed].pop()
         if closed in BLOCKS:
             self.current = None
         if closed in ("ul", "ol"):
@@ -319,23 +334,30 @@ class Document(HTMLParser):
         elif closed == "table":
             self.tables.pop()
 
-    def close_element(self, tag, *, stop_at_list=False):
-        # 省略された終了タグも内側から閉じる。入れ子のリストでは外側の li を残す。
-        # 表の部品は最も内側の表の中だけ、それ以外の要素はセルや表を越えて閉じない。
-        if tag == "table":
-            bounds = ()
-        elif tag in TABLE_TAGS:
-            bounds = ("table",)
+    def last(self, tag):
+        # 深い入れ子で対応のない終了タグが続いても、毎回スタックを走査しない。
+        positions = self.positions[tag]
+        return positions[-1] if positions else -1
+
+    def close_element(self, tag, stops=()):
+        index = self.last(tag)
+        if index < 0:
+            return
+        if tag in TABLE_TAGS:
+            if tag != "table":
+                stops += ("table",)
         else:
-            bounds = ("table", "caption") + CELLS
-        for index in reversed(range(len(self.stack))):
-            name = self.stack[index][0]
-            if name == tag:
-                while len(self.stack) > index:
-                    self.pop_element()
-                return
-            if name in bounds or (stop_at_list and name in ("ul", "ol")):
-                return
+            stops += ("table", "caption") + CELLS
+            if tag in ITEMS:
+                stops += ("dl",)
+            elif tag == "summary":
+                stops += ("details",)
+            elif tag == "figcaption":
+                stops += ("figure",)
+        if any(self.last(name) > index for name in stops):
+            return
+        while len(self.stack) > index:
+            self.pop_element()
 
     def handle_data(self, data):
         if self.raw == "style":
@@ -363,7 +385,9 @@ class Document(HTMLParser):
                         if name in BLOCKS and name not in TABLE_PARTS),
                        self.stack[0][0] if self.stack else "br")
             self.current = []
-            self.containers[-1].append((tag, self.current))
+            label = max(self.last(name) for name in ("summary", "figcaption", "dt"))
+            indent = len(self.positions["dd"])
+            self.containers[-1].append((tag, self.current, label > self.last("dd"), indent))
         _, style, pre = self.stack[-1] if self.stack else ("br", None, False)
         self.current.append((data, self.link, self.control, style, pre))
 
@@ -411,19 +435,20 @@ class Document(HTMLParser):
             if isinstance(block, Table):
                 y = self.place_table(block, x, width, y, out, bold)
                 continue
-            tag, parts = block
+            tag, parts, label, indent = block
             size = (24 if tag in HEADINGS else 16) * self.zoom // 100
-            columns = max(1, width // size)
+            offset = min(indent, max(0, width // size - 1)) * size
+            columns = max(1, (width - offset) // size)
             line = []
             for cell in self.cells(parts, self.resolved):
                 if cell is None or len(line) == columns:
-                    out.extend(runs(tag, line, x, y, size, bold))
+                    out.extend(runs(tag, line, x + offset, y, size, bold or label))
                     y += size * 5 // 4
                     line = []
                 if cell is not None:
                     line.append(cell)
             if line:
-                out.extend(runs(tag, line, x, y, size, bold))
+                out.extend(runs(tag, line, x + offset, y, size, bold or label))
                 y += size * 5 // 4
         return y
 
