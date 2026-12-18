@@ -21,6 +21,20 @@ def collect_tk(case):
     gc.collect()
 
 
+class DrawTests(unittest.TestCase):
+    def test_stage6a_canvas(self):
+        page = Path(__file__).with_name("fixtures") / "stage6a.html"
+        view = Mock(width=64, rows=kagami.layout(page.read_bytes(), 64))
+        Viewer.draw(view, 240)
+        calls = view.canvas.create_text.call_args_list
+        self.assertEqual("".join(c.kwargs["text"] for c in calls),
+                         "先春夏秋冬次後・甲・乙1. 一・内2. 二引用  xy末")
+        self.assertEqual([c.args for c in calls[3:7]],
+                         [(48, 0), (0, 20), (16, 20), (0, 40)])
+        self.assertEqual([c.kwargs["fill"] for c in calls[3:7]],
+                         ["#cc0000", "#cc0000", "#008800", "#112233"])
+
+
 class ReadTests(unittest.TestCase):
     def test_read_limit(self):
         stream = mock_open(read_data=b"x" * 65537)
