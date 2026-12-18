@@ -1,5 +1,6 @@
 import subprocess
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 import kagami
@@ -11,6 +12,28 @@ PAGE = """<style>h1 { color: #AA1122 } p {color:#234567;}</style>
 
 
 class LayoutTests(unittest.TestCase):
+    def test_stage6a_page(self):
+        page = Path(__file__).with_name("fixtures") / "stage6a.html"
+        rows = layout(page.read_bytes(), 64)
+        self.assertEqual([(r["text"], r["x"], r["y"], r["color"]) for r in rows], [
+            ("先", 0, 0, "#112233"), ("春", 16, 0, "#224466"),
+            ("夏秋", 32, 0, "#cc0000"), ("冬", 0, 20, "#cc0000"),
+            ("次", 16, 20, "#008800"), ("後", 0, 40, "#112233"),
+            ("・甲", 0, 60, "#445566"), ("・乙", 0, 80, "#445566"),
+            ("1. 一", 0, 100, "#000099"), ("・内", 0, 120, "#445566"),
+            ("2. 二", 0, 140, "#000099"), ("引用", 0, 160, "#112233"),
+            ("  x", 0, 180, "#777777"), ("y", 0, 200, "#777777"),
+            ("末", 0, 220, "#112233"),
+        ])
+
+    def test_stage6a_link_and_breaks(self):
+        links = []
+        rows = layout(b'<p><a href="next">ab<strong>cd</strong></a><br/><br>e</p>'
+                      b'<style>strong{color:#ffffff}</style>', 64, links=links)
+        self.assertEqual(links, ["next"])
+        self.assertEqual([(r["text"], r["y"], r.get("links")) for r in rows],
+                         [("ab", 0, [0, 0]), ("cd", 0, [0, 0]), ("e", 40, None)])
+
     def test_coordinates(self):
         self.assertEqual(layout(PAGE, 64), [
             dict(tag="h1", text="鏡", color="#aa1122", x=0, y=0, size=24),

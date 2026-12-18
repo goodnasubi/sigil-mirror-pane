@@ -67,7 +67,9 @@ def _process(document, width, zoom, links, check_https, controls=None):
 
 
 
-TAGS = ("h1", "h2", "h3", "h4", "h5", "h6", "p")
+HEADINGS = ("h1", "h2", "h3", "h4", "h5", "h6")
+BLOCKS = HEADINGS + ("p", "div", "ul", "ol", "li", "blockquote", "pre")
+TAGS = BLOCKS + ("span", "strong", "em", "code")
 
 
 class MixedContent(Exception):
@@ -135,6 +137,9 @@ class Document(HTMLParser):
         self.colors = {}
         self.targets = []
         self.link = None
+        self.stack = []
+        self.styles = []
+        self.lists = []
         self.current = None
         self.raw = None
         self.templates = 0
@@ -175,8 +180,23 @@ class Document(HTMLParser):
                 self.counter = True
                 self.control = tag
         if tag in TAGS:
-            self.current = []
-            self.blocks.append((tag, self.current))
+            parent = self.stack[-1][1] if self.stack else None
+            style = len(self.styles)
+            self.styles.append((tag, parent))
+            pre = tag == "pre" or bool(self.stack and self.stack[-1][2])
+            self.stack.append((tag, style, pre))
+            if tag in BLOCKS:
+                self.current = None
+            if tag in ("ul", "ol"):
+                self.lists.append(0 if tag == "ol" else None)
+            elif tag == "li" and self.lists:
+                marker = "・"
+                if self.lists[-1] is not None:
+                    self.lists[-1] += 1
+                    marker = f"{self.lists[-1]}. "
+                self.add_text(marker)
+        elif tag == "br":
+            self.add_text(None)
         elif tag == "a":
             href = dict(attrs).get("href")
             self.link = None
@@ -191,8 +211,12 @@ class Document(HTMLParser):
             self.templates -= 1
         if tag == self.control:
             self.control = None
-        if tag in TAGS:
-            self.current = None
+        if self.stack and tag == self.stack[-1][0]:
+            self.stack.pop()
+            if tag in BLOCKS:
+                self.current = None
+            if tag in ("ul", "ol"):
+                self.lists.pop()
         elif tag == "a":
             self.link = None
         elif tag == self.raw:
@@ -210,39 +234,85 @@ class Document(HTMLParser):
                         match = re.fullmatch(r"color\s*:\s*(#[0-9a-f]{6})", value.strip().lower())
                         if match:
                             self.colors[tag] = match[1]
-        elif self.raw is None and self.current is not None:
-            self.current.append((data, self.link, self.control))
+        elif self.raw is None and self.stack and not self.templates:
+            self.add_text(data)
+
+    def add_text(self, data):
+        if self.templates:
+            return
+        if self.current is None:
+            tag = next((name for name, _, _ in reversed(self.stack) if name in BLOCKS),
+                       self.stack[0][0] if self.stack else "br")
+            self.current = []
+            self.blocks.append((tag, self.current))
+        _, style, pre = self.stack[-1] if self.stack else ("br", None, False)
+        self.current.append((data, self.link, self.control, style, pre))
+
+    def cells(self, parts, colors):
+        space = False
+        previous = None
+        for data, link, control, style, pre in parts:
+            if control and self.counter and self.button:
+                continue
+            if data is None:
+                data = "\n"
+                pre = True
+            if pre:
+                data = data.replace("\r\n", "\n").replace("\r", "\n")
+            for char in data:
+                if pre and char == "\n":
+                    space = False
+                    previous = None
+                    yield None
+                    continue
+                if not pre and char.isspace():
+                    space = True
+                    continue
+                color = colors[style]
+                if space and previous is not None:
+                    yield " ", link if previous[1] == link else None, previous[2]
+                space = False
+                previous = (char, link, color)
+                yield previous
 
     def lines(self, width, zoom):
+        # 後置の style も反映し、親から順に文字色を解決する。
+        colors = []
+        for name, parent in self.styles:
+            inherited = colors[parent] if parent is not None else "#000000"
+            colors.append(self.colors.get(name, inherited))
         y = 0
         for tag, parts in self.blocks:
-            # 空白を畳んだ後も各セルとリンク番号を対応させる。
-            text, links = [], []
-            space = False
-            for data, link, control in parts:
-                if control and self.counter and self.button:
-                    continue
-                for char in data:
-                    if char.isspace():
-                        space = True
-                        continue
-                    if space and text:
-                        text.append(" ")
-                        links.append(link if links[-1] == link else None)
-                    space = False
-                    text.append(char)
-                    links.append(link)
-            text = "".join(text)
-            size = (16 if tag == "p" else 24) * zoom // 100
+            size = (24 if tag in HEADINGS else 16) * zoom // 100
             columns = max(1, width // size)
-            for start in range(0, len(text), columns):
-                row = dict(tag=tag, text=text[start:start + columns], x=0, y=y,
-                           size=size, color=self.colors.get(tag, "#000000"))
-                cells = links[start:start + columns]
-                if any(cell is not None for cell in cells):
-                    row["links"] = cells
-                yield row
+            line = []
+            for cell in self.cells(parts, colors):
+                if cell is None or len(line) == columns:
+                    yield from runs(tag, line, y, size)
+                    y += size * 5 // 4
+                    line = []
+                if cell is not None:
+                    line.append(cell)
+            if line:
+                yield from runs(tag, line, y, size)
                 y += size * 5 // 4
+
+
+def runs(tag, line, y, size):
+    # 折り返し位置を決めてから、同じ行を色ごとの描画単位に分ける。
+    start = 0
+    while start < len(line):
+        color = line[start][2]
+        end = start + 1
+        while end < len(line) and line[end][2] == color:
+            end += 1
+        text, links, _ = zip(*line[start:end])
+        row = dict(tag=tag, text="".join(text), x=start * size, y=y,
+                   size=size, color=color)
+        if any(link is not None for link in links):
+            row["links"] = links
+        yield row
+        start = end
 
 
 def isolate(memory=MEMORY):
