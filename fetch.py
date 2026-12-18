@@ -137,6 +137,12 @@ def request(parts, limit, *, resource=False, post=None):
             if encoding == "gzip":
                 # 全量を受信してから展開し、失敗時は部分本文を返さない。
                 body = gunzip(body, limit)
+            charset = (response.headers.get_param("charset")
+                       if "charset" in response.getheader("Content-Type", "").lower() else None)
+            if charset is not None:
+                if not isinstance(charset, str) or not re.fullmatch(r"[a-zA-Z0-9_-]{1,40}", charset):
+                    raise Rejected("不正なcharsetです")
+                return None, body, charset
             return None, body
     finally:
         conn.close()
@@ -145,11 +151,11 @@ def request(parts, limit, *, resource=False, post=None):
 def download(url, limit, transport=request):
     for hop in range(REDIRECTS + 1):
         parts = validate(url)
-        location, body = transport(parts, limit)
+        location, body, *charset = transport(parts, limit)
         if location is None:
             if len(body) > limit:
                 raise Rejected("入力が64 KiBを超えています")
-            return url, body
+            return url, body, *charset
         if urlsplit(location).scheme == "http":
             raise Rejected("平文HTTPへの降格を遮断しました")
         if hop == REDIRECTS:
@@ -159,7 +165,7 @@ def download(url, limit, transport=request):
 
 def worker(url, limit, transport=request):
     try:
-        url, body = download(url, limit, transport)
+        url, body, *charset = download(url, limit, transport)
     except ssl.SSLCertVerificationError:
         return "証明書の検証に失敗しました"
     except TimeoutError:
@@ -168,7 +174,7 @@ def worker(url, limit, transport=request):
         return str(error)
     except (OSError, ValueError, http.client.HTTPException):
         return "HTTPS取得に失敗しました"
-    return [url, body.hex()]
+    return [url, body.hex(), *charset]
 
 
 def _receive(url):
@@ -196,10 +202,8 @@ def _receive(url):
 def fetch(url: str) -> tuple[str, bytes]:
     from kagami import check_https_document
 
-    final, encoded = _receive(url)
-    body = bytes.fromhex(encoded)
-    check_https_document(body)
-    return final, body
+    final, encoded, *charset = _receive(url)
+    return final, check_https_document(bytes.fromhex(encoded), *charset)
 
 
 def main():
