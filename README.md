@@ -21,7 +21,7 @@ Tkinter、Noto Sans CJK JP を用意し、次のコマンドで起動する。
 python3 -B viewer.py
 ```
 
-「開く…」でローカルの UTF-8 文書を選ぶ。ウィンドウの幅を変えるか、
+「開く…」でローカル文書（対応文字コードは段6g参照）を選ぶ。ウィンドウの幅を変えるか、
 100%・200% を選ぶと先頭から再配置する。縦スクロールには右側のバーか
 マウスホイールを使う。表示本文内の下線付きの文字（`a href`）をクリックすると、
 リンク先を同じ画面に表示する。
@@ -51,7 +51,7 @@ Linux x86-64、CPython 3.12、libseccomp.so.2 を使用する。試験はリポ�
 python3 -B -m unittest -v
 ```
 
-閲覧器からは UTF-8 のバイト列、幅、拡大率を渡して
+閲覧器からは文書のバイト列、幅、拡大率を渡して
 `layout(data, width, zoom=100)` を呼ぶ。行ごとに要素名、テキスト、文字色、
 左上座標、文字サイズを返す。ファイル選択と描画は 1b、リンク移動は 1c で扱う。
 
@@ -494,3 +494,30 @@ https://deb.debian.org/ のいずれも「HTTPS取得に失敗しました」と
 
 `fetch.fetch` で https://www.kernel.org/ と https://deb.debian.org/ に直接接続を試みた。
 ともに「HTTPS取得に失敗しました」となり、実ページでの表示は未確認。
+
+## 段6g　日本語の文字コード
+
+- HTTPS では最終応答の `Content-Type` の `charset` を優先する。指定がなければ、
+  ローカル文書と同じく、文書中で最初の文字コード宣言を使う。
+  `<meta charset="Shift_JIS">` と
+  `<meta http-equiv="Content-Type" content="text/html; charset=EUC-JP">` に対応する。
+- 大文字・小文字を区別せず、UTF-8（UTF8）、Shift_JIS（Shift-JIS、SJIS、CP932、
+  Windows-31J、MS932）、EUC-JP（EUC_JP）、ISO-2022-JP（ISO2022JP）を受け付ける。
+  Shift_JIS 系は一律に CP932 として読み、丸数字などの拡張文字も扱う。
+- 宣言なしは従来どおり UTF-8 として読む。ISO-2022-JP の漢字指定
+  （ESC $ B、ESC $ @）が宣言なしで現れた場合は拒否する。自動推定はしない。
+  未対応の宣言や指定の文字コードで復号できない入力は理由を表示し、文書全体を開かない。
+  宣言と実体が違っても復号可能な場合は宣言に従うため、文字化けすることがある。
+- 取得全体10秒、転送5回のまま、gzip 圧縮時・展開後の変換前・UTF-8 変換後の
+  本文をそれぞれ最大64 KiBとする。ローカルでも変換前後に同じ上限を適用する。
+  隔離内で全文を復号し、HTTPS では復号した文書を混在コンテンツ検査に通す。
+  UTF-8 以外の文書は閲覧専用で、JS・Wasm・WebMCP の操作を有効にしない。
+  接続先の制限、サブリソースと Cookie を使わない方針は変わらない。
+
+固定試験は `python3 -B -m unittest -v test_stage6g test_fetch test_kagami`。
+
+### 実ページの確認（段6g、Codex Cloud）
+
+`fetch.fetch` で https://www.kernel.org/ と https://deb.debian.org/ に直接接続を試みた。
+いずれも「HTTPS取得に失敗しました」となり、実ページの表示は未確認。
+日本語の各文字コードは固定の HTTP 応答とローカル文書で確認した。

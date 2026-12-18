@@ -483,7 +483,7 @@ class Viewer:
                 self.add.pack(side="left", padx=8)
                 self.count.pack(side="left")
                 self.panel.pack(before=self.canvas, fill="x")
-        if self.webmcp_page is None and b"modelContext" in self.data \
+        if self.webmcp_page is None and "legacy" not in self.controls and b"modelContext" in self.data \
                 and b"registerTool" in self.data:
             origin = self.url or "ローカル文書"
             self.webmcp_page = webmcp.Page(origin, self.data)

@@ -1,5 +1,7 @@
 """Kagami 段2a。閲覧器からは layout を呼び、文書は隔離後にだけ解釈する。"""
 
+import codecs
+from email.message import Message
 import json
 import os
 import re
@@ -20,15 +22,60 @@ class ViewerError(Exception):
     """閲覧器で表示する理由。"""
 
 
+# 隔離後はモジュールを読み込めない。宣言から任意のコーデックを引かない。
+CHARSETS = {
+    "utf-8": "utf-8", "utf8": "utf-8",
+    "shift_jis": "cp932", "shift-jis": "cp932", "sjis": "cp932",
+    "cp932": "cp932", "windows-31j": "cp932", "ms932": "cp932",
+    "euc-jp": "euc_jp", "euc_jp": "euc_jp",
+    "iso-2022-jp": "iso2022_jp", "iso2022jp": "iso2022_jp",
+}
+
+
+class CheckedDocument(bytes):
+    """混在検査済みの UTF-8。再配置時に元の meta を再適用しない。"""
+
+
+class CharsetParser(HTMLParser):
+    charset = None
+
+    def handle_starttag(self, tag, attrs):
+        if tag != "meta" or self.charset is not None:
+            return
+        fields = dict(attrs)
+        if "charset" in fields:
+            self.charset = fields["charset"] or ""
+        elif (fields.get("http-equiv") or "").strip().lower() == "content-type":
+            message = Message()
+            message["Content-Type"] = fields.get("content") or ""
+            self.charset = message.get_param("charset")
+
+
+def document_codec(data, charset):
+    if not charset:
+        parser = CharsetParser()
+        # ASCII の宣言だけを探すため、バイト位置を保ったまま仮読みする。
+        parser.feed(data.decode("latin1"))
+        parser.close()
+        charset = parser.charset
+    if charset is None:
+        # ISO-2022-JP の漢字指定も ASCII 範囲に収まる。推定変換はしない。
+        if b"\x1b$B" in data or b"\x1b$@" in data:
+            return None
+        return "utf-8"
+    if isinstance(charset, str) and charset.isascii():
+        return CHARSETS.get(charset.strip().lower())
+
+
 def layout(document: bytes, width: int, zoom: int = 100, *, links=None, controls=None) -> list[dict]:
     return _process(document, width, zoom, links, False, controls)
 
 
-def check_https_document(document: bytes) -> None:
-    _process(document, 1, 100, None, True)
+def check_https_document(document: bytes, charset="") -> bytes:
+    return _process(document, 1, 100, None, True, charset=charset)
 
 
-def _process(document, width, zoom, links, check_https, controls=None):
+def _process(document, width, zoom, links, check_https, controls=None, charset=""):
     if len(document) > MAX_BYTES:
         raise ViewerError("入力が64 KiBを超えています")
     if not (type(width) is int and 1 <= width <= 16384
@@ -36,10 +83,12 @@ def _process(document, width, zoom, links, check_https, controls=None):
         raise ViewerError("幅または拡大率が対象外です")
     if sys.platform != HOST[0]:
         raise ViewerError(DISABLED)
+    if isinstance(document, CheckedDocument):
+        charset = "utf-8"
     try:
         worker = subprocess.run(
             [sys.executable, "-I", "-S", str(Path(__file__).resolve()),
-             str(width), str(zoom), str(int(check_https))],
+             str(width), str(zoom), str(int(check_https)), charset],
             input=document, capture_output=True, timeout=SECONDS,
             env={}, cwd="/", start_new_session=True,
         )
@@ -50,12 +99,21 @@ def _process(document, width, zoom, links, check_https, controls=None):
     if worker.returncode:
         raise ViewerError({
             2: "メモリ上限128 MiBに達しました",
-            3: "UTF-8の文書を指定してください",
+            3: "宣言された文字コード（宣言なしはUTF-8）で読めないバイト列です",
+            7: "charsetの宣言がないか未対応です",
+            8: "UTF-8変換後の本文が64 KiBを超えています",
             4: DISABLED,
             6: "混在コンテンツを遮断しました",
             5: "入力が64 KiBを超えています",
         }.get(worker.returncode, "文書処理を中止しました"))
+    if check_https:
+        legacy, body = json.loads(worker.stdout)
+        checked = CheckedDocument(body.encode())
+        checked.legacy = legacy
+        return checked
     rows, targets, detected = json.loads(worker.stdout)
+    if isinstance(document, CheckedDocument) and document.legacy:
+        detected = ["legacy"]
     if controls is not None:
         controls[:] = detected
     if links is None:
@@ -603,7 +661,9 @@ def isolate(memory=MEMORY):
 
 
 def main():
-    width, zoom, check_https = map(int, sys.argv[1:])
+    width, zoom, check_https = map(int, sys.argv[1:4])
+    for codec in set(CHARSETS.values()):
+        codecs.lookup(codec)
     try:
         isolate()
     except (ImportError, OSError, ValueError, AttributeError):
@@ -613,12 +673,23 @@ def main():
         data = sys.stdin.buffer.read(MAX_BYTES + 1)
         if len(data) > MAX_BYTES:
             return 5
-        doc.feed(data.decode("utf-8"))
+        codec = document_codec(data, sys.argv[4])
+        if codec is None:
+            return 7
+        if codec == "iso2022_jp" and re.search(rb"\x1b(?!\$[B@]|\([BJ])", data):
+            return 3
+        source = data.decode(codec)
+        if len(source.encode()) > MAX_BYTES:
+            return 8
+        legacy = codec != "utf-8"
+        doc.feed(source)
         doc.close()
         controls = ["counter"] if doc.counter and doc.button else []
         if doc.wasm:
             controls.append("wasm")
-        output = ([], [], []) if check_https else (
+        if legacy:
+            controls = ["legacy"]
+        output = (legacy, source) if check_https else (
             doc.lines(width, zoom), doc.targets, controls)
         sys.stdout.buffer.write(json.dumps(output).encode())
         return 0
