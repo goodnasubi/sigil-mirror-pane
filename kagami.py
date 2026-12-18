@@ -75,8 +75,12 @@ CELLS = ("td", "th")
 TABLE_TAGS = TABLE_PARTS + ("caption",) + CELLS
 ITEMS = ("dt", "dd")
 BODY_TAGS = ("details", "summary", "figure", "figcaption", "dl") + ITEMS
+SECTIONS = ("header", "footer", "main", "nav", "article", "section", "aside", "address")
+INLINE = ("small", "sub", "sup", "mark", "time", "abbr", "cite", "q",
+          "kbd", "samp", "var", "ins", "del", "s", "u")
 BLOCKS = HEADINGS + ("p", "div", "ul", "ol", "li", "blockquote", "pre") + TABLE_TAGS + BODY_TAGS
-TAGS = BLOCKS + ("img", "span", "strong", "em", "code")
+BLOCKS += SECTIONS + ("hr",)
+TAGS = BLOCKS + INLINE + ("img", "span", "strong", "em", "code")
 MAX_SPAN = 1000
 MAX_TABLE_DEPTH = 8
 SEPARATOR = "│"
@@ -172,6 +176,7 @@ class Document(HTMLParser):
         self.targets = []
         self.link = None
         self.stack = []
+        self.text_blocks = []
         self.positions = {tag: [] for tag in TAGS}
         self.styles = []
         self.lists = []
@@ -241,6 +246,14 @@ class Document(HTMLParser):
                 return
             if tag in BLOCKS:
                 self.current = None
+                if tag not in TABLE_PARTS:
+                    self.text_blocks.append(tag)
+            if tag == "hr":
+                self.add_text("─")
+                self.pop_element()
+                return
+            if tag == "q":
+                self.add_text("「")
             if tag in ("ul", "ol"):
                 self.lists.append(0 if tag == "ol" else None)
             elif tag == "li" and self.lists:
@@ -320,10 +333,20 @@ class Document(HTMLParser):
             self.handle_starttag("tr", [])
         return True
 
+    def close(self):
+        super().close()
+        # 文末まで閉じられなかった引用も、内側から順に閉じる。
+        while self.positions["q"]:
+            self.pop_element()
+
     def pop_element(self):
+        if self.stack[-1][0] == "q":
+            self.add_text("」")
         closed, _, _ = self.stack.pop()
         self.positions[closed].pop()
         if closed in BLOCKS:
+            if closed not in TABLE_PARTS:
+                self.text_blocks.pop()
             self.current = None
         if closed in ("ul", "ol"):
             self.lists.pop()
@@ -381,20 +404,21 @@ class Document(HTMLParser):
             return
         if self.current is None:
             # セルの外の表内の文字は、表の前後の本文として表の親に置く。
-            tag = next((name for name, _, _ in reversed(self.stack)
-                        if name in BLOCKS and name not in TABLE_PARTS),
-                       self.stack[0][0] if self.stack else "br")
+            tag = self.stack[0][0] if self.stack else "br"
+            if self.text_blocks:
+                tag = self.text_blocks[-1]
             self.current = []
             label = max(self.last(name) for name in ("summary", "figcaption", "dt"))
             indent = len(self.positions["dd"])
             self.containers[-1].append((tag, self.current, label > self.last("dd"), indent))
         _, style, pre = self.stack[-1] if self.stack else ("br", None, False)
-        self.current.append((data, self.link, self.control, style, pre))
+        emphasis = bool(self.positions["mark"] or self.positions["kbd"])
+        self.current.append((data, self.link, self.control, style, pre, emphasis))
 
     def cells(self, parts, colors):
         space = False
         previous = None
-        for data, link, control, style, pre in parts:
+        for data, link, control, style, pre, emphasis in parts:
             if control and self.counter and self.button:
                 continue
             if data is None:
@@ -413,9 +437,9 @@ class Document(HTMLParser):
                     continue
                 color = colors[style]
                 if space and previous is not None:
-                    yield " ", link if previous[1] == link else None, previous[2]
+                    yield " ", link if previous[1] == link else None, previous[2], previous[3]
                 space = False
-                previous = (char, link, color)
+                previous = (char, link, color, emphasis)
                 yield previous
 
     def lines(self, width, zoom):
@@ -539,17 +563,17 @@ class Document(HTMLParser):
 
 
 def runs(tag, line, x, y, size, bold=False):
-    # 折り返し位置を決めてから、同じ行を色ごとの描画単位に分ける。
+    # 折り返し位置を決めてから、同じ行を色と太字ごとの描画単位に分ける。
     start = 0
     while start < len(line):
-        color = line[start][2]
+        color, emphasis = line[start][2:]
         end = start + 1
-        while end < len(line) and line[end][2] == color:
+        while end < len(line) and line[end][2:] == (color, emphasis):
             end += 1
-        text, links, _ = zip(*line[start:end])
+        text, links, _, _ = zip(*line[start:end])
         row = dict(tag=tag, text="".join(text), x=x + start * size, y=y,
                    size=size, color=color)
-        if bold:
+        if bold or emphasis:
             row["bold"] = True
         if any(link is not None for link in links):
             row["links"] = links
