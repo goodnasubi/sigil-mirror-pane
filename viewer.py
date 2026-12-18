@@ -490,8 +490,8 @@ class Viewer:
             self.webmcp_panel.pack(before=self.canvas, fill="x")
         height = 0
         if self.rows:
-            last = self.rows[-1]
-            height = last["y"] + last["size"] * 5 // 4
+            # 表のセルは列ごとに並べるため、最後の行が最も下とは限らない。
+            height = max(row["y"] + row["size"] * 5 // 4 for row in self.rows)
         self.canvas.configure(scrollregion=(0, 0, self.width, height))
         self.canvas.yview_moveto(0)
         self.draw(height)
@@ -506,6 +506,8 @@ class Viewer:
             for i, char in enumerate(row["text"]):
                 link = row["links"][i] if "links" in row else None
                 face = (HOST[2], -size)
+                if row.get("bold"):
+                    face += ("bold",)
                 if link is not None:
                     face += ("underline",)
                 item = canvas.create_text(row["x"] + i * size, row["y"], anchor="nw",

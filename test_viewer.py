@@ -34,6 +34,20 @@ class DrawTests(unittest.TestCase):
         self.assertEqual([c.kwargs["fill"] for c in calls[3:7]],
                          ["#cc0000", "#cc0000", "#008800", "#112233"])
 
+    def test_stage6d_canvas(self):
+        # th は太字、区切りは表の文字色で列の境に描く。
+        page = Path(__file__).with_name("fixtures") / "stage6d.html"
+        view = Mock(width=320, rows=kagami.layout(page.read_bytes(), 320))
+        Viewer.draw(view, 140)
+        calls = view.canvas.create_text.call_args_list
+        fonts = {c.kwargs["text"]: c.kwargs["font"] for c in calls}
+        self.assertEqual(fonts["名"], (kagami.HOST[2], -16, "bold"))
+        self.assertEqual(fonts["計"], (kagami.HOST[2], -16, "bold"))
+        self.assertEqual(fonts["り"], (kagami.HOST[2], -16))
+        separators = [c for c in calls if c.kwargs["text"] == "│"]
+        self.assertEqual([c.args for c in separators], [(48, 40), (48, 60), (48, 80), (48, 100)])
+        self.assertEqual({c.kwargs["fill"] for c in separators}, {"#112233"})
+
 
 class ReadTests(unittest.TestCase):
     def test_read_limit(self):
@@ -96,6 +110,22 @@ class CanvasTests(unittest.TestCase):
                          "鏡" + "春夏秋冬" * 4)
         c.yview_moveto(1)
         self.assertGreater(c.canvasy(0), 0)
+
+    def test_table_height_and_bold(self):
+        self.require_font()
+        self.path.write_text("<table><tr><th>見出し<td>" + "長" * 60 + "<td>x</table>",
+                             encoding="utf8")
+        self.view.load(self.path)
+        self.root.update()
+        rows = self.view.rows
+        bottom = max(r["y"] + r["size"] * 5 // 4 for r in rows)
+        self.assertGreater(bottom, 20)
+        region = self.canvas.cget("scrollregion").split()
+        self.assertEqual(int(float(region[3])), bottom)
+        heading = next(i for i in self.canvas.find_all()
+                       if self.canvas.type(i) == "text" and self.canvas.itemcget(i, "text") == "見")
+        self.assertIn("bold", self.canvas.itemcget(heading, "font"))
+        self.assertIn("見出し", self.screen_text())
 
     def test_errors_clear_document(self):
         self.require_font()
