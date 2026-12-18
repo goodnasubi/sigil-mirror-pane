@@ -10,6 +10,7 @@ import ssl
 import subprocess
 import sys
 from urllib.parse import urljoin, urlsplit
+import zlib
 
 SECONDS = 10
 REDIRECTS = 5
@@ -37,6 +38,29 @@ def validate(url):
                  for label in host.removesuffix(".").split(".")):
         raise Rejected("URLが不正です")
     return parts
+
+
+def gunzip(data, limit):
+    """段6c。gzip 本文を圧縮時・展開後とも limit バイトまでに限って展開する。"""
+    if len(data) > limit:
+        raise Rejected("圧縮された本文が64 KiBを超えています")
+    body = b""
+    rest = data
+    # 連結された複数のメンバーは順に展開する。各メンバーの CRC と長さは zlib が検査する。
+    while True:
+        inflater = zlib.decompressobj(16 + zlib.MAX_WBITS)
+        try:
+            # 出力を残り上限 + 1 バイトで打ち切り、展開爆弾を全量展開しない。
+            body += inflater.decompress(rest, limit + 1 - len(body))
+        except zlib.error:
+            raise Rejected("gzip本文が壊れています") from None
+        if len(body) > limit:
+            raise Rejected("展開後の本文が64 KiBを超えています")
+        if not inflater.eof:
+            raise Rejected("gzip本文が途中で切れています")
+        rest = inflater.unused_data
+        if not rest:
+            return body
 
 
 def public_connect(address, timeout, source_address):
@@ -98,13 +122,21 @@ def request(parts, limit, *, resource=False, post=None):
                 if len(locations) != 1 or not locations[0]:
                     raise Rejected("転送先が不正です")
                 return locations[0], None
-            if response.status != 200 or response.getheader("Content-Encoding", "identity") != "identity":
+            if response.status != 200:
                 raise Rejected("対応していないHTTPS応答です")
+            # 段6c。文書の本文だけ gzip を受け付ける。br、deflate、複数指定などは拒否する。
+            encoding = response.getheader("Content-Encoding", "identity").strip().lower()
+            if encoding not in ("identity", "gzip"):
+                raise Rejected("gzip以外の圧縮符号化には対応していません")
             if response.length is not None and response.length > limit:
-                raise Rejected("入力が64 KiBを超えています")
+                raise Rejected("圧縮された本文が64 KiBを超えています" if encoding == "gzip"
+                               else "入力が64 KiBを超えています")
             body = response.read(limit + 1)
             if response.length:
                 raise Rejected("本文の受信が中断されました")
+            if encoding == "gzip":
+                # 全量を受信してから展開し、失敗時は部分本文を返さない。
+                body = gunzip(body, limit)
             return None, body
     finally:
         conn.close()

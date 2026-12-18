@@ -1,4 +1,8 @@
 from pathlib import Path
+import gzip
+import http.client
+import io
+import random
 from contextlib import nullcontext
 from email.message import Message
 import socket
@@ -7,6 +11,7 @@ import subprocess
 import tempfile
 import threading
 import unittest
+import zlib
 from unittest.mock import Mock, patch
 
 import fetch
@@ -215,3 +220,144 @@ class FetchTests(unittest.TestCase):
                     fetch.request(fetch.validate(URL), MAX_BYTES)
             finally:
                 thread.join()
+
+
+class FakeSocket:
+    def __init__(self, raw):
+        self.raw = raw
+
+    def makefile(self, mode):
+        return io.BytesIO(self.raw)
+
+
+def gz(data, level=9):
+    return gzip.compress(data, compresslevel=level, mtime=0)
+
+
+def stored(size):
+    # 無圧縮ブロックで圧縮後の長さがちょうど size になる gzip を作る。展開後は size 未満。
+    noise = random.Random(24).randbytes(size)
+    for n in range(size, 0, -1):
+        data = gz(noise[:n], 0)
+        if len(data) == size:
+            return data
+    raise AssertionError(size)
+
+
+class GzipTests(unittest.TestCase):
+    """段6c。Content-Encoding: gzip の本文を上限付きで展開する。"""
+
+    def receive(self, body, encoding="gzip", length=True):
+        # 実際の http.client.HTTPResponse で応答を解釈し、取得子の worker を通す。
+        headers = b"HTTP/1.1 200 OK\r\n"
+        if encoding is not None:
+            headers += b"Content-Encoding: " + encoding.encode() + b"\r\n"
+        if length is True:
+            headers += b"Content-Length: %d\r\n" % len(body)
+        elif length is not False:
+            headers += b"Content-Length: %d\r\n" % length
+        response = http.client.HTTPResponse(FakeSocket(headers + b"\r\n" + body), method="GET")
+        response.begin()
+        with patch("fetch.http.client.HTTPSConnection") as connection:
+            connection.return_value.getresponse.return_value = response
+            return fetch.worker(URL, MAX_BYTES)
+
+    def assert_body(self, body, expected, **kwargs):
+        self.assertEqual(self.receive(body, **kwargs), [URL, expected.hex()])
+
+    def assert_rejected(self, body, reason, **kwargs):
+        result = self.receive(body, **kwargs)
+        # 理由の文字列だけを返し、部分的に展開した本文を含めない。
+        self.assertIsInstance(result, str)
+        self.assertIn(reason, result)
+        self.assertNotIn("private", result)
+        self.assertNotIn(PAGE.hex(), result)
+
+    def test_expands(self):
+        for encoding in ("gzip", "GZip"):
+            for length in (True, False):
+                with self.subTest(encoding=encoding, length=length):
+                    self.assert_body(gz(PAGE), PAGE, encoding=encoding, length=length)
+        self.assert_body(gz(PAGE[:4]) + gz(PAGE[4:]), PAGE)
+        self.assert_body(b"", b"", encoding=None)
+        self.assert_body(PAGE, PAGE, encoding="identity")
+
+    def test_compressed_limit(self):
+        for length in (True, False):
+            with self.subTest(length=length):
+                exact = stored(65536)
+                self.assertEqual(len(gzip.decompress(exact)), len(exact) - 23)
+                self.assert_body(exact, gzip.decompress(exact), length=length)
+                over = stored(65537)
+                self.assertLess(len(gzip.decompress(over)), 65536)
+                self.assert_rejected(over, "圧縮された本文が64 KiBを超えています", length=length)
+
+    def test_expanded_limit(self):
+        for length in (True, False):
+            with self.subTest(length=length):
+                self.assert_body(gz(b"x" * 65536), b"x" * 65536, length=length)
+                self.assert_rejected(gz(b"x" * 65537), "展開後の本文が64 KiBを超えています",
+                                     length=length)
+                # 連結した複数メンバーの合計でも判定する。
+                self.assert_rejected(gz(b"x" * 65536) + gz(b"x"), "展開後の本文が64 KiBを超えています",
+                                     length=length)
+
+    def test_bomb(self):
+        bomb = gz(b"\0" * (64 * 1024 * 1024))
+        self.assertLess(len(bomb), MAX_BYTES)
+        produced = []
+        make = zlib.decompressobj
+
+        class Recording:
+            def __init__(self, wbits):
+                self.inflater = make(wbits)
+
+            def decompress(self, data, max_length):
+                out = self.inflater.decompress(data, max_length)
+                produced.append((max_length, len(out)))
+                return out
+
+            def __getattr__(self, name):
+                return getattr(self.inflater, name)
+
+        with patch("fetch.zlib.decompressobj", Recording):
+            self.assert_rejected(bomb, "展開後の本文が64 KiBを超えています")
+        # 展開は上限 + 1 バイトで打ち切り、64 MiB 全体を展開しない。
+        self.assertEqual(produced, [(MAX_BYTES + 1, MAX_BYTES + 1)])
+
+    def test_broken(self):
+        data = gz(PAGE)
+        crc = data[:-8] + bytes([data[-8] ^ 1]) + data[-7:]
+        size = data[:-4] + (len(PAGE) + 1).to_bytes(4, "little")
+        body = bytearray(data)
+        body[12] ^= 0xFF
+        for broken in (b"<h1>private</h1>", b"\x1f\x8c" + data[2:], crc, size,
+                       bytes(body), data + b"<h1>private</h1>", data + b"\0" * 8):
+            with self.subTest(broken=broken):
+                self.assert_rejected(broken, "gzip本文が壊れています")
+
+    def test_truncated(self):
+        data = gz(PAGE)
+        for cut in (b"", data[:2], data[:10], data[:-9], data[:-4], data[:-1],
+                    data + gz(PAGE)[:-1]):
+            with self.subTest(cut=cut):
+                self.assert_rejected(cut, "gzip本文が途中で切れています")
+        # 宣言した長さより早く接続が切れた場合も本文を返さない。
+        self.assert_rejected(data[:-1], "本文の受信が中断されました", length=len(data))
+
+    def test_other_encodings(self):
+        for encoding in ("br", "deflate", "compress", "zstd", "x-gzip", "gzip, br",
+                         "gzip, gzip", "identity, gzip", ""):
+            with self.subTest(encoding=encoding):
+                self.assert_rejected(gz(PAGE), "gzip以外の圧縮符号化には対応していません",
+                                     encoding=encoding)
+
+    def test_resources_stay_identity(self):
+        # 段4の起動資源と API は従来どおり符号化を受け付けない。
+        response = Mock(status=200, length=None)
+        response.getheader.return_value = "gzip"
+        with patch("fetch.http.client.HTTPSConnection") as connection:
+            connection.return_value.getresponse.return_value = nullcontext(response)
+            with self.assertRaisesRegex(fetch.Rejected, "未対応の符号化"):
+                fetch.request(fetch.validate(URL), MAX_BYTES, resource=True)
+        response.read.assert_not_called()
