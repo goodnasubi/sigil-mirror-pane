@@ -68,8 +68,40 @@ def _process(document, width, zoom, links, check_https, controls=None):
 
 
 HEADINGS = ("h1", "h2", "h3", "h4", "h5", "h6")
-BLOCKS = HEADINGS + ("p", "div", "ul", "ol", "li", "blockquote", "pre")
+# 段6d の表要素。table から tr までは構造だけを持ち、文字はセルと caption に置く。
+GROUPS = ("thead", "tbody", "tfoot")
+TABLE_PARTS = ("table",) + GROUPS + ("tr",)
+CELLS = ("td", "th")
+TABLE_TAGS = TABLE_PARTS + ("caption",) + CELLS
+BLOCKS = HEADINGS + ("p", "div", "ul", "ol", "li", "blockquote", "pre") + TABLE_TAGS
 TAGS = BLOCKS + ("span", "strong", "em", "code")
+MAX_SPAN = 1000
+MAX_TABLE_DEPTH = 8
+SEPARATOR = "│"
+
+
+class Table:
+    def __init__(self, style):
+        self.style = style
+        self.caption = []
+        self.rows = []
+        self.group = None
+
+
+class Cell:
+    def __init__(self, header, span):
+        self.header = header
+        self.span = span
+        self.blocks = []
+
+
+def colspan(value):
+    # 非負整数の解釈。0・不正値は 1、巨大な値は MAX_SPAN で打ち切る。
+    match = re.match(r"[ \t\n\f\r]*\+?([0-9]+)", value or "")
+    digits = match[1].lstrip("0") if match else ""
+    if not digits:
+        return 1
+    return MAX_SPAN if len(digits) > 4 else min(int(digits), MAX_SPAN)
 
 
 class MixedContent(Exception):
@@ -140,6 +172,10 @@ class Document(HTMLParser):
         self.stack = []
         self.styles = []
         self.lists = []
+        self.containers = [self.blocks]
+        self.tables = []
+        self.ignored = 0
+        self.ignored_text = False
         self.current = None
         self.raw = None
         self.templates = 0
@@ -180,6 +216,8 @@ class Document(HTMLParser):
                 self.counter = True
                 self.control = tag
         if tag in TAGS and not self.templates:
+            if tag in TABLE_TAGS and not self.open_table_part(tag):
+                return
             if tag == "li":
                 self.close_element("li", stop_at_list=True)
             parent = self.stack[-1][1] if self.stack else None
@@ -197,6 +235,20 @@ class Document(HTMLParser):
                     self.lists[-1] += 1
                     marker = f"{self.lists[-1]}. "
                 self.add_text(marker)
+            elif tag == "table":
+                table = Table(style)
+                self.containers[-1].append(table)
+                self.tables.append(table)
+            elif tag == "caption":
+                self.containers.append(self.tables[-1].caption)
+            elif tag in GROUPS:
+                self.tables[-1].group = tag
+            elif tag == "tr":
+                self.tables[-1].rows.append((self.tables[-1].group, []))
+            elif tag in CELLS:
+                cell = Cell(tag == "th", colspan(dict(attrs).get("colspan")))
+                self.tables[-1].rows[-1][1].append(cell)
+                self.containers.append(cell.blocks)
         elif tag == "br":
             self.add_text(None)
         elif tag == "a":
@@ -213,26 +265,76 @@ class Document(HTMLParser):
             self.templates -= 1
         if tag == self.control:
             self.control = None
-        if tag in TAGS and not self.templates:
+        if tag in TABLE_TAGS and self.ignored and not self.templates:
+            if tag == "table":
+                self.ignored -= 1
+        elif tag in TAGS and not self.templates:
             self.close_element(tag)
         elif tag == "a":
             self.link = None
         elif tag == self.raw:
             self.raw = None
 
+    def open_table_part(self, tag):
+        # 表の開始タグ。省略された終了タグは表の内側だけ閉じ、表の外の要素には触れない。
+        if self.ignored:
+            # 入れ子の上限を超えた表は構造を作らず、行を改行、セルを空白で区切る。
+            if tag == "table":
+                self.ignored += 1
+            elif tag == "tr" and self.ignored_text:
+                self.ignored_text = False
+                self.add_text(None)
+            elif tag in CELLS:
+                self.add_text(" ")
+            return False
+        if tag == "table":
+            if len(self.tables) >= MAX_TABLE_DEPTH:
+                self.ignored = 1
+                return False
+            return True
+        if not self.tables:
+            return False
+        if tag == "tr":
+            stops = TABLE_PARTS[:-1]
+        elif tag in CELLS:
+            stops = TABLE_PARTS
+        else:
+            stops = ("table",)
+        while self.stack[-1][0] not in stops:
+            self.pop_element()
+        if tag in CELLS and self.stack[-1][0] != "tr":
+            self.handle_starttag("tr", [])
+        return True
+
+    def pop_element(self):
+        closed, _, _ = self.stack.pop()
+        if closed in BLOCKS:
+            self.current = None
+        if closed in ("ul", "ol"):
+            self.lists.pop()
+        elif closed in CELLS or closed == "caption":
+            self.containers.pop()
+        elif closed in GROUPS:
+            self.tables[-1].group = None
+        elif closed == "table":
+            self.tables.pop()
+
     def close_element(self, tag, *, stop_at_list=False):
         # 省略された終了タグも内側から閉じる。入れ子のリストでは外側の li を残す。
+        # 表の部品は最も内側の表の中だけ、それ以外の要素はセルや表を越えて閉じない。
+        if tag == "table":
+            bounds = ()
+        elif tag in TABLE_TAGS:
+            bounds = ("table",)
+        else:
+            bounds = ("table", "caption") + CELLS
         for index in reversed(range(len(self.stack))):
             name = self.stack[index][0]
-            if stop_at_list and name in ("ul", "ol"):
-                return
             if name == tag:
                 while len(self.stack) > index:
-                    closed, _, _ = self.stack.pop()
-                    if closed in BLOCKS:
-                        self.current = None
-                    if closed in ("ul", "ol"):
-                        self.lists.pop()
+                    self.pop_element()
+                return
+            if name in bounds or (stop_at_list and name in ("ul", "ol")):
                 return
 
     def handle_data(self, data):
@@ -248,16 +350,20 @@ class Document(HTMLParser):
                         if match:
                             self.colors[tag] = match[1]
         elif self.raw is None and self.stack and not self.templates:
+            if self.ignored and not data.isspace():
+                self.ignored_text = True
             self.add_text(data)
 
     def add_text(self, data):
         if self.templates:
             return
         if self.current is None:
-            tag = next((name for name, _, _ in reversed(self.stack) if name in BLOCKS),
+            # セルの外の表内の文字は、表の前後の本文として表の親に置く。
+            tag = next((name for name, _, _ in reversed(self.stack)
+                        if name in BLOCKS and name not in TABLE_PARTS),
                        self.stack[0][0] if self.stack else "br")
             self.current = []
-            self.blocks.append((tag, self.current))
+            self.containers[-1].append((tag, self.current))
         _, style, pre = self.stack[-1] if self.stack else ("br", None, False)
         self.current.append((data, self.link, self.control, style, pre))
 
@@ -290,28 +396,124 @@ class Document(HTMLParser):
 
     def lines(self, width, zoom):
         # 後置の style も反映し、親から順に文字色を解決する。
-        colors = []
+        self.resolved = []
         for name, parent in self.styles:
-            inherited = colors[parent] if parent is not None else "#000000"
-            colors.append(self.colors.get(name, inherited))
-        y = 0
-        for tag, parts in self.blocks:
-            size = (24 if tag in HEADINGS else 16) * zoom // 100
+            inherited = self.resolved[parent] if parent is not None else "#000000"
+            self.resolved.append(self.colors.get(name, inherited))
+        self.zoom = zoom
+        out = []
+        self.place(self.blocks, 0, width, 0, out, False)
+        return out
+
+    def place(self, blocks, x, width, y, out, bold):
+        # x と幅の範囲に本文を並べ、次の y を返す。
+        for block in blocks:
+            if isinstance(block, Table):
+                y = self.place_table(block, x, width, y, out, bold)
+                continue
+            tag, parts = block
+            size = (24 if tag in HEADINGS else 16) * self.zoom // 100
             columns = max(1, width // size)
             line = []
-            for cell in self.cells(parts, colors):
+            for cell in self.cells(parts, self.resolved):
                 if cell is None or len(line) == columns:
-                    yield from runs(tag, line, y, size)
+                    out.extend(runs(tag, line, x, y, size, bold))
                     y += size * 5 // 4
                     line = []
                 if cell is not None:
                     line.append(cell)
             if line:
-                yield from runs(tag, line, y, size)
+                out.extend(runs(tag, line, x, y, size, bold))
                 y += size * 5 // 4
+        return y
+
+    def measure(self, blocks):
+        # セルの内容の自然な幅（折り返さない最長行の文字数）。
+        best = 0
+        for block in blocks:
+            if isinstance(block, Table):
+                width = max((sum(self.measure(cell.blocks) for cell in cells) + len(cells) - 1
+                             for _, cells in block.rows), default=0)
+            else:
+                width = count = 0
+                for cell in self.cells(block[1], self.resolved):
+                    count = 0 if cell is None else count + 1
+                    width = max(width, count)
+            best = max(best, width)
+        return best
+
+    def place_table(self, table, x, width, y, out, bold):
+        # thead・本体・tfoot の順に行を並べる。列は表示幅に収まる文字数で決め、
+        # セルの境に区切りを置く。列が収まらなければセルを縦に並べる。
+        size = 16 * self.zoom // 100
+        step = size * 5 // 4
+        available = max(1, width // size)
+        y = self.place(table.caption, x, width, y, out, bold)
+        rows = ([cells for group, cells in table.rows if group == "thead"]
+                + [cells for group, cells in table.rows if group not in ("thead", "tfoot")]
+                + [cells for group, cells in table.rows if group == "tfoot"])
+        widest = max(map(len, rows), default=0)
+        rows = [[(cell, min(cell.span, widest)) for cell in cells] for cells in rows]
+        count = max((sum(span for _, span in cells) for cells in rows), default=0)
+        if 2 * count - 1 > available:
+            for cells in rows:
+                for cell, _ in cells:
+                    y = self.place(cell.blocks, x, width, y, out, bold or cell.header)
+            return y
+        natural = [1] * count
+        spanning = []
+        for cells in rows:
+            column = 0
+            for cell, span in cells:
+                need = min(self.measure(cell.blocks), available)
+                if span == 1:
+                    natural[column] = max(natural[column], need)
+                else:
+                    spanning.append((column, span, need))
+                column += span
+        # 複数列にまたがるセルが収まるよう、最後の列を広げる。
+        for column, span, need in spanning:
+            have = sum(natural[column:column + span]) + span - 1
+            natural[column + span - 1] += max(0, need - have)
+        room = available - (count - 1)
+        if sum(natural) > room:
+            # 狭い列は自然な幅のまま残し、残りの幅を広い列で等しく分ける。
+            rest, left = room, count
+            for w in sorted(natural):
+                if w * left > rest:
+                    break
+                rest, left = rest - w, left - 1
+            cap, extra = divmod(rest, left)
+            for column, w in enumerate(natural):
+                if w > cap:
+                    natural[column] = cap + (extra > 0)
+                    extra -= 1
+        starts = []
+        for column, w in enumerate(natural):
+            starts.append(starts[-1] + natural[column - 1] + 1 if starts else 0)
+        color = self.resolved[table.style]
+        for cells in rows:
+            column = 0
+            bottom = y
+            edges = []
+            for cell, span in cells:
+                left = starts[column]
+                right = starts[column + span - 1] + natural[column + span - 1]
+                if column:
+                    edges.append(x + (left - 1) * size)
+                bottom = max(bottom, self.place(cell.blocks, x + left * size,
+                                                (right - left) * size, y, out,
+                                                bold or cell.header))
+                column += span
+            for line in range(y, bottom, step):
+                for edge in edges:
+                    out.append(dict(tag="table", text=SEPARATOR, x=edge, y=line,
+                                    size=size, color=color))
+            y = bottom
+        return y
 
 
-def runs(tag, line, y, size):
+def runs(tag, line, x, y, size, bold=False):
     # 折り返し位置を決めてから、同じ行を色ごとの描画単位に分ける。
     start = 0
     while start < len(line):
@@ -320,8 +522,10 @@ def runs(tag, line, y, size):
         while end < len(line) and line[end][2] == color:
             end += 1
         text, links, _ = zip(*line[start:end])
-        row = dict(tag=tag, text="".join(text), x=start * size, y=y,
+        row = dict(tag=tag, text="".join(text), x=x + start * size, y=y,
                    size=size, color=color)
+        if bold:
+            row["bold"] = True
         if any(link is not None for link in links):
             row["links"] = links
         yield row
@@ -366,7 +570,7 @@ def main():
         if doc.wasm:
             controls.append("wasm")
         output = ([], [], []) if check_https else (
-            list(doc.lines(width, zoom)), doc.targets, controls)
+            doc.lines(width, zoom), doc.targets, controls)
         sys.stdout.buffer.write(json.dumps(output).encode())
         return 0
     except MixedContent:
