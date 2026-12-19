@@ -647,7 +647,7 @@ class Document(HTMLParser):
             elif summary is not None:
                 summary.summary = style
                 summary.preceding_links = len(self.targets)
-                if style.displayed and style.visible and summary.style.visible:
+                if style.displayed and style.visible:
                     self.summaries[len(self.stack)] = summary
             if tag not in TAGS:
                 style = parent._replace(displayed=style.displayed, visible=style.visible)
@@ -678,7 +678,7 @@ class Document(HTMLParser):
                 self.current = None
                 if tag not in TABLE_PARTS:
                     self.text_blocks.append(tag)
-            if summary is not None and summary.summary.visible and summary.style.visible:
+            if summary is not None and summary.summary.displayed and summary.summary.visible:
                 self.add_text("")  # 空の summary にも印を置く
             if tag == "hr":
                 self.add_text("─")

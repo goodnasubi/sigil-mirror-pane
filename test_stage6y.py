@@ -33,6 +33,12 @@ class DetailsTests(unittest.TestCase):
         with self.assertRaises(ViewerError):
             check_https_document(b'<details><img src="http://example.com/x"></details>')
 
+    def test_empty_visible_summary(self):
+        page = (b'<details style="visibility:hidden">'
+                b'<summary style="visibility:visible"></summary></details>')
+        rows = layout(page, 320)
+        self.assertEqual([(r["decoration"], r["detail"]) for r in rows], [("▶", 0)])
+
     def test_deep(self):
         for tag, count in [(b"<details open>", MAX_BYTES // 14), (b"<details>", 1)]:
             rows = layout(tag * (MAX_BYTES // len(tag)), 320)
@@ -50,6 +56,25 @@ class InteractionTests(unittest.TestCase):
     def click(self, x, y):
         for event in ("<Motion>", "<Button-1>", "<ButtonRelease-1>"):
             self.send(event, x=x, y=y)
+
+    def test_visible_summary(self):
+        self.root.geometry("500x400")
+        for start in (b'<div><details style="visibility:hidden">',
+                      b'<div style="visibility:hidden"><details>'):
+            with self.subTest(start=start):
+                self.path.write_bytes(start + b'<summary style="visibility:visible">A</summary>'
+                                      b'<div style="visibility:visible"><h2 id="h">Title</h2>'
+                                      b'<a href="#h">go</a></div></details></div><p>Z</p>')
+                self.view.load(self.path)
+                self.canvas.focus_force()
+                self.root.update()
+                self.check_body(False)
+                self.assertEqual(self.view.rows[0].get("decoration"), "▶")
+                self.send("<Tab>")
+                self.send("<Return>")
+                self.check_body(True)
+                self.click(25, 8)
+                self.check_body(False)
 
     def test_link_click(self):
         self.path.write_bytes(b'<details><summary>A</summary><a href="#dest">go</a>'
