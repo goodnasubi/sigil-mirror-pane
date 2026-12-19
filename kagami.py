@@ -425,7 +425,8 @@ def css_parts(source, *, stylesheet=False):
                 while ends and ends[-1] == ")":
                     ends.pop()
                 if i in unclosed and not ends and (MEDIA_RULE.match(source[start:i].lstrip())
-                        or SUPPORTS_RULE.match(source[start:i].lstrip())):
+                        or SUPPORTS_RULE.match(source[start:i].lstrip())
+                        or CONTAINER_RULE.match(source[start:i].lstrip())):
                     # 最初の子規則を無効な前置部と一緒に捨て、次の規則から復帰。
                     discard = True
                     start = i + 1
@@ -983,6 +984,9 @@ def declarations(source):
                     for edge in (side,) if side else SIDES:
                         for field in kinds:
                             result[field, edge] = pending
+                elif name == "container":
+                    # 省略形は展開後の成分ごとに比較する（枠線等の省略形と同じ扱い）。
+                    result["container-name"] = result["container-type"] = pending
                 else:
                     result[name] = pending
             else:
@@ -1038,6 +1042,8 @@ def composite(ink, paper, background, alpha):
 def parse_value(name, value):
     if name == "content":
         return parse_content(value)
+    if name in CONTAINER_PROPERTIES:
+        return parse_container(name, value)
     value = value.lower()
     result = {}
     if MATH_OPEN.match(value) and not BOX_PROPERTY.fullmatch(name):
@@ -1168,6 +1174,50 @@ def css_decode(token):
         return chr(code)
 
     return ESCAPED.sub(decode, token)
+
+
+# 段6az: クエリコンテナの登録（container-type・container-name・container）。
+CONTAINER_PROPERTIES = ("container-type", "container-name", "container")
+CONTAINER_TYPES = ("normal", "size", "inline-size")
+CONTAINER_RESERVED = frozenset("""
+none and or not default initial inherit unset revert revert-layer
+""".split())
+MAX_CONTAINER_NAMES = 32
+
+
+def container_names(value):
+    # none または名前の並び。名前は英字の大小を区別し、エスケープは解いて比較する。
+    words = value.split()
+    if len(words) == 1 and words[0].lower() == "none":
+        return frozenset()
+    if not words or len(words) > MAX_CONTAINER_NAMES:
+        return None
+    names = set()
+    for word in words:
+        if not re.fullmatch(IDENT, word) or word.lower() in CONTAINER_RESERVED:
+            return None
+        try:
+            names.add(css_decode(word))
+        except ValueError:
+            return None
+    return frozenset(names)
+
+
+def parse_container(name, value):
+    value = value.strip()
+    if name == "container-type":
+        kind = value.lower()
+        return {name: kind} if kind in CONTAINER_TYPES else {}
+    if name == "container-name":
+        names = container_names(value)
+        return {} if names is None else {name: names}
+    # container: <名前> [ / <種類> ]。種類の省略は normal。
+    names, slash, kind = value.partition("/")
+    names = container_names(names)
+    kind = kind.strip().lower() if slash else "normal"
+    if names is None or kind not in CONTAINER_TYPES:
+        return {}
+    return {"container-name": names, "container-type": kind}
 
 
 CONTENT_START = re.compile(r"\s*content\s*:", re.I)
@@ -1464,10 +1514,13 @@ def selector_list(source, depth, budget, strict, inside_has=False):
 
 class SelectorState:
     __slots__ = ("children", "descendants", "adjacent", "siblings", "node", "seen", "variables",
-                 "baseline", "visible", "generated")
+                 "baseline", "visible", "generated", "context", "table")
 
     def __init__(self, children=0, descendants=0):
         self.generated = None
+        # 子孫から見た最も近いクエリコンテナ（段6az）と、表の内部かどうか。
+        self.context = None
+        self.table = False
         self.variables = {}
         self.baseline = self.variables
         self.visible = True
@@ -1529,7 +1582,7 @@ SUPPORTS_RULE = re.compile(r"@supports(?=\s|\(|$)", re.I | re.ASCII)
 VARIABLE_PROPERTIES = set(SIZE_KEYS) | set("""
 content display overflow visibility font-weight font-style text-transform opacity text-indent
 letter-spacing word-spacing text-align text-decoration line-height font-size
-color background-color font-family
+color background-color font-family container-type container-name container
 """.split())
 SUPPORTS_TERM = re.compile(r"([\w-]*)\(")
 SUPPORTS_OPERATOR = re.compile(r"\s+(and|or)\s+", re.I | re.ASCII)
@@ -1628,14 +1681,236 @@ def supports_matches(source):
         return False
 
 
+# 段6az: @container 規則。寸法の数値は @media と同じ px・em・rem（1em=16px）。
+CONTAINER_RULE = re.compile(r"@container(?=\s|\(|$)", re.I | re.ASCII)
+CONTAINER_LENGTH = re.compile(r"([+]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+))(px|em|rem)", re.I | re.ASCII)
+CONTAINER_AXES = {"width": 0, "inline-size": 0, "height": 1, "block-size": 1}
+CONTAINER_PLAIN = re.compile(r"\s*([A-Za-z-]+)\s*:\s*(\S+)\s*", re.ASCII)
+CONTAINER_RANGE = re.compile(r"\s*(<=|>=|<|>|=)\s*", re.ASCII)
+CONTAINER_TERM = re.compile(rf"\(|({IDENT})\(")
+UNKNOWN = ("unknown",)
+Query = namedtuple("Query", "name condition height")
+
+
+def container_length(source):
+    if not (match := CONTAINER_LENGTH.fullmatch(source)):
+        return None
+    number = float(match[1]) * (1 if match[2].lower() == "px" else 16)
+    return number if math.isfinite(number) else None
+
+
+def container_feature(source):
+    # 寸法条件1個を軸と区間（下限・上限と境界を含むか）に正規化する。
+    # 解釈できない括弧内は CSS の <general-enclosed> と同じく「不明」とする。
+    if plain := CONTAINER_PLAIN.fullmatch(source):
+        name, value = plain[1].lower(), container_length(plain[2])
+        prefix, _, base = name.partition("-") if name[:4] in ("min-", "max-") else ("", "", name)
+        if base not in CONTAINER_AXES or value is None:
+            return UNKNOWN
+        low = value if prefix != "max" else None
+        high = value if prefix != "min" else None
+        return ("feature", CONTAINER_AXES[base], low, True, high, True)
+    parts = CONTAINER_RANGE.split(source.strip())
+    if len(parts) == 3:
+        left, op, right = parts
+        if left.lower() in CONTAINER_AXES:
+            name, value = left.lower(), container_length(right)
+        elif right.lower() in CONTAINER_AXES:
+            # 値 op 名前 は 名前 (逆の op) 値 と同じ。
+            name, value = right.lower(), container_length(left)
+            op = {"<": ">", ">": "<", "<=": ">=", ">=": "<=", "=": "="}[op]
+        else:
+            return UNKNOWN
+        if value is None:
+            return UNKNOWN
+        if op == "=":
+            return ("feature", CONTAINER_AXES[name], value, True, value, True)
+        if op[0] == ">":
+            return ("feature", CONTAINER_AXES[name], value, op == ">=", None, True)
+        return ("feature", CONTAINER_AXES[name], None, True, value, op == "<=")
+    if len(parts) == 5:
+        first, op1, name, op2, last = parts
+        low, high = container_length(first), container_length(last)
+        if (name.lower() not in CONTAINER_AXES or low is None or high is None
+                or "=" in (op1, op2) or op1[0] != op2[0]):
+            return UNKNOWN
+        if op1[0] == "<":
+            return ("feature", CONTAINER_AXES[name.lower()], low, op1 == "<=", high, op2 == "<=")
+        return ("feature", CONTAINER_AXES[name.lower()], high, op2 == ">=", low, op1 == ">=")
+    return UNKNOWN
+
+
+def container_condition(source):
+    # 括弧を一度だけ対応付ける。上限は @supports と同じ32組。
+    ends = {}
+    stack = []
+    for token in VALUE_TOKEN.finditer(source):
+        if token[0].lower() in ("(", "var("):
+            stack.append(token.end() - 1)
+            if len(stack) > MEDIA_CONDITIONS:
+                return None
+        elif token[0] == ")":
+            if not stack or len(ends) >= MEDIA_CONDITIONS:
+                return None
+            ends[stack.pop()] = token.start()
+        elif token[0] == "," and not stack:
+            return None
+    if stack:
+        return None
+
+    def condition(start, stop):
+        while start < stop and source[start].isspace():
+            start += 1
+        while start < stop and source[stop - 1].isspace():
+            stop -= 1
+        negated = source[start:start + 3].lower() == "not" and source[start + 3:start + 4].isspace()
+        if negated:
+            start += 4
+            while start < stop and source[start].isspace():
+                start += 1
+        operator = None
+        terms = []
+        while True:
+            term = CONTAINER_TERM.match(source, start, stop)
+            if not term or term.end() - 1 not in ends:
+                raise ValueError
+            end = ends[term.end() - 1]
+            if term[1]:
+                if term[1].lower() in ("not", "and", "or"):
+                    raise ValueError
+                # style() 等の関数は対象外。結果は「不明」。
+                terms.append(UNKNOWN)
+            elif "(" in source[term.end():end]:
+                try:
+                    terms.append(condition(term.end(), end))
+                except ValueError:
+                    terms.append(UNKNOWN)
+            else:
+                terms.append(container_feature(source[term.end():end]))
+            if end + 1 == stop:
+                break
+            join = SUPPORTS_OPERATOR.match(source, end + 1, stop)
+            if negated or not join or (operator and operator != join[1].lower()):
+                raise ValueError
+            operator = join[1].lower()
+            start = join.end()
+        if negated:
+            return ("not", terms[0])
+        if len(terms) == 1:
+            return terms[0]
+        return (operator, tuple(terms))
+
+    try:
+        return condition(0, len(source))
+    except ValueError:
+        return None
+
+
+def container_query(source):
+    # [名前] 条件。名前だけの規則やカンマ区切りの複数条件は無視する。
+    source = source.strip()
+    name = None
+    word = re.match(IDENT, source)
+    if word and source[word.end():word.end() + 1] != "(" and word[0].lower() != "not":
+        if word[0].lower() in CONTAINER_RESERVED:
+            return None
+        try:
+            name = css_decode(word[0])
+        except ValueError:
+            return None
+        source = source[word.end():]
+        if not source[:1].isspace():
+            return None
+    condition = container_condition(source)
+    if condition is None:
+        return None
+    return Query(name, condition, condition_axes(condition))
+
+
+def condition_axes(node):
+    # 高さを調べる条件は container-type: size のコンテナだけが答えられる。
+    if node[0] == "feature":
+        return node[1] == 1
+    if node[0] == "not":
+        return condition_axes(node[1])
+    if node[0] in ("and", "or"):
+        return any(condition_axes(child) for child in node[1])
+    return False
+
+
+def evaluate_condition(node, sizes):
+    # 三値論理（真・偽・不明=None）。不明は最終的に一致しない。
+    kind = node[0]
+    if kind == "feature":
+        _, axis, low, low_closed, high, high_closed = node
+        size = sizes[axis]
+        if size is None:
+            return None
+        if low is not None and (size < low or (size == low and not low_closed)):
+            return False
+        return high is None or size < high or (size == high and high_closed)
+    if kind == "not":
+        result = evaluate_condition(node[1], sizes)
+        return None if result is None else not result
+    if kind == "and":
+        results = [evaluate_condition(child, sizes) for child in node[1]]
+        return False if False in results else None if None in results else True
+    if kind == "or":
+        results = [evaluate_condition(child, sizes) for child in node[1]]
+        return True if True in results else None if None in results else False
+    return None
+
+
+class QueryContainer:
+    # 祖先のクエリコンテナを親方向へたどる連結。照合結果はコンテナごとに再利用する。
+    __slots__ = ("names", "kind", "sizes", "parent", "lookup", "results", "blocked")
+
+    def __init__(self, names, kind, sizes, parent):
+        self.names, self.kind, self.sizes, self.parent = names, kind, sizes, parent
+        self.lookup = {}
+        self.results = {}
+        self.blocked = {}
+
+    def find(self, name, height):
+        # 名前（指定時）と、高さを調べる場合は size 型を満たす最も近い祖先。
+        key = name, height
+        node, path, found = self, [], None
+        while node is not None:
+            if (name is None or name in node.names) and (not height or node.kind == "size"):
+                found = node
+                break
+            if key in node.lookup:
+                found = node.lookup[key]
+                break
+            path.append(node)
+            node = node.parent
+        for visited in path:
+            visited.lookup[key] = found
+        return found
+
+    def holds(self, query):
+        target = self.find(query.name, query.height)
+        if target is None:
+            return False
+        result = target.results.get(query.condition)
+        if result is None:
+            result = target.results[query.condition] = (
+                evaluate_condition(query.condition, target.sizes) is True)
+        return result
+
+
 class Stylesheet:
-    def __init__(self, width=0):
+    def __init__(self, width=0, zoom=100):
         self.width = width
+        # コンテナ寸法は配置と同じ拡大後の画素で計算し、拡大前の px で比較する。
+        self.scale = zoom // 100
+        self.available = round(width * self.scale)
         self.last_computed = [None, None]
         self.rules = []
         self.ready = False
+        self.queried = 0
 
-    def add(self, source, depth=0, conditional=False):
+    def add(self, source, depth=0, conditional=False, queries=()):
         for selector, block in css_parts(source, stylesheet=True):
             if block is None:
                 continue
@@ -1644,13 +1919,17 @@ class Stylesheet:
                     continue
                 if ((media := MEDIA_RULE.match(selector))
                         and media_matches(selector[media.end():], self.width)):
-                    self.add(block, depth + 1, conditional)
+                    self.add(block, depth + 1, conditional, queries)
                 elif (supports := SUPPORTS_RULE.match(selector)) and supports_matches(selector[supports.end():]):
-                    self.add(block, depth + 1, True)
+                    self.add(block, depth + 1, True, queries)
+                elif ((container := CONTAINER_RULE.match(selector))
+                        and (query := container_query(selector[container.end():]))):
+                    # 条件は要素ごとに判定する。入れ子の @container はすべて満たす必要がある。
+                    self.add(block, depth + 1, conditional, queries + (query,))
                 continue
             if values := declarations(block):
                 for specificity, chain, pseudo in selectors(selector):
-                    self.rules.append((specificity, chain, values, conditional, pseudo))
+                    self.rules.append((specificity, chain, values, conditional, pseudo, queries))
                     self.ready = False
 
     def compile(self):
@@ -1669,8 +1948,10 @@ class Stylesheet:
         frequency = Counter()
         pos = 0
         self.conditional = 0
+        self.queried = 0
+        self.query_of = {}
         self.pseudos = {"before": 0, "after": 0}
-        for _, chain, values, conditional, pseudo in sorted(self.rules, key=lambda rule: rule[0]):
+        for _, chain, values, conditional, pseudo, queries in sorted(self.rules, key=lambda rule: rule[0]):
             for relation, parts in chain:
                 bit = 1 << pos
                 if relation is None:
@@ -1691,6 +1972,10 @@ class Stylesheet:
                 self.pseudos[pseudo] |= bit
             if conditional:
                 self.conditional |= bit
+            if queries:
+                # @container は対象要素の最終成分だけに掛かり、詳細度は変えない。
+                self.queried |= bit
+                self.query_of[pos - 1] = queries
             self.values[pos] = values
             for name in values.important:
                 self.important[name] = self.important.get(name, 0) | bit
@@ -1865,6 +2150,8 @@ class Stylesheet:
         state = SelectorState(following & self.children,
                               parent.descendants | (following & self.descendants))
         state.node = node
+        state.context = parent.context
+        state.table = parent.table or tag in TABLE_TAGS
         if parent.seen is not None:
             state.seen = Counter()
         # 疑似要素は兄弟履歴に加えず、対象の継承値が決まってから計算する。
@@ -1874,7 +2161,29 @@ class Stylesheet:
                 and tag not in ("br", "hr", "img", "input", "textarea", "select", "meter", "progress")
                 and (tag in TAGS or tag in ("html", "body"))):
             state.generated = generated, attributes
-        return self.compute(matched ^ generated, attributes, parent, state)
+        own = matched ^ generated
+        if own & self.queried:
+            # 要素自身の規則は祖先のコンテナで判定する（自身の寸法には戻らない）。
+            own &= ~self.blocked(parent.context, own & self.queried)
+        return self.compute(own, attributes, parent, state)
+
+    def blocked(self, context, bits):
+        # 条件を満たさない @container 内の規則のビット。結果はコンテナごとに再利用。
+        if context is None:
+            return bits
+        cached = context.blocked.get(bits)
+        if cached is not None:
+            return cached
+        result = 0
+        rest = bits
+        while rest:
+            index = rest.bit_length() - 1
+            rest ^= 1 << index
+            if not all(context.holds(query) for query in self.query_of[index]):
+                result |= 1 << index
+        if len(context.blocked) < 64:
+            context.blocked[bits] = result
+        return result
 
     def compute(self, matched, attributes, parent, state):
         inline = declarations(attributes["style"]) if attributes.get("style") else {}
@@ -1917,7 +2226,41 @@ class Stylesheet:
         props, state = self.match(tag, attributes, states[-1] if states else SelectorState(), position)
         if push:
             states.append(state)
-        return self.style(tag, attributes, parent, props)
+        kind = props.get("container-type")
+        names = props.get("container-name", frozenset())
+        style = self.style(tag, attributes, parent, props)
+        if self.queried and kind in ("size", "inline-size"):
+            # 祖先と自身の様式は確定済み。子孫の照合前に寸法を1回だけ求める。
+            state.context = QueryContainer(names, kind, self.measure(tag, kind, style, parent, props, state),
+                                           state.context)
+        return style
+
+    def measure(self, tag, kind, style, parent, props, state):
+        # 既存の配置と同じ枠の幅計算（place）をたどり、内容の幅を求める。
+        # 表の内部・行内要素・非表示の要素は寸法が定まらない（条件は一致しない）。
+        if (not style.displayed or state.table or tag in TABLE_TAGS
+                or not (tag in BLOCKS or tag in ("html", "body"))):
+            return None, None
+        scale = self.scale
+        width = self.available
+        for frame in style.boxes:
+            box = Box(frame.edges, width, 16 * scale, scale)
+            sides = box.inset[1] + box.inset[3]
+            preferred, minimum, maximum = frame.widths
+            target = min(pixels(preferred, width, scale, width), pixels(maximum, width, scale, width))
+            content = max(1, pixels(minimum, width, scale), target)
+            width = min(width, content + sides) - sides
+        height = None
+        if kind == "size":
+            # 寸法の封じ込め: 内容によらず、指定がなければ高さ0として判定する。
+            preferred = low = high = None
+            if len(style.boxes) > style.container:
+                preferred, low, high = (height_px(props.get(key), parent.definite) for key in HEIGHT_KEYS)
+            height = preferred or 0
+            if high is not None:
+                height = min(height, high)
+            height = max(height, low or 0)
+        return width / scale, height
 
     @staticmethod
     def style(tag, attributes, parent, props):
@@ -2125,7 +2468,7 @@ class RootAttributes(PageParser):
 
 
 class Document(PageParser):
-    def __init__(self, https=False, css=None, roots=None, width=0):
+    def __init__(self, https=False, css=None, roots=None, width=0, zoom=100):
         self.roots = roots
         self.started_roots = set()
         self.https = https
@@ -2135,7 +2478,7 @@ class Document(PageParser):
         self.content_tokens_left = MAX_BYTES
         self.blocks = []
         self.css = css or Stylesheet()
-        self.collected = Stylesheet(width) if css is None else None
+        self.collected = Stylesheet(width, zoom) if css is None else None
         self.selector_states = [SelectorState()]
         self.head_state = self.raw_state = None
         self.before_body = True
@@ -2578,6 +2921,9 @@ class Document(PageParser):
             return
         matched, attrs = state.generated
         bits = matched & self.css.pseudos[pseudo]
+        if bits & self.css.queried:
+            # 疑似要素は対象要素自身も含む祖先のコンテナで判定する。
+            bits &= ~self.css.blocked(state.context, bits & self.css.queried)
         if not bits:
             return
         props, _ = self.css.compute(bits, {}, state, SelectorState())
@@ -3352,7 +3698,7 @@ def main():
             parser.feed(source)
             parser.close()
             roots = parser.values
-        doc = Document(check_https, roots=roots, width=width * 100 / zoom)
+        doc = Document(check_https, roots=roots, width=width * 100 / zoom, zoom=zoom)
         # 後置規則も表・段落を組み立てる前に確定。参照先検査やスクリプト収集とは独立。
         if not check_https and "<style" in source.lower():
             doc.feed(source)
