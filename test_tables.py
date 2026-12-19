@@ -21,7 +21,7 @@ class TableTests(unittest.TestCase):
             [(r["text"], r["x"], r["y"], r["color"], r["tag"], r.get("bold", False))
              for r in rows], [
                 ("前", 0, 0, "#000000", "p", False),
-                ("果物の値段", 0, 20, "#334455", "caption", False),
+                ("果物の値段", 0, 20, "#334455", "caption", True),
                 ("名前", 0, 40, "#aa0000", "th", True),
                 ("値", 64, 40, "#aa0000", "th", True),
                 ("│", 48, 40, "#112233", "table", False),

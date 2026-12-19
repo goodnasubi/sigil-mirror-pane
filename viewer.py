@@ -1404,7 +1404,7 @@ class Viewer:
                                         fill="#657589", outline="", tags=("paper", "quote"))
             if row.get("background"):
                 x, y, size = row["x"], draw_y(row), row["size"]
-                width = len(row.get("decoration", row["text"])) * size
+                width = row.get("rule", len(row.get("decoration", row["text"])) * size)
                 canvas.create_rectangle(x, y, x + width, y + size * 5 // 4,
                                         fill=row["background"], outline="", tags=("paper", "background"))
             elif "code" in row and not self.code_family:
@@ -1418,6 +1418,10 @@ class Viewer:
         for row in self.rows:
             items[id(row)] = []
             size = row["size"]
+            if "rule" in row:
+                x, y = row["x"], row["y"] + size * 5 // 8
+                canvas.create_line(x, y, x + row["rule"], y, fill=row["color"], width=max(1, size // 16))
+                continue
             # リンク番号は非負。開閉操作には文書内の details 番号を負に写す。
             detail = -1 - row["detail"] if "detail" in row else None
             if "preceding_links" in row:

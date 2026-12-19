@@ -423,6 +423,7 @@ def valid_display(value):
             and len(parts & DISPLAY_OUTSIDE) <= 1 and len(parts & DISPLAY_INSIDE) <= 1)
 
 
+Rule = namedtuple("Rule", "style identifiers")
 Style = namedtuple("Style", "color size background displayed visible reduced script")
 DEFAULT_STYLE = Style("#000000", None, None, True, True, False, 0)
 
@@ -549,7 +550,7 @@ class Document(HTMLParser):
         self.lists = []
         self.selections = []
         self.disabled_groups = []
-        self.containers = [(self.blocks, 0)]
+        self.containers = [(self.blocks, 0, 0)]
         self.tables = []
         self.ignored = 0
         self.ignored_text = False
@@ -695,7 +696,10 @@ class Document(HTMLParser):
             if summary is not None and summary.summary.displayed and summary.summary.visible:
                 self.add_text("")  # 空の summary にも印を置く
             if tag == "hr":
-                self.add_text("─")
+                if style.displayed and not self.positions["rp"]:
+                    self.add_block(Rule(style, self.pending_ids if style.visible else ()))
+                    if style.visible:
+                        self.pending_ids = []
                 self.pop_element()
                 return
             if tag in MEDIA:
@@ -734,7 +738,7 @@ class Document(HTMLParser):
                     self.add_block(table)
                 self.tables.append(table)
             elif tag == "caption":
-                self.containers.append((self.tables[-1].caption, len(self.positions["blockquote"])))
+                self.enter_container(self.tables[-1].caption)
             elif tag in GROUPS and style.displayed:
                 self.tables[-1].group_id += 1
                 self.tables[-1].group = tag
@@ -749,7 +753,7 @@ class Document(HTMLParser):
                             colspan(values.get("rowspan")), style.visible)
                 if style.displayed:
                     self.tables[-1].current_row.append(cell)
-                self.containers.append((cell.blocks, len(self.positions["blockquote"])))
+                self.enter_container(cell.blocks)
         # wbr は全セル境界で折り返せるため、文字も強制改行も追加しない。
         elif tag == "br":
             self.add_text(None)
@@ -944,10 +948,14 @@ class Document(HTMLParser):
                 self.ignored_text = True
             self.add_text(data)
 
+    def enter_container(self, blocks):
+        # 表の外の引用と図の字下げは表全体に一度だけ適用する。
+        self.containers.append((blocks, len(self.positions["blockquote"]), len(self.positions["figure"])))
+
     def add_block(self, block):
-        # 表の外側の引用は表全体に一度だけ適用する。
-        blocks, base = self.containers[-1]
-        blocks.append((len(self.positions["blockquote"]) - base, block))
+        blocks, quotes, figures = self.containers[-1]
+        blocks.append((len(self.positions["blockquote"]) - quotes,
+                       len(self.positions["figure"]) - figures, block))
 
     def add_text(self, data, note=False):
         _, style, pre = self.stack[-1] if self.stack else ("br", DEFAULT_STYLE, False)
@@ -975,7 +983,7 @@ class Document(HTMLParser):
                         continue
                     char = " "
                 self.time_text.append(char)
-        effects = Effects(bool(pos["mark"] or pos["kbd"]), bool(pos["cite"] or pos["var"]),
+        effects = Effects(bool(pos["mark"] or pos["kbd"]), bool(pos["cite"] or pos["var"] or pos["figcaption"]),
                           bool(pos["del"] or pos["s"]), bool(pos["ins"] or pos["u"]), note)
         identifiers = ()
         if not note and style.visible and data and (pre or not data.isspace()):
@@ -1045,12 +1053,21 @@ class Document(HTMLParser):
 
     def place(self, blocks, left, available, y, out, bold):
         # x と幅の範囲に本文を並べ、次の y を返す。
-        for depth, block in blocks:
+        for depth, figures, block in blocks:
             unit = 16 * self.zoom // 100
-            margin = min(depth * unit, available // 3, max(0, available - unit))
+            margin = min((depth + figures) * unit, available // 3, max(0, available - unit))
             x, width = left + margin, available - margin
             first_run, top = len(out), y
-            if isinstance(block, Table):
+            if isinstance(block, Rule):
+                style = block.style
+                for _, identifier in block.identifiers:
+                    self.anchors.setdefault(identifier, y)
+                size = (style.size or 16) * self.zoom // 100
+                if style.visible:
+                    out.append(dict(tag="hr", text="", rule=width, x=x, y=y, size=size,
+                                    color=style.color, background=style.background))
+                y += size * 5 // 4
+            elif isinstance(block, Table):
                 y = self.place_table(block, x, width, y, out, bold)
             elif isinstance(block, Disclosure):
                 if block.summary is None:
@@ -1114,8 +1131,10 @@ class Document(HTMLParser):
     def measure(self, blocks):
         # セルの内容の自然な幅（折り返さない最長行の幅を標準セル単位に切り上げる）。
         best = 0
-        for depth, block in blocks:
-            if isinstance(block, Table):
+        for depth, figures, block in blocks:
+            if isinstance(block, Rule):
+                width = 1
+            elif isinstance(block, Table):
                 width = max((sum(self.measure(cell.blocks) for cell in cells) + len(cells) - 1
                              for _, _, cells in block.rows), default=0)
             elif isinstance(block, Disclosure):
@@ -1128,7 +1147,7 @@ class Document(HTMLParser):
                 for cell in self.cells(block[1], default):
                     count = 0 if cell[0] == "\n" else count + cell[-1]
                     width = max(width, (count + unit - 1) // unit)
-            best = max(best, width + depth)
+            best = max(best, width + depth + figures)
         return best
 
     def place_table(self, table, x, width, y, out, bold):
@@ -1137,7 +1156,7 @@ class Document(HTMLParser):
         size = 16 * self.zoom // 100
         step = size * 5 // 4
         available = max(1, width // size)
-        y = self.place(table.caption, x, width, y, out, bold)
+        y = self.place(table.caption, x, width, y, out, True)
         ordered = sorted(table.rows, key=lambda row: {"thead": -1, "tfoot": 1}.get(row[0], 0))
         grid = table_grid(ordered, (available + 1) // 2)
         if grid is None:
