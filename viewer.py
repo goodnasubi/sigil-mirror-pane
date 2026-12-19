@@ -8,7 +8,7 @@ from contextlib import ExitStack
 from pathlib import Path
 import tkinter as tk
 from tkinter import filedialog, font, ttk
-from urllib.parse import urljoin
+from urllib.parse import unquote, urljoin
 
 import wasm
 import webmcp
@@ -59,6 +59,8 @@ class Viewer:
         self.width = 0
         self.root_fd = None
         self.url = None
+        self.anchors = {}
+        self.fragment = ""
         self.history = deque(maxlen=32)
         self.links = []
         self.canvas_links = {}
@@ -328,7 +330,7 @@ class Viewer:
 
     def reload(self):
         if self.url is not None:
-            self.navigate(self.url, reload=True)
+            self.navigate(self.url + self.fragment, reload=True)
         elif self.selected is not None:
             self.load(self.selected)
         else:
@@ -352,6 +354,7 @@ class Viewer:
 
     def load(self, path):
         self.reset_page()
+        self.fragment = ""
         self.selected = path
         self.url = None
         self.history.clear()
@@ -376,13 +379,45 @@ class Viewer:
     def submit(self, event=None):
         self.navigate(self.address.get())
 
+    def remember(self):
+        self.history.append((self.url, self.data, self.fragment, self.canvas.yview()[0]))
+        self.back_button.state(["!disabled"])
+
+    def jump(self, fragment, *, remember=False):
+        try:
+            identifier = unquote(fragment[1:], errors="strict")
+        except UnicodeDecodeError:
+            return
+        y = self.anchors.get(identifier) if identifier else 0
+        if y is None:
+            return
+        if remember:
+            self.remember()
+            # 許可状態を持つ文書では通常の遷移と同様に権限を破棄する。
+            if self.page or self.wasm_page or self.webmcp_page:
+                self.reset_page()
+                self.reflow()
+                if self.data is None:
+                    return
+        self.fragment = fragment
+        if self.url:
+            self.address.set(self.url + fragment)
+        self.canvas.yview_moveto(y / max(1, self.height))
+
     def navigate(self, target, reload=False):
         if self.go.instate(["disabled"]):
             return
+        target, mark, name = target.partition("#")
+        if mark and self.url and target == self.url and not reload:
+            self.jump(mark + name, remember=True)
+            return
         self.reset_page()
         if self.url is not None and not reload:
-            self.history.append((self.url, self.data))
-            self.back_button.state(["!disabled"])
+            self.remember()
+        elif self.url is None and self.data is not None:
+            self.history.clear()
+            self.back_button.state(["disabled"])
+        self.fragment = ""
         self.close_folder()
         self.url = self.data = None
         self.canvas.delete("all")
@@ -395,18 +430,22 @@ class Viewer:
         except ViewerError as exc:
             self.error(str(exc), disable=str(exc) == DISABLED)
             return
+        self.url, redirect_mark, redirect_name = self.url.partition("#")
         self.address.set(self.url)
         self.reflow()
+        if self.data is not None and (mark or redirect_mark):
+            self.jump(redirect_mark + redirect_name if redirect_mark else mark + name)
 
     def back(self):
         if not self.history:
             return
         self.reset_page()
-        self.url, self.data = self.history.pop()
+        self.url, self.data, self.fragment, position = self.history.pop()
         if not self.history:
             self.back_button.state(["disabled"])
-        self.address.set(self.url)
+        self.address.set(self.url + self.fragment if self.url else "")
         self.reflow()
+        self.canvas.yview_moveto(position)
 
     def click(self, event):
         current = self.canvas.find_withtag("current")
@@ -415,7 +454,8 @@ class Viewer:
         href = self.links[self.canvas_links[current[0]]]
         if self.url is not None:
             try:
-                target = urljoin(self.url, href)
+                path, mark, name = href.strip().partition("#")
+                target = urljoin(self.url, path) + mark + name
             except ValueError:
                 target = href
             self.navigate(target)
@@ -423,6 +463,10 @@ class Viewer:
         self.open_link(self.directory, href)
 
     def open_link(self, directory, href):
+        path, mark, name = href.strip().partition("#")
+        if mark and not path:
+            self.jump(mark + name, remember=True)
+            return
         self.reset_page()
         try:
             self.data, self.directory = read_link(self.root_fd, directory, href)
@@ -432,11 +476,19 @@ class Viewer:
             self.message.configure(text=f"リンクを開けません ({reason})")
             self.message.pack(before=self.canvas, fill="x")
             return
+        self.history.clear()
+        self.back_button.state(["disabled"])
+        self.fragment = ""
         self.selected = None
         self.local_link = directory, href
         self.reflow()
+        if mark and self.data is not None:
+            self.jump(mark + name)
 
     def error(self, reason, disable=False):
+        if self.root_fd is not None:
+            self.history.clear()
+            self.back_button.state(["disabled"])
         self.reset_page()
         self.close_folder()
         self.url = None
@@ -464,7 +516,7 @@ class Viewer:
             return
         try:
             self.rows = layout(self.data, self.width, self.zoom.get(), links=self.links,
-                               controls=self.controls)
+                               controls=self.controls, anchors=self.anchors)
         except ViewerError as exc:
             self.error(str(exc), disable=str(exc) == DISABLED)
             return
@@ -492,6 +544,7 @@ class Viewer:
         if self.rows:
             # 表のセルは列ごとに並べるため、最後の行が最も下とは限らない。
             height = max(row["y"] + row["size"] * 5 // 4 for row in self.rows)
+        self.height = height
         self.canvas.configure(scrollregion=(0, 0, self.width, height))
         self.canvas.yview_moveto(0)
         self.draw(height)
