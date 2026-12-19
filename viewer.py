@@ -66,14 +66,15 @@ def read_link(root_fd, directory, href):
 
 def display_lines(rows):
     # 表のセルと罫線も描画位置順に戻し、同じ行の装飾の境目はつなぐ。
-    def line_key(row):
-        # 切り捨てた複数行と直後の本文は同じ描画位置でも別の行。
-        return row["y"], row.get("copy_line", ())
-
     ordered = sorted((r for r in rows if r["text"]), key=lambda r: r["y"])
-    for (y, _), line in groupby(ordered, key=line_key):
-        runs = sorted(line, key=lambda r: r["x"])
-        yield y, runs, "".join(r["text"] for r in runs)
+    for y, rows_at_y in groupby(ordered, key=lambda r: r["y"]):
+        # 表の罫線はセルの後に届く。同じ高さではコピー行の初出順を保つ。
+        lines = {}
+        for row in rows_at_y:
+            lines.setdefault(tuple(row.get("copy_line", ())), []).append(row)
+        for runs in lines.values():
+            runs.sort(key=lambda r: r["x"])
+            yield y, runs, "".join(r["text"] for r in runs)
 
 
 def draw_y(row):

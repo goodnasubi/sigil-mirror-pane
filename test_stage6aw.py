@@ -47,6 +47,32 @@ class HeightTests(unittest.TestCase):
             self.assertEqual(a["fills"][0], [z, z, 319*z, 51*z, "#ff0000"])
             self.assertEqual(a["borders"][0][:4], a["fills"][0][:4])
 
+    def test_empty_box(self):
+        for css in ("height:0", "max-height:50px"):
+            for border in (0, 2):
+                with self.subTest(css=css, border=border):
+                    box, b = render(f'<div style="{css};padding:10px;background-color:red;'
+                                    f'border:{border}px solid blue"></div>B')
+                    bottom = 20 + 2 * border
+                    self.assertEqual(b["y"], bottom)
+                    self.assertEqual(box["fills"][0], [0, 0, 320, bottom, "#ff0000"])
+                    if border:
+                        self.assertEqual(box["borders"][0][:4], [0, 0, 320, bottom])
+
+    def test_clipped_table_copy(self):
+        for body, expected in (("A<br>B", "A│C\nB│\nD"),
+                               ("A<br>B<br>E", "A│C\nB│\nE│\nD")):
+            rows = render('<table><tr><td><div style="height:20px;overflow:hidden">'
+                          f'{body}</div></td><td>C</td></tr></table>D')
+            self.assertEqual(document_text(rows), expected)
+            self.assertEqual(rows[-1]["y"], 20)
+
+    def test_clipped_table_cells(self):
+        rows = render('<table><tr><td><div style="height:20px;overflow:clip">A<br>B</div></td>'
+                      '<td><div style="height:20px;overflow:hidden">C<br>E</div></td></tr></table>D')
+        self.assertEqual(document_text(rows), "A│C\nB│E\nD")
+        self.assertEqual([r["y"] for r in rows if r["text"] == "│" and not r.get("clipped")], [0])
+
     def test_overflow(self):
         for value in ("visible", "auto", "scroll", "hidden", "clip"):
             clip = value in ("hidden", "clip")

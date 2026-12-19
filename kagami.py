@@ -2223,7 +2223,7 @@ class Document(PageParser):
                     self.sections.append(object())
                 # 本文のないブロックでも高さと背景を確保する。
                 if (tag not in TABLE_TAGS and tag != "hr" and len(style.boxes) > style.container
-                        and any(style.boxes[-1].heights[:2])):
+                        and any(v is not None for v in style.boxes[-1].heights)):
                     self.add_block(BoxStart(style))
             if summary is not None and summary.summary.displayed and summary.summary.visible:
                 self.add_text("")  # 空の summary にも印を置く
@@ -2745,7 +2745,8 @@ class Document(PageParser):
                 elif not frame.clip:
                     height = max(height, natural)
                 y = start + height + box.inset[2]
-                if first == len(out) and height and (frame.background or (box.lines and any(frame.heights))):
+                if (first == len(out) and y > top + box.margin[0] + box.margin[2]
+                        and (frame.background or box.lines) and any(v is not None for v in frame.heights)):
                     out.append(dict(tag="div", text="", x=x, y=top, size=unit, color="#000000"))
                 if frame.background and first < len(out):
                     t, r, b, l = box.margin
@@ -3029,7 +3030,9 @@ class Document(PageParser):
             first_run = len(out)
             heights = self.custom_heights
             edges = []
+            cell_starts = []
             for cell, column, span in cells:
+                cell_starts.append(len(out))
                 left = starts[column]
                 right = starts[column + span - 1] + natural[column + span - 1]
                 if column and cell.visible:
@@ -3048,6 +3051,26 @@ class Document(PageParser):
                                 run["dy"] = run.get("dy", 0) + first - y
                                 run["y"] = y
             # 行間に罫線だけの行を作ると、その分まで本文に混ざる。
+            if any("copy_line" in run for run in out[first_run:]):
+                # 同じ高さに重なる行をセルごとに数え、他のセルと罫線にも同じ行番号を使う。
+                lines = {}
+                cell_starts.append(len(out))
+                for start, stop in zip(cell_starts, cell_starts[1:]):
+                    numbers = {}
+                    for run in out[start:stop]:
+                        pos = run["y"]
+                        at_y = numbers.setdefault(pos, {})
+                        key = tuple(run.get("copy_line", ()))
+                        number = at_y.setdefault(key, len(at_y))
+                        run["copy_line"] = (first_run, pos, number)
+                        lines[run["copy_line"]] = (lines.get(run["copy_line"], True)
+                                                   and run.get("clipped", False))
+                for key, clipped in lines.items():
+                    for edge in edges:
+                        out.append(dict(tag="table", text=SEPARATOR, x=edge, y=key[1],
+                                        size=size, color=color, copy_line=key, clipped=clipped))
+                y = bottom
+                continue
             if heights != self.custom_heights:
                 tops = sorted({row["y"] for row in out[first_run:]})
             else:
