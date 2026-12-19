@@ -45,6 +45,32 @@ class HiddenTests(unittest.TestCase):
         self.assertEqual(meta["height"], 100)
         self.assertEqual(document_text(rows), "AB\nC\nD")
 
+    def test_visible_descendant(self):
+        links, anchors = [], {}
+        page = (b'<div id="x" style="visibility:hidden"><p>secret</p>'
+                b'<a href="ok" style="visibility:hidden">xx<span style="visibility:visible">'
+                b'go</span></a></div><p>A</p>')
+        rows = layout(page, 320, links=links, anchors=anchors)
+        self.assertEqual(document_text(rows), "go\nA")
+        self.assertEqual(links, ["ok"])
+        self.assertEqual(rows[0]["links"], [0, 0])
+        self.assertEqual(anchors, {"x": 20})
+
+    def test_pending_ids_expire(self):
+        links, anchors = [], {}
+        page = (b'<div id="outer"><div id="x"><p style="visibility:hidden">secret</p></div>'
+                b'<p><a id="y" href="bad" style="visibility:hidden">secret</a>A</p></div>')
+        rows = layout(page, 320, links=links, anchors=anchors)
+        self.assertEqual(document_text(rows), "A")
+        self.assertEqual(links, [])
+        self.assertEqual(anchors, {"outer": 20})
+
+    def test_template_style(self):
+        template = b'<template><style>p{display:none}</style></template>'
+        for page in (template + b'<p>A</p>', b'<p>A</p>' + template):
+            with self.subTest(page=page):
+                self.assertEqual(document_text(layout(page, 320)), "A")
+
     def test_structure(self):
         page = b"""<table><tr hidden><td>X<tr><td>A<td class="off" colspan="2">X<td>B
             <tr><td style="visibility:collapse">Y<td>C</table><style>.off{display:none}</style>"""
@@ -79,6 +105,28 @@ class HiddenTests(unittest.TestCase):
 
 class ViewerTests(unittest.TestCase):
     setUp = test_stage6h.FragmentTests.setUp
+
+    def test_visible_link_to_hidden_parent(self):
+        v = self.view
+        v.directory = []
+        v.fragment = ""
+        v.data = (b'<p><a href="#x" style="visibility:hidden">secret'
+                  b'<span style="visibility:visible">go</span></a></p>'
+                  b'<div id="x" style="visibility:hidden"><span style="visibility:visible">'
+                  b'target</span></div>')
+        v.reflow()
+        self.assertEqual(v.list_entries("リンク"), [("go → #x", 0)])
+        v.canvas.canvasy.return_value = 0
+        v.canvas.winfo_height.return_value = 200
+        v.select_link(1)
+        self.assertEqual(v.selected_link, 0)
+        self.assertEqual(len(v.canvas_links), 2)
+        v.canvas.yview.return_value = (0, 1)
+        v.canvas.find_withtag.return_value = (next(iter(v.canvas_links)),)
+        v.click(None)
+        self.assertEqual(v.fragment, "#x")
+        self.assertEqual(len(v.history), 1)
+        v.canvas.yview_moveto.assert_called_with(20 / v.height)
 
     def test_actions(self):
         v = self.view

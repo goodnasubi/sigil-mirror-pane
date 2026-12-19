@@ -615,15 +615,15 @@ class Document(HTMLParser):
             style = self.css.resolve(tag, attributes, parent)
             if tag not in TAGS:
                 style = parent._replace(displayed=style.displayed, visible=style.visible)
-            if style.displayed and style.visible and (identifier := attributes.get("id")):
+            if style.displayed and (identifier := attributes.get("id")):
                 if identifier not in self.seen_ids:
                     self.seen_ids.add(identifier)
-                    self.pending_ids.append(identifier)
+                    self.pending_ids.append((len(self.stack), identifier))
             if tag in TAGS:
                 self.content_tags.append(tag)
             if tag == "a":
                 self.link_stack.append(self.link)
-                href = attributes.get("href") if style.displayed and style.visible else None
+                href = attributes.get("href") if style.displayed else None
                 self.link = len(self.targets) if href else None
                 if href:
                     self.targets.append(href)
@@ -798,6 +798,10 @@ class Document(HTMLParser):
         elif self.stack[-1][0] == "rt":
             self.add_text("）")
         closed, style, _ = self.stack.pop()
+        # 表示文字を持たずに閉じた要素の id だけを失効させる。
+        if self.pending_ids and self.pending_ids[-1][0] == len(self.stack):
+            _, identifier = self.pending_ids.pop()
+            self.seen_ids.discard(identifier)
         if closed in TAGS:
             self.content_tags.pop()
         self.positions[closed].pop()
@@ -856,7 +860,7 @@ class Document(HTMLParser):
                 check_resource(data, css=True)
             if self.embedded:
                 return
-            if self.collect_css:
+            if self.collect_css and not self.templates:
                 self.css.add(data)
         elif self.embedded:
             if self.svg_text and not self.raw:
@@ -886,7 +890,7 @@ class Document(HTMLParser):
         emphasis = bool(self.positions["mark"] or self.positions["kbd"])
         identifiers = ()
         if style.visible and data and (pre or not data.isspace()):
-            identifiers = self.pending_ids
+            identifiers = [identifier for _, identifier in self.pending_ids]
             self.pending_ids = []
         self.current.append((data, self.link, self.control, style, pre, emphasis, identifiers))
 
