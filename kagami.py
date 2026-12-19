@@ -423,8 +423,109 @@ def valid_display(value):
 
 
 Rule = namedtuple("Rule", "style identifiers")
-Style = namedtuple("Style", "color size background displayed visible reduced script weight italic align decoration leading")
-DEFAULT_STYLE = Style("#000000", None, None, True, True, False, 0, None, None, "left", None, None)
+Style = namedtuple("Style", "color size background displayed visible reduced script weight italic align decoration leading family boxes inline")
+DEFAULT_STYLE = Style("#000000", None, None, True, True, False, 0, None, None, "left", None, None, None, (), None)
+
+
+SIDES = ("top", "right", "bottom", "left")
+BOX_PROPERTY = re.compile(r"(margin|padding|border)(?:-(top|right|bottom|left))?(?:-(width|style|color))?")
+
+
+def css_color(value):
+    if value in NAMED_COLORS:
+        return NAMED_COLORS[value]
+    if re.fullmatch(r"#[0-9a-f]{3}", value):
+        return "#" + "".join(c * 2 for c in value[1:])
+    if re.fullmatch(r"#[0-9a-f]{6}", value):
+        return value
+
+
+def box_value(kind, word):
+    if kind == "color":
+        return word if word == "currentcolor" else css_color(word)
+    if kind == "style":
+        return word if word in ("none", "solid", "dashed", "dotted") else None
+    if kind == "width" and word in ("thin", "medium", "thick"):
+        return {"thin": 1, "medium": 3, "thick": 5}[word]
+    if word == "0":
+        return 0
+    if re.fullmatch(r"(?:[0-9]+|[0-9]*\.[0-9]+)px", word):
+        return round(min(float(word[:-2]), 8 if kind == "width" else 32))
+
+
+def box_declaration(result, match, words):
+    # カスケードの前に辺・成分に展開する。不正な省略形は全体を無視する。
+    name, side, component = match.groups()
+    sides = (side,) if side else SIDES
+    if not words:
+        return
+    if name == "border" and not component:
+        values = {"style": "none", "width": 3, "color": "currentcolor"}
+        seen = set()
+        for word in words:
+            for kind in values:
+                value = box_value(kind, word)
+                if kind not in seen and value is not None:
+                    values[kind] = value
+                    seen.add(kind)
+                    break
+            else:
+                return
+        for edge in sides:
+            for kind, value in values.items():
+                result[kind, edge] = value
+    elif len(words) <= len(sides) and (name == "border" or not component):
+        kind = component or name
+        values = [box_value(kind, word) for word in words]
+        if None not in values:
+            if len(values) < 3:
+                values *= 4
+            elif len(values) == 3:
+                values.append(values[1])
+            for edge, value in zip(sides, values):
+                result[kind, edge] = value
+
+
+Edge = namedtuple("Edge", "margin padding width style color")
+
+
+def box_edges(props, color):
+    if not any(isinstance(key, tuple) for key in props):
+        return None
+    edges = []
+    for side in SIDES:
+        style = props.get(("style", side), "none")
+        width = props.get(("width", side), 3) if style != "none" else 0
+        ink = props.get(("color", side), "currentcolor")
+        edges.append(Edge(props.get(("margin", side), 0), props.get(("padding", side), 0),
+                          width, style, color if ink == "currentcolor" else ink))
+    return tuple(edges) if any(e.margin or e.padding or e.width for e in edges) else None
+
+
+class Box:
+    def __init__(self, edges, width, reserve, scale):
+        # 可能なら本文二文字分を確保し、左右の装飾を比例縮小する。
+        limit = max(0, width - (2 * reserve if width >= 3 * reserve else reserve))
+        horizontal = sum((e.margin + e.padding + e.width) * scale
+                         for e in (edges[1], edges[3]))
+        self.inset = []
+        self.margin = []
+        self.lines = []
+        for i, edge in enumerate(edges):
+            total = (edge.margin + edge.padding + edge.width) * scale
+            if i in (1, 3) and horizontal > limit:
+                total = total * limit // horizontal
+            stroke = min(total, edge.width * scale)
+            self.inset.append(total)
+            self.margin.append(min(edge.margin * scale, total - stroke))
+            if stroke:
+                self.lines.append((i, stroke, edge.style, edge.color))
+
+    def paint(self, row, x, y, width, height):
+        top, right, bottom, left = self.margin
+        if self.lines:
+            row.setdefault("borders", []).append(
+                (x + left, y + top, x + width - right, y + height - bottom, self.lines))
 
 
 def declarations(source):
@@ -471,12 +572,15 @@ def declarations(source):
         elif name in ("color", "background-color"):
             if name == "background-color" and value == "transparent":
                 result[name] = None
-            elif value in NAMED_COLORS:
-                result[name] = NAMED_COLORS[value]
-            elif re.fullmatch(r"#[0-9a-f]{3}", value):
-                result[name] = "#" + "".join(c * 2 for c in value[1:])
-            elif re.fullmatch(r"#[0-9a-f]{6}", value):
-                result[name] = value
+            elif color := css_color(value):
+                result[name] = color
+        elif name == "font-family":
+            for family in value.split(","):
+                if family.strip() in ("monospace", "serif", "sans-serif"):
+                    result[name] = family.strip()
+                    break
+        elif match := BOX_PROPERTY.fullmatch(name):
+            box_declaration(result, match, value.split())
     return result
 
 
@@ -523,17 +627,30 @@ class Stylesheet:
             props.update(declarations(inline))
         if tag == "mark":
             props.setdefault("background-color", "#ffff00")
+        elif tag in ("code", "pre", "kbd", "samp"):
+            props.setdefault("font-family", "monospace")
         reduced = "font-size" not in props and (parent.reduced or tag in ("small", "sub", "sup"))
         script = -1 if tag == "sup" else 1 if tag == "sub" else parent.script
         display = props.get("display", "none" if "hidden" in attributes else "inline")
         # 透明なセルには親の背景が透ける。背景自体は継承しない。
-        return Style(props.get("color", parent.color), props.get("font-size", parent.size),
+        color = props.get("color", parent.color)
+        boxes, inline = parent.boxes, parent.inline
+        edges = box_edges(props, color) if props.get("visibility", parent.visible) else None
+        if tag in BLOCKS:
+            inline = None
+            # 深い入れ子でも各ブロックで走査する枠数は一定以下。
+            if edges and len(boxes) < 8:
+                boxes += (edges,)
+        elif edges:
+            inline = edges
+        return Style(color, props.get("font-size", parent.size),
                      props.get("background-color") or parent.background,
                      parent.displayed and display != "none", props.get("visibility", parent.visible),
                      reduced, script, props.get("font-weight", parent.weight),
                      props.get("font-style", parent.italic), props.get("text-align", parent.align),
                      props.get("text-decoration", parent.decoration),
-                     props.get("line-height", parent.leading))
+                     props.get("line-height", parent.leading),
+                     props.get("font-family", parent.family), boxes, inline)
 
 
 class Disclosure:
@@ -545,7 +662,7 @@ class Disclosure:
         self.summary = None
 
 
-Effects = namedtuple("Effects", "bold italic strike underline note align leading decoration")
+Effects = namedtuple("Effects", "bold italic strike underline note align leading decoration family inline")
 
 
 class Document(HTMLParser):
@@ -764,6 +881,8 @@ class Document(HTMLParser):
                 self.add_text(marker)
             elif tag == "table":
                 table = Table(style)
+                # 表全体の枠は外側で配置済み。セル内では数え直す。
+                self.stack[-1] = (tag, style._replace(boxes=()), pre)
                 if style.displayed:
                     self.add_block(table)
                 self.tables.append(table)
@@ -1025,13 +1144,16 @@ class Document(HTMLParser):
         lines = style.decoration
         strike = bool(pos["del"] or pos["s"]) if lines is None else "line-through" in lines
         underline = bool(pos["ins"] or pos["u"]) if lines is None else "underline" in lines
+        fixed = bool(pos["code"] or pos["pre"] or pos["samp"] or pos["kbd"])
+        code = fixed or bool(pos["var"])
+        # コードの等幅書体は文字ごとの code で描画し、本文との境界で行を分けない。
+        family = None if fixed and style.family == "monospace" else style.family
         effects = Effects(weight, italic, strike, underline, note, style.align, style.leading,
-                          lines is not None)
+                          lines is not None, family, style.inline)
         identifiers = ()
         if not note and style.visible and data and (pre or not data.isspace()):
             identifiers = [identifier for _, identifier in self.pending_ids]
             self.pending_ids = []
-        code = bool(pos["code"] or pos["pre"] or pos["samp"] or pos["kbd"] or pos["var"])
         self.current.append((data, self.link, self.control, style, pre, effects, code, identifiers))
 
     def cells(self, parts, default, pending=None):
@@ -1078,7 +1200,7 @@ class Document(HTMLParser):
 
     def lines(self, width, zoom):
         self.marked = set()
-        self.custom_heights = 0
+        self.custom_heights = self.box_count = 0
         self.zoom = zoom
         out = []
         self.height = self.place(self.blocks, 0, width, 0, out, False)
@@ -1097,13 +1219,57 @@ class Document(HTMLParser):
     def place(self, blocks, left, available, y, out, bold):
         # x と幅の範囲に本文を並べ、次の y を返す。
         previous = None
+        scale = self.zoom // 100
+        active = []
+
+        def close_boxes(count):
+            nonlocal y
+            while len(active) > count:
+                _, box, x, top, width, first = active.pop()
+                if first < len(out):
+                    y += box.inset[2]
+                    box.paint(out[first], x, top, width, y - top)
+                elif y == top + box.inset[0]:
+                    y = top
+
         for depth, figures, section, block in blocks:
-            unit = 16 * self.zoom // 100
-            margin = min((depth + figures) * unit, available // 3, max(0, available - unit))
-            x, width = left + margin, available - margin
-            # 描画されるブロック間だけに半字分を空ける。入れ子の深さには依存しない。
+            unit = 16 * scale
+            reserve = unit
+            if isinstance(block, (Rule, Table, Disclosure)):
+                if isinstance(block, Disclosure) and block.summary is not None:
+                    continue
+                style = block.style
+            else:
+                parts = block[1]
+                # ブロック間の空白だけでは枠を開閉しない。
+                if not block[4] and all(not pre and data and data.isspace()
+                                        for data, _, _, _, pre, *_ in parts):
+                    continue
+                style = parts[0][3]
+                reserve = (style.size or (24 if block[0] in HEADINGS else 16)) * scale
+            common = 0
+            for edges, opened in zip(style.boxes, active):
+                if edges is not opened[0]:
+                    break
+                common += 1
+            close_boxes(common)
+            x, width = left, available
             gap = unit // 2 if previous is not None and previous is not section else 0
             y += gap
+            for index, edges in enumerate(style.boxes):
+                if index >= common:
+                    box = Box(edges, width, reserve, scale)
+                    active.append((edges, box, x, y, width, len(out)))
+                    y += box.inset[0]
+                    self.custom_heights += 1
+                    self.box_count += 1
+                else:
+                    box = active[index][1]
+                x += box.inset[3]
+                width -= box.inset[1] + box.inset[3]
+            margin = min((depth + figures) * unit, width // 3, max(0, width - unit))
+            quote_left = x
+            x, width = x + margin, width - margin
             first_run, top = len(out), y
             if isinstance(block, Rule):
                 style = block.style
@@ -1128,7 +1294,8 @@ class Document(HTMLParser):
             if depth:
                 # 文字列を増やさず、先頭の描画単位に線の座標だけを載せる。
                 out[first_run].setdefault("quotes", []).append(
-                    (left, top, y, min(margin, unit // 8) or 1))
+                    (quote_left, top, y, min(margin, unit // 8) or 1))
+        close_boxes(0)
         return y
 
     def line_height(self, cell):
@@ -1162,6 +1329,10 @@ class Document(HTMLParser):
         line = []
         pending = []
 
+        scale = self.zoom // 100
+        fragments = []
+        cached = None
+
         def emit(wrapped):
             spare = max(0, width - offset - used)
             align = line[0][4].align if line else "left"
@@ -1169,25 +1340,45 @@ class Document(HTMLParser):
             if offset != indent_x and summary:
                 out[first_run]["x"] += dx
             stretch = spare if wrapped and align == "justify" else 0
-            out.extend(runs(tag, line, x + offset + dx, y, above, bold or label, stretch))
+            origin = x + offset + dx
+            out.extend(runs(tag, line, origin, y, above, bold or label, stretch,
+                            fragments, above + below))
+            fragments.clear()
 
         for cell in self.cells(parts, size, pending):
-            if cell[0] == "\n" or (below and used + cell[-1] > width - offset):
+            edges = cell[4].inline
+            new = not line or edges is not line[-1][4].inline
+            box = None
+            if edges and new:
+                box = Box(edges, width - offset, cell[-1], scale)
+            extra = box.inset[1] + box.inset[3] if box else 0
+            if cell[0] == "\n" or (below and used + cell[-1] + extra > width - offset):
                 emit(cell[0] != "\n")
                 y += above + (below or self.line_height(cell))
                 line = []
                 offset = indent_x
+                new = True
+                if edges:
+                    if cached is None or cached[0] is not edges or cached[1] != cell[-1]:
+                        cached = edges, cell[-1], Box(edges, width - offset, cell[-1], scale)
+                    box = cached[2]
                 used = below = above = 0
             if cell[0] != "\n":
                 # 空白の圧縮と折り返しが済んだ最初の文字の行を記録する。
                 for identifier in pending:
                     self.anchors.setdefault(identifier, y)
                 pending.clear()
+                if new:
+                    fragments.append((len(line), box))
+                    if box:
+                        used += box.inset[1] + box.inset[3]
+                        self.custom_heights += 1
+                box = fragments[-1][1]
                 line.append(cell)
                 used += cell[-1]
                 shift = cell[-2]
-                above = max(above, -shift)
-                below = max(below, shift + self.line_height(cell))
+                above = max(above, (box.inset[0] if box else 0) - shift)
+                below = max(below, shift + self.line_height(cell) + (box.inset[2] if box else 0))
         if line:
             emit(False)
         y += above + below
@@ -1218,6 +1409,11 @@ class Document(HTMLParser):
                 for cell in self.cells(block[1], default):
                     count = 0 if cell[0] == "\n" else count + cell[-1]
                     width = max(width, (count + unit - 1) // unit)
+            if not isinstance(block, (Rule, Table, Disclosure)):
+                boxes = block[1][0][3].boxes
+                padding = sum(e.margin + e.padding + e.width for edges in boxes
+                              for e in (edges[1], edges[3]))
+                width += (padding + 15) // 16
             best = max(best, width + depth + figures)
         return best
 
@@ -1276,9 +1472,19 @@ class Document(HTMLParser):
                 right = starts[column + span - 1] + natural[column + span - 1]
                 if column and cell.visible:
                     edges.append(x + (left - 1) * size)
+                start = len(out)
+                before = self.box_count
                 bottom = max(bottom, self.place(cell.blocks, x + left * size,
                                                 (right - left) * size, y, out,
                                                 bold or cell.header))
+                # セル上部の余白は描画位置に残し、先頭行のコピー位置を揃える。
+                if start < len(out) and before != self.box_count:
+                    first = out[start]["y"]
+                    if first > y:
+                        for run in out[start:]:
+                            if run["y"] == first:
+                                run["dy"] = run.get("dy", 0) + first - y
+                                run["y"] = y
             # 行間に罫線だけの行を作ると、その分まで本文に混ざる。
             if heights != self.custom_heights:
                 tops = sorted({row["y"] for row in out[first_run:]})
@@ -1292,15 +1498,23 @@ class Document(HTMLParser):
         return y
 
 
-def runs(tag, line, x, y, above, bold=False, stretch=0):
+def runs(tag, line, x, y, above, bold=False, stretch=0, fragments=(), height=0):
     # 折り返し位置を決めてから、同じ行を書式ごとの描画単位に分ける。
     # 両端揃えは折り返し行の字間だけを広げ、本文には空白を追加しない。
     gaps = max(1, len(line) - 1)
     start = 0
+    boundaries = dict(fragments)
+    box = first = None
     while start < len(line):
+        if start in boundaries:
+            box = boundaries[start]
+            if box:
+                first = None
+                left = x + start * stretch // gaps
+                x += box.inset[3]
         color, effects, background, shift, size = line[start][3:]
         end = start + 1
-        while (end < len(line) and line[end][3:] == line[start][3:]
+        while (end < len(line) and end not in boundaries and line[end][3:] == line[start][3:]
                and end * stretch // gaps == start * stretch // gaps):
             end += 1
         text, links, codes, *_ = zip(*line[start:end])
@@ -1319,6 +1533,8 @@ def runs(tag, line, x, y, above, bold=False, stretch=0):
             row["background"] = background
         if effects.note:
             row["decoration"], row["text"] = row["text"], ""
+        if effects.family:
+            row["family"] = effects.family
         if effects.italic:
             row["italic"] = True
         if effects.strike:
@@ -1333,6 +1549,13 @@ def runs(tag, line, x, y, above, bold=False, stretch=0):
             row["bold"] = True
         if any(link is not None for link in links):
             row["links"] = links
+        if box:
+            if color is not None and first is None:
+                first = row
+            if end == len(line) or end in boundaries:
+                x += box.inset[1]
+                if first is not None:
+                    box.paint(first, left, y, x + (end - 1) * stretch // gaps - left, height)
         if color is not None:
             yield row
         start = end
