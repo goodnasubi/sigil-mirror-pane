@@ -42,6 +42,27 @@ class StructureTests(unittest.TestCase):
                     b'</div><p>B</p><p>R</p>')
             self.assertEqual(document_text(layout(page, 480)).replace('\n', ''), expected)
 
+    def test_template(self):
+        cases = [
+            (b'p:nth-child(2)', b'<template><p>X</p></template><p>A</p><p>B</p>', 'AB'),
+            (b'template:empty+p', b'<template></template><p>A</p>', 'A'),
+            (b'template:first-child+p:only-of-type:nth-child(2)',
+             b'<body><template><template>X</template><p>Y</p></template><p>A</p>', 'A'),
+            (b'p:first-child', b'<head><template>X</template></head><p>A</p>', 'A'),
+            (b'template:empty+p', b'<head></head><template></template><p>A</p>', 'A'),
+        ]
+        for selector, page, expected in cases:
+            with self.subTest(page=page):
+                css = b'<style>template{display:block}' + selector + b'{color:red}</style>'
+                rows = layout(css + page, 480)
+                self.assertEqual(''.join(r['text'] for r in rows), expected)
+                self.assertEqual([r['text'] for r in rows if r['color'] == '#ff0000'], ['A'])
+
+    def test_escaped_parity(self):
+        page = (br'<style>p:nth-child(o\64 d){color:red}p:nth-child(\65 ven){color:blue}'
+                br'p:nth-child(o\64d){display:none}</style><p>A</p><p>B</p>')
+        self.assertEqual([r['color'] for r in layout(page, 480)], ['#ff0000', '#0000ff'])
+
     def test_unstacked(self):
         page = (b'<title>T</title><style>style:empty+p,'
                 b'script:empty+p, title:empty+p{display:none}</style>'

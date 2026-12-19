@@ -647,8 +647,10 @@ def pseudo_selector(source, match):
         raise ValueError
     end = source.index(")", pos)
     expr = source[pos+1:end].strip(" \t\r\n\f").translate(ASCII_LOWER)
-    if expr in ("odd", "even"):
-        a, b = 2, int(expr == "odd")
+    # エスケープはキーワードだけで復号し、数字や演算子には変換しない。
+    parity = css_decode(expr).translate(ASCII_LOWER) if "\\" in expr else expr
+    if parity in ("odd", "even"):
+        a, b = 2, int(parity == "odd")
     elif re.fullmatch(r"[+-]?[0-9]+", expr):
         a, b = 0, int(expr)
     elif formula := NTH.fullmatch(expr):
@@ -1102,6 +1104,7 @@ class Document(PageParser):
         self.selector_states = [SelectorState()]
         self.head_state = self.raw_state = None
         self.before_body = True
+        self.in_head = False
         self.content_tags = []
         self.targets = []
         self.pending_ids = []
@@ -1189,7 +1192,10 @@ class Document(PageParser):
                         self.handle_starttag("html", [])
                     attrs_head = dict(attrs) if tag == "head" else {}
                     _, self.head_state = self.css.match("head", attrs_head, self.selector_states[-1])
-                if tag not in HEAD_CONTENT and tag != "head":
+                # 明示的な head の外の template は、本文先頭でも兄弟に数える。
+                if tag == "head":
+                    self.in_head = True
+                elif tag not in HEAD_CONTENT or (tag == "template" and not self.in_head):
                     self.before_body = False
                     if tag not in ("body", "frameset") and not self.https:
                         self.handle_starttag("body", [])
@@ -1450,6 +1456,8 @@ class Document(PageParser):
                     self.embedded = self.svg_text = None
                     self.pop_element()
             return
+        if tag == "head" and not self.templates:
+            self.in_head = False
         if tag == "title":
             self.in_title = False
         if tag == "template" and self.templates:
