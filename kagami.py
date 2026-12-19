@@ -442,7 +442,7 @@ def css_color(value):
 
 def box_value(kind, word):
     if kind == "color":
-        return word if word == "currentcolor" else css_color(word)
+        return word if word in ("currentcolor", "transparent") else css_color(word)
     if kind == "style":
         return word if word in ("none", "solid", "dashed", "dotted") else None
     if kind == "width" and word in ("thin", "medium", "thick"):
@@ -518,7 +518,7 @@ class Box:
             stroke = min(total, edge.width * scale)
             self.inset.append(total)
             self.margin.append(min(edge.margin * scale, total - stroke))
-            if stroke:
+            if stroke and edge.color != "transparent":
                 self.lines.append((i, stroke, edge.style, edge.color))
 
     def paint(self, row, x, y, width, height):
@@ -627,7 +627,7 @@ class Stylesheet:
             props.update(declarations(inline))
         if tag == "mark":
             props.setdefault("background-color", "#ffff00")
-        elif tag in ("code", "pre", "kbd", "samp"):
+        elif tag in ("code", "pre", "kbd", "samp", "var"):
             props.setdefault("font-family", "monospace")
         reduced = "font-size" not in props and (parent.reduced or tag in ("small", "sub", "sup"))
         script = -1 if tag == "sup" else 1 if tag == "sub" else parent.script
@@ -635,7 +635,11 @@ class Stylesheet:
         # 透明なセルには親の背景が透ける。背景自体は継承しない。
         color = props.get("color", parent.color)
         boxes, inline = parent.boxes, parent.inline
-        edges = box_edges(props, color) if props.get("visibility", parent.visible) else None
+        visible = props.get("visibility", parent.visible)
+        edges = box_edges(props, color)
+        if edges and not visible:
+            # 子が visible に戻っても、親の枠は幅だけを残す。
+            edges = tuple(edge._replace(color="transparent") for edge in edges)
         if tag in BLOCKS:
             inline = None
             # 深い入れ子でも各ブロックで走査する枠数は一定以下。
@@ -645,7 +649,7 @@ class Stylesheet:
             inline = edges
         return Style(color, props.get("font-size", parent.size),
                      props.get("background-color") or parent.background,
-                     parent.displayed and display != "none", props.get("visibility", parent.visible),
+                     parent.displayed and display != "none", visible,
                      reduced, script, props.get("font-weight", parent.weight),
                      props.get("font-style", parent.italic), props.get("text-align", parent.align),
                      props.get("text-decoration", parent.decoration),
@@ -806,7 +810,9 @@ class Document(HTMLParser):
                 if style.displayed and style.visible:
                     self.summaries[len(self.stack)] = summary
             if tag not in TAGS:
-                style = parent._replace(displayed=style.displayed, visible=style.visible)
+                # 本文の総称書体は body を描画要素に加えずに引き継ぐ。
+                style = parent._replace(displayed=style.displayed, visible=style.visible,
+                                        family=style.family if tag == "body" else parent.family)
             if style.displayed and (identifier := attributes.get("id")):
                 if identifier not in self.seen_ids:
                     self.seen_ids.add(identifier)
@@ -1147,7 +1153,7 @@ class Document(HTMLParser):
         fixed = bool(pos["code"] or pos["pre"] or pos["samp"] or pos["kbd"])
         code = fixed or bool(pos["var"])
         # コードの等幅書体は文字ごとの code で描画し、本文との境界で行を分けない。
-        family = None if fixed and style.family == "monospace" else style.family
+        family = None if code and style.family == "monospace" else style.family
         effects = Effects(weight, italic, strike, underline, note, style.align, style.leading,
                           lines is not None, family, style.inline)
         identifiers = ()
@@ -1226,11 +1232,9 @@ class Document(HTMLParser):
             nonlocal y
             while len(active) > count:
                 _, box, x, top, width, first = active.pop()
+                y += box.inset[2]
                 if first < len(out):
-                    y += box.inset[2]
                     box.paint(out[first], x, top, width, y - top)
-                elif y == top + box.inset[0]:
-                    y = top
 
         for depth, figures, section, block in blocks:
             unit = 16 * scale
@@ -1255,6 +1259,7 @@ class Document(HTMLParser):
             close_boxes(common)
             x, width = left, available
             gap = unit // 2 if previous is not None and previous is not section else 0
+            before = y
             y += gap
             for index, edges in enumerate(style.boxes):
                 if index >= common:
@@ -1288,7 +1293,16 @@ class Document(HTMLParser):
             else:
                 y = self.place_text(block, x, width, y, out, bold)
             if len(out) == first_run:
-                y -= gap
+                if y == top:
+                    # 空の表などは今回開いた枠と節間の隙間をまとめて戻す。
+                    del active[common:]
+                    y = before
+                else:
+                    # 非表示の行は高さを持つ。節間の隙間だけを取り除く。
+                    y -= gap
+                    for i in range(common, len(active)):
+                        edges, box, bx, by, bw, first = active[i]
+                        active[i] = edges, box, bx, by - gap, bw, first
                 continue
             previous = section
             if depth:
@@ -1373,12 +1387,11 @@ class Document(HTMLParser):
                     if box:
                         used += box.inset[1] + box.inset[3]
                         self.custom_heights += 1
-                box = fragments[-1][1]
                 line.append(cell)
                 used += cell[-1]
                 shift = cell[-2]
-                above = max(above, (box.inset[0] if box else 0) - shift)
-                below = max(below, shift + self.line_height(cell) + (box.inset[2] if box else 0))
+                above = max(above, -shift)
+                below = max(below, shift + self.line_height(cell))
         if line:
             emit(False)
         y += above + below
@@ -1555,7 +1568,10 @@ def runs(tag, line, x, y, above, bold=False, stretch=0, fragments=(), height=0):
             if end == len(line) or end in boundaries:
                 x += box.inset[1]
                 if first is not None:
-                    box.paint(first, left, y, x + (end - 1) * stretch // gaps - left, height)
+                    # 行内の上下の枠・内余白は行の外へ描き、行高には含めない。
+                    box.paint(first, left, y - box.inset[0],
+                              x + (end - 1) * stretch // gaps - left,
+                              height + box.inset[0] + box.inset[2])
         if color is not None:
             yield row
         start = end
