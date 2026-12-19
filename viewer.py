@@ -64,6 +64,7 @@ def document_text(rows):
 
 class Viewer:
     find_query = None
+    selected_link = None
 
     def __init__(self, root):
         self.root = root
@@ -146,9 +147,13 @@ class Viewer:
         scroll = ttk.Scrollbar(root)
         scroll.pack(side="right", fill="y")
         self.canvas = tk.Canvas(root, bg="#f4f4f4", highlightthickness=0, bd=0,
-                                yscrollcommand=scroll.set, yscrollincrement=1)
+                                yscrollcommand=scroll.set, yscrollincrement=1, takefocus=True)
         self.canvas.pack(fill="both", expand=True)
         scroll.configure(command=self.canvas.yview)
+        for key in ("Prior", "Next", "Home", "End", "Up", "Down", "Tab",
+                    "Shift-Tab", "ISO_Left_Tab", "Return", "KP_Enter"):
+            self.canvas.bind(f"<{key}>", self.body_key)
+        self.canvas.bind("<Escape>", lambda e: self.entry.focus_set())
         self.canvas.bind("<Button-1>", self.click)
         self.canvas.bind("<Configure>", self.resize)
         self.canvas.bind("<Button-4>", lambda e: self.canvas.yview_scroll(-60, "units"))
@@ -634,6 +639,8 @@ class Viewer:
                 if self.data is None:
                     return
         self.end_find()
+        self.selected_link = None
+        self.canvas.delete("link_focus")
         self.fragment = fragment
         if self.url:
             self.address.set(self.url + fragment)
@@ -657,7 +664,9 @@ class Viewer:
         self.fragment = ""
         self.close_folder()
         self.url = self.data = None
+        self.selected_link = None
         self.canvas.delete("all")
+        self.link_boxes = {}
         self.canvas_links.clear()
         self.message.pack_forget()
         self.address.set(target)
@@ -695,11 +704,58 @@ class Viewer:
         self.reflow()
         self.canvas.yview_moveto(position)
 
+    def body_key(self, event):
+        key = event.keysym
+        if self.data is None or not self.rows:
+            return
+        if key in ("Tab", "ISO_Left_Tab"):
+            if not self.canvas_links:
+                return  # リンクがなければ通常のフォーカス移動
+            self.select_link(-1 if key == "ISO_Left_Tab" or event.state & 1 else 1)
+        elif key in ("Return", "KP_Enter"):
+            if self.selected_link is not None:
+                self.activate_link(self.selected_link)
+        else:
+            page = self.canvas.winfo_height()
+            top = self.canvas.canvasy(0)
+            step = 60 * self.zoom.get() // 100
+            target = {"Prior": top - page, "Next": top + page, "Home": 0,
+                      "End": self.height, "Up": top - step, "Down": top + step}
+            self.scroll_to(target[key])
+        return "break"
+
+    def scroll_to(self, y):
+        limit = max(0, self.height - self.canvas.winfo_height())
+        self.canvas.yview_moveto(max(0, min(limit, y)) / max(1, self.height))
+
+    def select_link(self, direction):
+        # 配置順と文書順が異なる表でも、表示されたリンクを文書順にたどる。
+        order = sorted(self.link_boxes)
+        if self.selected_link is None:
+            index = 0 if direction > 0 else -1
+        else:
+            index = order.index(self.selected_link) + direction
+        self.selected_link = order[index % len(order)]
+        canvas = self.canvas
+        canvas.delete("link_focus")
+        boxes = self.link_boxes[self.selected_link]
+        for box in boxes:
+            canvas.create_rectangle(*box, outline="#0046bb", width=2,
+                                    state="disabled", tags="link_focus")
+        _, y, _, bottom = boxes[0]
+        top = canvas.canvasy(0)
+        if y < top or bottom > top + canvas.winfo_height():
+            self.scroll_to(y)
+
     def click(self, event):
+        self.canvas.focus_set()
         current = self.canvas.find_withtag("current")
         if not current or current[0] not in self.canvas_links:
             return
-        href = self.links[self.canvas_links[current[0]]]
+        self.activate_link(self.canvas_links[current[0]])
+
+    def activate_link(self, index):
+        href = self.links[index]
         if self.url is not None:
             try:
                 path, mark, name = href.strip().partition("#")
@@ -745,7 +801,9 @@ class Viewer:
         self.headings = []
         self.end_find()
         self.rows = []
+        self.selected_link = None
         self.canvas.delete("all")
+        self.link_boxes = {}
         self.canvas.configure(scrollregion=(0, 0, 0, 0))
         self.message.configure(text=reason)
         self.message.pack(before=self.canvas, fill="x")
@@ -804,8 +862,10 @@ class Viewer:
 
     def draw(self, height):
         canvas = self.canvas
+        self.selected_link = None
         canvas.delete("all")
         self.canvas_links.clear()
+        self.link_boxes = {}
         canvas.create_rectangle(0, 0, self.width, height, fill="white", outline="", tags="paper")
         for row in self.rows:
             size = row["size"]
@@ -820,6 +880,13 @@ class Viewer:
                                           text=char, fill=row["color"], font=face)
                 if link is not None:
                     self.canvas_links[item] = link
+                    # 折り返しをまたぐリンクは行ごとに枠を分ける。
+                    boxes = self.link_boxes.setdefault(link, [])
+                    x, y = row["x"] + i * size, row["y"]
+                    if i and row["links"][i - 1] == link:
+                        boxes[-1][2] = x + size
+                    else:
+                        boxes.append([x, y, x + size, y + size * 5 // 4])
 
 
 if __name__ == "__main__":
