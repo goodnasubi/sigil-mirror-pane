@@ -128,7 +128,7 @@ class BodySelection:
             for row in line:
                 size = row["size"]
                 for i, item in enumerate(items[id(row)]):
-                    x = row["x"] + i * size
+                    x = row["x"] + i * row.get("advance", size)
                     self.cells.append(Cell(x, draw_y(row), size, item, row["color"]))
             last = self.cells[-1]
             self.cells.append(Cell(last.x + last.size, last.y, last.size, None, None))
@@ -948,7 +948,8 @@ class Viewer:
             size = row["size"]
             x, y = row["x"], draw_y(row)
             highlight = self.canvas.create_rectangle(
-                x + start * size, y, x + end * size, y + size * 5 // 4,
+                x + start * row.get("advance", size), y,
+                x + (end - 1) * row.get("advance", size) + size, y + size * 5 // 4,
                 fill="#ffe680", outline="", tags="match")
             self.canvas.tag_raise(highlight, "paper")
         self.canvas.yview_moveto(spans[0][0]["y"] / max(1, self.height))
@@ -1414,14 +1415,15 @@ class Viewer:
                                         fill="#657589", outline="", tags=("paper", "quote"))
             if row.get("background"):
                 x, y, size = row["x"], draw_y(row), row["size"]
-                width = row.get("rule", len(row.get("decoration", row["text"])) * size)
+                count = len(row.get("decoration", row["text"]))
+                width = row.get("rule", (count - 1) * row.get("advance", size) + size)
                 canvas.create_rectangle(x, y, x + width, y + size * 5 // 4,
                                         fill=row["background"], outline="", tags=("paper", "background"))
             elif "code" in row and not self.code_family:
                 size = row["size"]
                 for i, code in enumerate(row["code"]):
                     if code:
-                        x, y = row["x"] + i * size, draw_y(row)
+                        x, y = row["x"] + i * row.get("advance", size), draw_y(row)
                         canvas.create_rectangle(x, y, x + size, y + size * 5 // 4,
                                                 fill="#e8eef5", outline="", tags=("paper", "background"))
         items = {}
@@ -1458,15 +1460,15 @@ class Viewer:
                     face += ("overstrike",)
                 if link is not None and row.get("link_decoration", True):
                     face += ("underline",)
-                item = canvas.create_text(row["x"] + i * size, draw_y(row), anchor="nw",
+                x, y = row["x"] + i * row.get("advance", size), draw_y(row)
+                item = canvas.create_text(x, y, anchor="nw",
                                           text=char, fill=row["color"], font=face)
                 items[id(row)].append(item)
                 target = link if link is not None else detail
                 if row.get("underline"):
-                    x = row["x"] + i * size
                     thickness = max(1, size // 16)
-                    y = draw_y(row) + size * 5 // 4 - 2 * thickness
-                    line = canvas.create_line(x, y, x + size, y, fill=row["color"],
+                    baseline = y + size * 5 // 4 - 2 * thickness
+                    line = canvas.create_line(x, baseline, x + size, baseline, fill=row["color"],
                                               width=thickness, dash=(thickness, 2 * thickness))
                     if target is not None:
                         self.canvas_links[line] = target
@@ -1474,7 +1476,6 @@ class Viewer:
                     self.canvas_links[item] = target
                     # 折り返しをまたぐリンクは行ごとに枠を分ける。
                     boxes = self.link_boxes.setdefault(target, [])
-                    x, y = row["x"] + i * size, draw_y(row)
                     if previous == target:
                         boxes[-1][2] = x + size
                     else:
