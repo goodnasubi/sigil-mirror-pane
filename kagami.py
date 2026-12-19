@@ -857,10 +857,14 @@ Effects = namedtuple("Effects", "bold italic strike underline note align leading
 
 
 class TableEvents:
-    """表直下の本文と表構造を分け、HTML に戻さずに解析イベントを再生する。"""
+    """表前へ移す本文と表構造を分け、HTML に戻さずに解析イベントを再生する。"""
 
-    def __init__(self, attrs):
+    def __init__(self, attrs, css, style, state):
         self.attrs = attrs
+        self.css = css
+        self.styles = [style]
+        self.states = [state]
+        self.wrappers = {}
         self.before = []
         self.inside = []
         self.depth = 0
@@ -868,6 +872,43 @@ class TableEvents:
         self.destination = self.before
         self.opaque = None
         self.opaque_depth = 0
+
+    def can_move(self):
+        if self.parts and self.parts[-1] in CELLS + ("caption",):
+            return False
+        style = self.styles[-1]
+        return style.displayed and style.visible
+
+    def structure(self, start, tag, value):
+        # 終了タグ省略は open_table_part と同じ境界で扱う。
+        if start:
+            # 新しい表構造より前に開いた要素は、次の表を包まない。
+            self.wrappers.clear()
+        if tag == "col":
+            if start:
+                self.css.match(tag, dict(value[0]), self.states[-1])
+            return
+        if start:
+            stops = GROUPS if tag == "tr" else GROUPS + ("tr",) if tag in CELLS else ()
+            while self.parts and self.parts[-1] not in stops:
+                self.parts.pop()
+        elif tag in self.parts:
+            del self.parts[self.parts.index(tag):]
+        else:
+            return
+        # 仮照合は元の行・行グループ等の非表示判定専用。実際の継承と照合は再生時に行う。
+        del self.styles[len(self.parts) + 1:]
+        del self.states[len(self.parts) + 1:]
+        if start:
+            # 再生時と同じ暗黙の行と caption を兄弟セレクターの履歴に残す。
+            if tag in CELLS and (not self.parts or self.parts[-1] != "tr"):
+                self.push_part("tr", {})
+            self.push_part(tag, dict(value[0]))
+
+    def push_part(self, tag, attrs):
+        self.parts.append(tag)
+        style = self.css.resolve(tag, attrs, self.styles[-1], self.states, push=True)
+        self.styles.append(style)
 
     def append(self, event, tag, value=None):
         start = event == "start"
@@ -877,28 +918,34 @@ class TableEvents:
                 if not self.opaque_depth:
                     self.opaque = None
         elif tag == "table":
-            if not start and not self.depth:
-                return True
             if not self.depth:
-                self.destination = self.inside
+                if not start:
+                    return True
+                # 表直下の次の表は兄弟にする。移動中の要素内ならその要素ごと移す。
+                if self.can_move():
+                    if not self.wrappers:
+                        return True
+                    self.destination = self.before
+                else:
+                    self.destination = self.inside
             self.depth += 1 if start else -1
         elif not self.depth:
-            # 表構造の終了タグ省略は open_table_part と同じ境界で扱う。
-            parts = self.parts
             if tag in TABLE_TAGS or tag in ("col", "colgroup"):
-                if start and tag != "col":
-                    stops = GROUPS if tag == "tr" else GROUPS + ("tr",) if tag in CELLS else ()
-                    while parts and parts[-1] not in stops:
-                        parts.pop()
-                    parts.append(tag)
-                elif not start and tag in parts:
-                    del parts[parts.index(tag):]
+                self.structure(start, tag, value)
                 self.destination = self.inside
             else:
-                self.destination = self.inside if parts or tag in HEAD_CONTENT else self.before
+                move = self.can_move() and tag not in HEAD_CONTENT
+                self.destination = self.before if move else self.inside
                 if start and tag in ("template", "title", "svg", "iframe", "style", "script"):
                     self.opaque = tag
                     self.opaque_depth = 1
+                elif move and tag and tag not in UNSTACKED + MEDIA_VOID + ("br", "img", "hr", "input"):
+                    if start:
+                        self.wrappers[tag] = self.wrappers.get(tag, 0) + 1
+                    elif tag in self.wrappers:
+                        self.wrappers[tag] -= 1
+                        if not self.wrappers[tag]:
+                            del self.wrappers[tag]
         self.destination.append((event, tag, value))
         return False
 
@@ -939,6 +986,7 @@ class Document(HTMLParser):
         self.containers = [(self.blocks, 0, 0)]
         self.tables = []
         self.buffered_table = None
+        self.before_depth = 0
         self.ignored = 0
         self.ignored_text = False
         self.current = None
@@ -965,8 +1013,9 @@ class Document(HTMLParser):
 
     def start_element(self, tag, attrs, source, *, replay=False):
         if self.buffered_table:
-            self.buffered_table.append("start", tag, (attrs, source))
-            return
+            if not self.buffered_table.append("start", tag, (attrs, source)):
+                return
+            self.flush_table(True)
         if self.https:
             for name, value in attrs:
                 if not value:
@@ -1025,17 +1074,18 @@ class Document(HTMLParser):
         wrapper = not self.https and tag not in UNSTACKED
         if (tag in TAGS or wrapper) and not self.templates:
             if (tag == "table" and not replay and not self.https
-                    and len(self.tables) < MAX_TABLE_DEPTH):
+                    and len(self.tables) + self.before_depth < MAX_TABLE_DEPTH):
                 # 元の表が非表示なら移動で本文を復活させない。仮照合は兄弟履歴を進めない。
                 state = self.selector_states[-1]
                 probe = SelectorState(state.children, state.descendants)
                 probe.adjacent, probe.siblings = state.adjacent, state.siblings
                 parent = self.stack[-1][1] if self.stack else DEFAULT_STYLE
-                visibility = self.css.resolve(tag, dict(attrs), parent, [probe])
+                states = [probe]
+                visibility = self.css.resolve(tag, dict(attrs), parent, states, push=True)
                 closed_details = (self.stack and self.stack[-1][0] == "details"
                                   and not self.details[-1].opened)
                 if visibility.displayed and visibility.visible and not closed_details:
-                    self.buffered_table = TableEvents(attrs)
+                    self.buffered_table = TableEvents(attrs, self.css, visibility, states[-1])
                     return
             if tag in TABLE_TAGS and not self.open_table_part(tag):
                 return
@@ -1220,7 +1270,10 @@ class Document(HTMLParser):
         table = self.buffered_table
         self.buffered_table = None
         level = len(self.stack)
+        # 移動した要素内の表も再生の深さに数える。
+        self.before_depth += 1
         self.replay_events(table.before, level)
+        self.before_depth -= 1
         while len(self.stack) > level:
             self.pop_element()
         self.start_element("table", table.attrs, None, replay=True)
