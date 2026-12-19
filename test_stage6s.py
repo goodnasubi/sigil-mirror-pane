@@ -26,7 +26,7 @@ class StyleTests(unittest.TestCase):
             <p>A<span style="background-color:lime">B</span>
             <em style="background-color:transparent;color:transparent">C</em></p></div>
             <p style="background-color:transparent">D</p>
-            <style>em,p {background-color:yellow} div p {color:red}</style>""", 400)
+            <style>em,p {background-color:yellow}</style>""", 400)
         self.assertEqual([r.get("background") for r in rows],
                          ["#ffff00", "#00ff00", "#ffff00", None])
         for row in rows[:3]:
@@ -54,8 +54,8 @@ class StyleTests(unittest.TestCase):
     def test_unsupported(self):
         rows = layout(b'''<link rel="stylesheet" href="https://example.invalid/a.css">
             <style>@import "x"; p {color:green}
-            #x, p {color:red} p .x {color:red} div>p {color:red}
-            p+p {color:red} p:hover {color:red} .x.y {color:red}
+            p::before {color:red} div~p {color:red}
+            p+p {color:red} p:hover {color:red} .x:first-child {color:red}
             @media all {p {color:red} @supports (a:b) {p {color:red}} p {color:red}}
             p {color:red !important;opacity:0;content:";color:red;";margin:2px}
             </style><div><p id="x" class="x y">ok</p></div>''', 100)
