@@ -19,14 +19,15 @@ class BodyTests(unittest.TestCase):
             check_https_document(b'<img src="http://example.invalid/i" alt="">')
 
     def test_structure_and_colors(self):
-        page = """<details><summary><span>概要</span></summary>本文
+        page = """<details open><summary><span>概要</span></summary>本文
         <figure>図<img alt="猫"><figcaption>説明</figcaption></figure></details>
         <dl>一覧<dt>用語<dd>定義<dt>次</dl>"""
         tags = "summary details figure img figcaption dl dt dd".split()
         css = "".join(f"{tag}{{color:#{i:06x}}}" for i, tag in enumerate(tags, 1))
         rows = layout((page + "<style>" + css + "</style>").encode(), 320)
+        rows = [r for r in rows if r["text"]]
         self.assertEqual([(r["text"], r["x"], r["y"], r.get("bold", False)) for r in rows], [
-            ("概要", 0, 0, True), ("本文", 0, 20, False),
+            ("概要", 16, 0, True), ("本文", 0, 20, False),
             ("図", 0, 40, False), ("猫", 16, 40, False), ("説明", 0, 60, True),
             ("一覧", 0, 80, False), ("用語", 0, 100, True),
             ("定義", 16, 120, False), ("次", 0, 140, True)])
@@ -38,9 +39,9 @@ class BodyTests(unittest.TestCase):
                 b"<dd><figure/><details><summary/></details>F</dl><p>G")
         rows = layout(page, 48)
         self.assertEqual([(r["text"], r["x"]) for r in rows],
-                         list(zip("ABCDEFG", [16, 16, 32, 32, 16, 16, 0])))
-        self.assertEqual([r["y"] for r in rows], list(range(0, 140, 20)))
-        self.assertEqual([r["x"] for r in layout(page, 16)], [0] * 7)
+                         list(zip([*"ABCDE", "", "F", "G"], [16, 16, 32, 32, 16, 16, 16, 0])))
+        self.assertEqual([r["y"] for r in rows], list(range(0, 160, 20)))
+        self.assertEqual([r["x"] for r in layout(page, 16)], [0] * 8)
 
     def test_full_documents(self):
         for data, count in [(b"<dt>x<dd>y" * 6553, 13106),

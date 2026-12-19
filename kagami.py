@@ -1,5 +1,6 @@
 """Kagami 段2a。閲覧器からは layout を呼び、文書は隔離後にだけ解釈する。"""
 
+from bisect import bisect_left
 import codecs
 from collections import namedtuple
 from email.message import Message
@@ -71,9 +72,9 @@ def document_codec(data, charset):
 
 
 def layout(document: bytes, width: int, zoom: int = 100, *, links=None, controls=None,
-           anchors=None, headings=None, metadata=None) -> list[dict]:
+           anchors=None, headings=None, metadata=None, toggled=()) -> list[dict]:
     return _process(document, width, zoom, links, False, controls,
-                    anchors=anchors, headings=headings, metadata=metadata)
+                    anchors=anchors, headings=headings, metadata=metadata, toggled=toggled)
 
 
 def check_https_document(document: bytes, charset="") -> bytes:
@@ -81,7 +82,7 @@ def check_https_document(document: bytes, charset="") -> bytes:
 
 
 def _process(document, width, zoom, links, check_https, controls=None, charset="",
-             anchors=None, headings=None, metadata=None):
+             anchors=None, headings=None, metadata=None, toggled=()):
     if len(document) > MAX_BYTES:
         raise ViewerError("入力が64 KiBを超えています")
     if not (type(width) is int and 1 <= width <= 16384
@@ -94,7 +95,7 @@ def _process(document, width, zoom, links, check_https, controls=None, charset="
     try:
         worker = subprocess.run(
             [sys.executable, "-I", "-S", str(Path(__file__).resolve()),
-             str(width), str(zoom), str(int(check_https)), charset],
+             str(width), str(zoom), str(int(check_https)), charset, json.dumps(sorted(toggled))],
             input=document, capture_output=True, timeout=SECONDS,
             env={}, cwd="/", start_new_session=True,
         )
@@ -502,6 +503,15 @@ class Stylesheet:
                      parent.displayed and display != "none", props.get("visibility", parent.visible))
 
 
+class Disclosure:
+    def __init__(self, index, opened, style, preceding_links):
+        self.index = index
+        self.preceding_links = preceding_links
+        self.opened = opened
+        self.style = style
+        self.summary = None
+
+
 class Document(HTMLParser):
     CDATA_CONTENT_ELEMENTS = ("script", "style", "textarea")
 
@@ -520,6 +530,10 @@ class Document(HTMLParser):
         self.link = None
         self.link_stack = []
         self.stack = []
+        self.toggled = set()
+        self.details = []
+        self.detail_count = 0
+        self.summaries = {}
         self.text_blocks = []
         self.positions = {tag: [] for tag in TAGS}
         self.lists = []
@@ -612,7 +626,29 @@ class Document(HTMLParser):
                 return
             parent = self.stack[-1][1] if self.stack else DEFAULT_STYLE
             attributes = dict(attrs)
+            # 閉じた本文も解析し、入れ子の番号・参照先検査・CSS収集を保つ。
+            summary = None
+            if self.stack and self.stack[-1][0] == "details":
+                detail = self.details[-1]
+                if tag == "summary" and detail.summary is None:
+                    summary = detail
+                elif not detail.opened:
+                    parent = parent._replace(displayed=False)
             style = self.css.resolve(tag, attributes, parent)
+            if tag == "details":
+                index = self.detail_count
+                self.detail_count += 1
+                opened = ("open" in attributes) ^ (index in self.toggled)
+                detail = Disclosure(index, opened, style, len(self.targets))
+                self.details.append(detail)
+                if style.displayed and style.visible:
+                    # 直下に summary が見つからなかった場合だけ先頭に配置する。
+                    self.add_block(detail)
+            elif summary is not None:
+                summary.summary = style
+                summary.preceding_links = len(self.targets)
+                if style.displayed and style.visible:
+                    self.summaries[len(self.stack)] = summary
             if tag not in TAGS:
                 style = parent._replace(displayed=style.displayed, visible=style.visible)
             if style.displayed and (identifier := attributes.get("id")):
@@ -642,6 +678,8 @@ class Document(HTMLParser):
                 self.current = None
                 if tag not in TABLE_PARTS:
                     self.text_blocks.append(tag)
+            if summary is not None and summary.summary.displayed and summary.summary.visible:
+                self.add_text("")  # 空の summary にも印を置く
             if tag == "hr":
                 self.add_text("─")
                 self.pop_element()
@@ -805,6 +843,10 @@ class Document(HTMLParser):
         if closed in TAGS:
             self.content_tags.pop()
         self.positions[closed].pop()
+        if closed == "details":
+            self.details.pop()
+        elif closed == "summary":
+            self.summaries.pop(len(self.stack), None)
         if closed == "a":
             self.link = self.link_stack.pop()
         if closed in BLOCKS and style.displayed:
@@ -879,6 +921,8 @@ class Document(HTMLParser):
 
     def add_text(self, data):
         _, style, pre = self.stack[-1] if self.stack else ("br", DEFAULT_STYLE, False)
+        if self.stack and self.stack[-1][0] == "details" and not self.details[-1].opened:
+            return
         if self.svg_text:
             style = self.svg_style
         if not style.displayed or self.templates or self.positions["rp"]:
@@ -891,7 +935,8 @@ class Document(HTMLParser):
             self.current = []
             label = max(self.last(name) for name in ("summary", "figcaption", "dt"))
             indent = len(self.positions["dd"])
-            self.add_block((tag, self.current, label > self.last("dd"), indent))
+            summary = self.summaries.get(self.last("summary"))
+            self.add_block((tag, self.current, label > self.last("dd"), indent, summary))
         emphasis = bool(self.positions["mark"] or self.positions["kbd"])
         identifiers = ()
         if style.visible and data and (pre or not data.isspace()):
@@ -935,14 +980,18 @@ class Document(HTMLParser):
                 yield previous
 
     def lines(self, width, zoom):
+        self.marked = set()
         self.zoom = zoom
         out = []
         self.height = self.place(self.blocks, 0, width, 0, out, False)
         used = {i for row in out for i in row.get("links", ()) if i is not None}
         if len(used) != len(self.targets):
-            indices = {old: new for new, old in enumerate(sorted(used))}
+            visible = sorted(used)
+            indices = {old: new for new, old in enumerate(visible)}
             self.targets = [self.targets[i] for i in indices]
             for row in out:
+                if "preceding_links" in row:
+                    row["preceding_links"] = bisect_left(visible, row["preceding_links"])
                 if "links" in row:
                     row["links"] = [indices.get(i) for i in row["links"]]
         return out
@@ -956,6 +1005,9 @@ class Document(HTMLParser):
             first_run, top = len(out), y
             if isinstance(block, Table):
                 y = self.place_table(block, x, width, y, out, bold)
+            elif isinstance(block, Disclosure):
+                if block.summary is None:
+                    y = self.place_text(("summary", [], True, 0, block), x, width, y, out, bold)
             else:
                 y = self.place_text(block, x, width, y, out, bold)
             if depth and len(out) > first_run:
@@ -965,18 +1017,29 @@ class Document(HTMLParser):
         return y
 
     def place_text(self, block, x, width, y, out, bold):
-        tag, parts, label, indent = block
+        tag, parts, label, indent, summary = block
         first_run = len(out)
         size = (24 if tag in HEADINGS else 16) * self.zoom // 100
         offset = min(indent, max(0, width // size - 1)) * size
         used = tallest = 0
+        indent_x = offset
+        if summary and summary.index not in self.marked:
+            self.marked.add(summary.index)
+            style = summary.summary or summary.style
+            marker = ("▼" if summary.opened else "▶") + ("" if summary.summary else "詳細")
+            tallest = (style.size or 16) * self.zoom // 100
+            out.append(dict(tag="summary", text="", decoration=marker, x=x + offset,
+                            preceding_links=summary.preceding_links, y=y, size=tallest,
+                            color=style.color, background=style.background))
+            offset += len(marker) * tallest
         line = []
         pending = []
         for cell in self.cells(parts, size, pending):
-            if cell[0] == "\n" or (line and used + cell[-1] > width - offset):
+            if cell[0] == "\n" or (tallest and used + cell[-1] > width - offset):
                 out.extend(runs(tag, line, x + offset, y, bold or label))
                 y += (tallest or cell[-1]) * 5 // 4
                 line = []
+                offset = indent_x
                 used = tallest = 0
             if cell[0] != "\n":
                 # 空白の圧縮と折り返しが済んだ最初の文字の行を記録する。
@@ -988,7 +1051,10 @@ class Document(HTMLParser):
                 tallest = max(tallest, cell[-1])
         if line:
             out.extend(runs(tag, line, x + offset, y, bold or label))
-            y += tallest * 5 // 4
+        y += tallest * 5 // 4
+        if summary:
+            for row in out[first_run:]:
+                row["detail"] = summary.index
         if tag in HEADINGS and len(out) > first_run:
             rows = out[first_run:]
             self.headings.append((tag, "".join(row["text"] for row in rows), rows[0]["y"]))
@@ -1001,9 +1067,12 @@ class Document(HTMLParser):
             if isinstance(block, Table):
                 width = max((sum(self.measure(cell.blocks) for cell in cells) + len(cells) - 1
                              for _, _, cells in block.rows), default=0)
+            elif isinstance(block, Disclosure):
+                width = 0 if block.summary else 3
             else:
-                width = count = 0
                 unit = 16 * self.zoom // 100
+                count = unit if block[4] else 0
+                width = count // unit
                 default = 24 * self.zoom // 100 if block[0] in HEADINGS else unit
                 for cell in self.cells(block[1], default):
                     count = 0 if cell[0] == "\n" else count + cell[-1]
@@ -1150,6 +1219,7 @@ def main():
             doc.feed(source)
             doc.close()
             doc = Document(css=doc.css)
+        doc.toggled = set(json.loads(sys.argv[5]))
         doc.feed(source)
         doc.close()
         controls = ["counter"] if doc.counter and doc.button else []
