@@ -5,6 +5,7 @@ import codecs
 from collections import Counter, namedtuple
 from email.message import Message
 import json
+from functools import lru_cache
 import math
 import os
 import re
@@ -366,15 +367,20 @@ NAMED_COLORS = {
 
 
 def unclosed_variables(source):
-    # 閉じ忘れた var( だけは宣言・規則の区切りを覆い隠さない。
+    # 閉じ忘れた var( や数式は宣言・規則の区切りを覆い隠さない。
     stack = []
-    if VAR_OPEN.search(source):
+    if VAR_OPEN.search(source) or MATH_OPEN.search(source):
         for token in VALUE_TOKEN.finditer(source):
             if token[0] == "(" or token[0].lower() == "var(":
                 stack.append(token)
             elif token[0] == ")" and stack:
                 stack.pop()
-    return {token.end() - 1 for token in stack if token[0] != "("}
+    openings = {match.end() - 1 for match in MATH_OPEN.finditer(source)} if stack else set()
+    broken = set()
+    for token in stack:
+        if token[0] != "(" or token.start() in openings or broken:
+            broken.add(token.end() - 1)
+    return broken
 
 
 def unclosed_blocks(source):
@@ -483,6 +489,153 @@ def css_color(value):
         return value
 
 
+MATH_OPEN = re.compile(r"(?<![\w-])(?:calc|min|max|clamp)\(", re.I)
+MATH_NUMBER = re.compile(r"([+-]?(?:[0-9]*\.[0-9]+|[0-9]+))(px|pt|rem|em|%)?")
+Relative = namedtuple("Relative", "source")
+
+
+def common_math_type(left, right):
+    if left is None:
+        return right
+    if right is not None and left != right:
+        raise ValueError
+    return left
+
+
+class Calculation:
+    """値と長さかどうかを対で返す。同じ優先度の演算は反復で処理する。"""
+
+    def __init__(self, source, basis):
+        self.source = source
+        self.basis = basis
+        self.pos = 0
+
+    def peek(self):
+        while self.source[self.pos:self.pos + 1].isspace():
+            self.pos += 1
+        return self.source[self.pos:self.pos + 1]
+
+    def atom(self, depth):
+        char = self.peek()
+        # @supports では変数の値・型は未確定。実際の宣言は展開後に解析する。
+        if self.source.startswith("var(--x)", self.pos):
+            self.pos += len("var(--x)")
+            return None, None
+        if match := MATH_NUMBER.match(self.source, self.pos):
+            self.pos = match.end()
+            number, unit = match.groups()
+            if self.basis is None:  # opacity は百分率も数として扱う。
+                if unit not in (None, "%"):
+                    raise ValueError
+                return float(number) / (100 if unit else 1), False
+            if unit == "%":
+                return float(number) * (self.basis / 100), True
+            factor = {None: 1, "px": 1, "pt": 96 / 72, "em": 16, "rem": 16}[unit]
+            return float(number) * factor, bool(unit)
+        if depth >= MAX_VAR_DEPTH:
+            raise ValueError
+        if char == "(":
+            function = "calc"
+            self.pos += 1
+        elif match := MATH_OPEN.match(self.source, self.pos):
+            function = match[0][:-1]
+            self.pos = match.end()
+        else:
+            raise ValueError
+        value, length = self.expression(depth + 1)
+        args = [value]
+        while self.peek() == ",":
+            self.pos += 1
+            value, other = self.expression(depth + 1)
+            length = common_math_type(length, other)
+            args.append(value)
+        if self.peek() != ")":
+            raise ValueError
+        self.pos += 1
+        if ((function == "calc" and len(args) != 1) or
+                (function == "clamp" and len(args) != 3)):
+            raise ValueError
+        if None in args:
+            return None, length
+        if function == "calc":
+            return args[0], length
+        if function == "min":
+            return min(args), length
+        if function == "max":
+            return max(args), length
+        return max(args[0], min(args[1], args[2])), length
+
+    def expression(self, depth, product=False):
+        operand = self.atom if product else self.product
+        value, length = operand(depth)
+        if value is not None and not math.isfinite(value):
+            raise ValueError
+        while (op := self.peek()) in (("*", "/") if product else ("+", "-")):
+            self.pos += 1
+            if not product and not (self.source[self.pos - 2].isspace() and
+                                    self.source[self.pos:self.pos + 1].isspace()):
+                raise ValueError
+            right, other = operand(depth)
+            if right is not None and not math.isfinite(right):
+                raise ValueError
+            unknown = value is None or right is None
+            if op == "*":
+                if length and other:
+                    raise ValueError
+                if length or other:
+                    length = True
+                elif other is None:
+                    length = None
+                value = None if unknown else value * right
+            elif op == "/":
+                if other or right == 0:
+                    raise ValueError
+                value = None if unknown else value / right
+            else:
+                length = common_math_type(length, other)
+                value = None if unknown else value + (right if op == "+" else -right)
+            if value is not None and not math.isfinite(value):
+                raise ValueError
+        return value, length
+
+    def product(self, depth):
+        return self.expression(depth, True)
+
+
+@lru_cache(maxsize=128)
+def calculate(source, basis=16):
+    if len(source) > MAX_VAR_LENGTH or not MATH_OPEN.match(source):
+        return None
+    parser = Calculation(source, basis)
+    try:
+        value, length = parser.atom(0)
+        if not parser.peek() and (value is None or math.isfinite(value)):
+            return value, length
+    except ValueError:
+        return None
+
+
+def relative_px(value, basis):
+    result = calculate(value.source, basis)
+    return result[0] if result else 0
+
+
+def box_words(value):
+    # 数式の途中の空白は辺の区切りにしない。
+    start = depth = 0
+    for i, char in enumerate(value):
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+        elif not depth and char.isspace():
+            if start < i:
+                yield value[start:i]
+            start = i + 1
+    if start < len(value):
+        yield value[start:]
+
+
 def box_value(kind, word):
     if kind == "color":
         return word if word in ("currentcolor", "transparent") else css_color(word)
@@ -490,10 +643,25 @@ def box_value(kind, word):
         return word if word in ("none", "solid", "dashed", "dotted") else None
     if kind == "width" and word in ("thin", "medium", "thick"):
         return {"thin": 1, "medium": 3, "thick": 5}[word]
+    if MATH_OPEN.match(word):
+        result = calculate(word)
+        if result and result[1] is not False:
+            if result[0] is None:
+                return 0 if kind != "width" or "%" not in word else None
+            if "%" in word:
+                return Relative(word) if kind in ("margin", "padding") else None
+            return round(max(0, min(result[0], 8 if kind == "width" else 32)))
+        return None
     if word == "0":
         return 0
     if re.fullmatch(r"(?:[0-9]+|[0-9]*\.[0-9]+)px", word):
         return round(min(float(word[:-2]), 8 if kind == "width" else 32))
+
+
+def box_px(value, basis):
+    if isinstance(value, Relative):
+        return round(max(0, min(32, relative_px(value, basis))))
+    return value
 
 
 def box_declaration(result, match, words):
@@ -553,6 +721,9 @@ class Box:
     def __init__(self, edges, width, reserve, scale):
         # 可能なら本文二文字分を確保し、左右の装飾を比例縮小する。
         limit = max(0, width - (2 * reserve if width >= 3 * reserve else reserve))
+        if any(isinstance(v, Relative) for e in edges for v in (e.margin, e.padding)):
+            edges = [e._replace(margin=box_px(e.margin, width / scale),
+                                padding=box_px(e.padding, width / scale)) for e in edges]
         horizontal = sum((e.margin + e.padding + e.width) * scale
                          for e in (edges[1], edges[3]))
         self.inset = []
@@ -758,6 +929,8 @@ EMPTY_EDGES = (Edge(0, 0, 0, "none", "transparent"),) * 4
 def pixels(length, containing, scale, fallback=0):
     if length is None:
         return fallback
+    if isinstance(length, Relative):
+        return round(max(-1638400, min(1638400, relative_px(length, containing / scale))) * scale)
     number, percent = length
     return round(number * containing / 100 if percent else number * scale)
 
@@ -775,7 +948,40 @@ def composite(ink, paper, background, alpha):
 
 def parse_value(name, value):
     result = {}
-    if name == "display" and valid_display(value):
+    if MATH_OPEN.match(value) and not BOX_PROPERTY.fullmatch(name):
+        scalar = name == "opacity"
+        parsed = calculate(value, None if scalar else 16)
+        if not parsed:
+            return result
+        number, length = parsed
+        if number is None:
+            # @supports の未展開変数は確定した型・単位の制約だけを検査する。
+            if scalar or name == "line-height" or (name == "font-weight" and not length):
+                return {name: None}
+            if length is False:
+                return result
+            if name in WIDTH_KEYS or name in ("font-size", "text-indent"):
+                return {name: None}
+            if name in ("letter-spacing", "word-spacing") and "%" not in value:
+                return {name: None}
+            return result
+        if scalar:
+            result[name] = max(0, min(1, number))
+        elif name == "font-weight" and not length and 100 <= number <= 900 and number % 100 == 0:
+            result[name] = number >= 600
+        elif name == "line-height":
+            if "%" in value:
+                result[name] = Relative(value)
+            elif number > 0:
+                result[name] = min(number, 192 if length else 4), length
+        elif length:
+            if name in WIDTH_KEYS or name == "text-indent":
+                result[name] = Relative(value) if "%" in value else (max(-1638400, min(1638400, number)), False)
+            elif name in ("letter-spacing", "word-spacing") and "%" not in value:
+                result[name] = max(-1638400, min(1638400, number))
+            elif name == "font-size":
+                result[name] = Relative(value) if "%" in value else round(max(8, min(48, number)))
+    elif name == "display" and valid_display(value):
         result[name] = value
     elif name == "visibility" and value in ("visible", "hidden", "collapse"):
         result[name] = value == "visible"
@@ -840,7 +1046,7 @@ def parse_value(name, value):
                 result[name] = family.strip()
                 break
     elif match := BOX_PROPERTY.fullmatch(name):
-        box_declaration(result, match, value.split())
+        box_declaration(result, match, list(box_words(value)))
     return result
 
 
@@ -1191,6 +1397,13 @@ def supports_declaration(name, value):
         if box := BOX_PROPERTY.fullmatch(name):
             return box[1] == "border" or not box[3]
         return name in VARIABLE_PROPERTIES
+    if VAR_OPEN.search(value) and MATH_OPEN.search(value):
+        # 要素によって変わる var() の型は条件判定時には未確定。
+        # 数または長さを代入できる形か、通常の宣言と同じ解析器で確認する。
+        if len(value) > MAX_VAR_LENGTH:
+            return False
+        parts = variable_parts(value)
+        value = "".join("var(--x)" if isinstance(p, tuple) else p for p in parts)
     # display の受理だけでは flex・grid 等の配置には対応していない。
     if name == "display" and value not in ("none", "block", "inline"):
         return False
@@ -1455,6 +1668,8 @@ class Stylesheet:
             props.setdefault("background-color", "#ffff00")
         elif tag in ("code", "pre", "kbd", "samp", "var"):
             props.setdefault("font-family", "monospace")
+        if isinstance(props.get("font-size"), Relative):
+            props["font-size"] = round(max(8, min(48, relative_px(props["font-size"], parent.size or 16))))
         reduced = "font-size" not in props and (parent.reduced or tag in ("small", "sub", "sup"))
         script = -1 if tag == "sup" else 1 if tag == "sub" else parent.script
         display = props.get("display", "none" if "hidden" in attributes else "inline")
@@ -2431,6 +2646,9 @@ class Document(PageParser):
         if leading is None:
             return size * 5 // 4
         self.custom_heights += 1
+        if isinstance(leading, Relative):
+            scale = self.zoom / 100
+            return round(max(size, min(4 * size, relative_px(leading, size / scale) * scale)))
         amount, pixels = leading
         height = round(amount * (self.zoom / 100 if pixels else size))
         return max(size, min(height, 4 * size))
@@ -2544,7 +2762,7 @@ class Document(PageParser):
                     width = max(width, (count + unit - 1) // unit)
             if not isinstance(block, (Rule, Table, Disclosure)):
                 boxes = block[1][0][3].boxes
-                padding = sum(e.margin + e.padding + e.width for edges, _ in boxes
+                padding = sum(box_px(e.margin, 0) + box_px(e.padding, 0) + e.width for edges, _ in boxes
                               for e in (edges[1], edges[3]))
                 width += (padding + 15) // 16
             best = max(best, width + depth + figures)

@@ -20,7 +20,7 @@ class LayoutTests(unittest.TestCase):
             ("max-width:20%;max-width:none", 10), ("max-width:31px", 1),
             ("width:0;min-width:60%;max-width:30%", 6),
             ("min-width:120%", 10), ("width:0", 1), ("width:200%", 10),
-            ("width:48px;width:-1px;width:4;width:calc(1px)", 3),
+            ("width:48px;width:-1px;width:4;width:calc(1px + 2)", 3),
         ]:
             with self.subTest(css=css):
                 self.assertEqual(len(paragraph(css)[0]["text"]), count)
