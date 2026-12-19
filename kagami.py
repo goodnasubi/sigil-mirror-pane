@@ -1779,7 +1779,7 @@ def style_feature(source):
     if box:
         if box[1] != "border" and box[3]:
             return UNKNOWN
-    elif name not in VARIABLE_PROPERTIES:
+    elif name == "content" or name not in VARIABLE_PROPERTIES:
         return UNKNOWN
     val_lower = value.lower()
     if VAR_OPEN.search(val_lower):
@@ -1886,7 +1886,7 @@ def container_prop_keys(name):
     return (name,)
 
 
-def container_prop_value(key, props, style, attributes):
+def container_prop_value(key, tag, props, style, attributes):
     if isinstance(key, tuple):
         kind, side = key
         if kind in ("margin", "padding"):
@@ -1928,7 +1928,7 @@ def container_prop_value(key, props, style, attributes):
     if key == "background-color":
         return props.get("background-color", None)
     if key == "display":
-        return props.get("display", "none" if "hidden" in attributes else "inline")
+        return props.get("display", "none" if "hidden" in attributes else "block" if tag in BLOCKS else "inline")
     if key == "overflow":
         return props.get("overflow", "visible")
     if key == "container-type":
@@ -2620,7 +2620,7 @@ class Stylesheet:
                 else:
                     var_key = tuple((k, variables[k][0] if variables.get(k) is not None else None)
                                     for k in self.style_queried_vars)
-                style_props = {k: container_prop_value(k, props, style, attributes) for k in self.style_queried_props}
+                style_props = {k: container_prop_value(k, tag, props, style, attributes) for k in self.style_queried_props}
                 prop_key = tuple(style_props.items())
                 style_sig = self.style_signatures.setdefault((var_key, prop_key), len(self.style_signatures) + 1)
             state.context = self.container(names, kind, self.measure(tag, kind, style, parent, props, state, cq),

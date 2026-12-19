@@ -79,6 +79,7 @@ class NormalPropertyTests(unittest.TestCase):
             '.c{container-type:inline-size;font-size:calc(1em)}@container style(font-size: 16px){p{color:red}}',
             '.c{container-type:inline-size;opacity:50%}@container style(opacity: 0.5){p{font-weight:bold;color:#ff0000}}',
             '.c{container-type:inline-size;display:block}@container style(display: block){p{color:red}}',
+            '.c{container-type:inline-size}@container style(display: block){p{color:red}}',
             '.c{container-type:inline-size;margin:10px}@container style(margin-top: 10px){p{color:red}}',
             '.c{container-type:inline-size;margin:10px}@container style(margin: 10px){p{color:red}}',
             '.c{container-type:inline-size;color:blue;border-top:1px solid}@container style(border-top-color: blue){p{color:red}}',
@@ -90,6 +91,7 @@ class NormalPropertyTests(unittest.TestCase):
             '.c{container-type:inline-size;color:blue}@container style(color: red){p{color:red}}',
             '.c{container-type:inline-size;margin:10px 20px}@container style(margin: 10px){p{color:red}}',
             '.c{container-type:inline-size;display:inline}@container style(display: block){p{color:red}}',
+            '.c{container-type:inline-size}@container style(display: inline){p{color:red}}',
         ]
         for css in yes:
             with self.subTest(yes=css):
@@ -157,6 +159,9 @@ class SelectionAndCombinationTests(unittest.TestCase):
             'not style(unknown-prop: 1)',
             'style(not (unknown-prop: 1))',
             'style(display: flex)',
+            'style(content: "x")',
+            'not style(content: "x")',
+            'style(content: var(--c))',
             'style(color: bogus)',
             'style(color)',
             'style(--a: 1 !important)',
@@ -167,7 +172,7 @@ class SelectionAndCombinationTests(unittest.TestCase):
         ]
         for q in bad:
             with self.subTest(query=q):
-                css = (f'.c{{container-type:inline-size;--a:1;color:blue}}@container {q}{{p{{display:none}}}}'
+                css = (f'.c{{container-type:inline-size;--a:1;--c:"x";content:"x";color:blue}}@container {q}{{p{{display:none}}}}'
                        'p{text-transform:uppercase}')
                 self.assertEqual(document_text(layout(f'<style>{css}</style><div class=c><p>ok'.encode(), 320)), 'OK')
 
