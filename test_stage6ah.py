@@ -65,12 +65,16 @@ class ViewerTests(unittest.TestCase):
         self.check_body(br'#m > h2, h2 + a[href^="\23 "]', b'h2 ~ *[data-off]',
                         br'main>section.h\69 de')
 
-    def check_body(self, decorated, removed, invisible):
+    def test_stage6aj_body(self):
+        self.check_body(b'head+body>main>h2, html>body #m a', b'body [data-off]',
+                        b'head~body section.hide', b'<head></head><meta>')
+
+    def check_body(self, decorated, removed, invisible, prefix=b''):
         v = self.view
         v.directory, v.fragment = [], ""
         v.copy_status = Mock()
         hidden = b'<h2><a href="bad">X</a></h2>'
-        v.data = (b'<style>' + decorated + b'{padding:3px;border:1px solid red}' +
+        v.data = (prefix + b'<style>' + decorated + b'{padding:3px;border:1px solid red}' +
                   removed + b'{display:none}' + invisible + b'{visibility:hidden}</style>'
                   b'<main id=m><h2>A</h2><a href="#end">BC</a><p id=end>D</p>' +
                   b''.join(b'<section ' + attr + b'>' + hidden + b'</section>' for attr in

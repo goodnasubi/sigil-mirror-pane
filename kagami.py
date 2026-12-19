@@ -868,9 +868,6 @@ class Document(HTMLParser):
         self.selector_states = [SelectorState()]
         self.head_state = None
         self.before_body = True
-        # html 開始タグを省略した文書にも要素名規則の書体を適用する。
-        self.root_style = DEFAULT_STYLE._replace(
-            family=self.css.resolve("html", {}, DEFAULT_STYLE).family)
         self.content_tags = []
         self.targets = []
         self.pending_ids = []
@@ -942,17 +939,20 @@ class Document(HTMLParser):
         if tag == "title" and not self.title_seen and not self.templates and not self.raw:
             self.in_title = self.title_seen = True
         if not self.templates:
-            parent_state = self.selector_states[-1]
-            # head は描画せず、開始・終了タグの省略時も子の兄弟履歴を分ける。
+            # </head> 後も本文が始まるまでは同じ head の兄弟履歴を使う。
+            # 省略された html・body は明示タグと同じ経路で継承と照合を行う。
             if self.before_body and tag != "html":
-                if self.head_state is None and (tag in HEAD_CONTENT or tag in ("head", "body")):
+                if self.head_state is None:
+                    if not self.stack and not self.https:
+                        self.handle_starttag("html", [])
                     attrs_head = dict(attrs) if tag == "head" else {}
-                    _, self.head_state = self.css.match("head", attrs_head, parent_state)
-                if tag in HEAD_CONTENT:
-                    parent_state = self.head_state
-                elif tag != "head":
+                    _, self.head_state = self.css.match("head", attrs_head, self.selector_states[-1])
+                if tag not in HEAD_CONTENT and tag != "head":
                     self.before_body = False
+                    if tag not in ("body", "frameset") and not self.https:
+                        self.handle_starttag("body", [])
             if tag in UNSTACKED and tag != "head":
+                parent_state = self.head_state if self.before_body else self.selector_states[-1]
                 self.css.match(tag, dict(attrs), parent_state)
         if tag == "template":
             self.templates += 1
@@ -989,7 +989,7 @@ class Document(HTMLParser):
             elif tag == "img" and not (alt := dict(attrs).get("alt")):
                 self.css.match(tag, dict(attrs), self.selector_states[-1])
                 return
-            parent = self.stack[-1][1] if self.stack else self.root_style
+            parent = self.stack[-1][1] if self.stack else DEFAULT_STYLE
             attributes = dict(attrs)
             # 閉じた本文も解析し、入れ子の番号・参照先検査・CSS収集を保つ。
             summary = None
@@ -1015,9 +1015,10 @@ class Document(HTMLParser):
                 if style.displayed and style.visible:
                     self.summaries[len(self.stack)] = summary
             if tag not in TAGS:
-                # 本文の総称書体は html・body を描画要素に加えずに引き継ぐ。
+                # 本文の総称書体と色は html・body を描画要素に加えずに引き継ぐ。
                 style = parent._replace(displayed=style.displayed, visible=style.visible,
-                                        family=style.family if tag in ("html", "body") else parent.family)
+                                        family=style.family if tag in ("html", "body") else parent.family,
+                                        color=style.color if tag in ("html", "body") else parent.color)
             if style.displayed and (identifier := attributes.get("id")):
                 if identifier not in self.seen_ids:
                     self.seen_ids.add(identifier)
@@ -1157,8 +1158,6 @@ class Document(HTMLParser):
                     self.embedded = self.svg_text = None
                     self.pop_element()
             return
-        if tag == "head" and not self.templates:
-            self.before_body = False
         if tag == "title":
             self.in_title = False
         if tag == "template" and self.templates:
@@ -1294,6 +1293,9 @@ class Document(HTMLParser):
             self.pop_element()
 
     def handle_data(self, data):
+        if (self.before_body and not self.https and not self.in_title and not self.raw
+                and not self.templates and data.strip(" \t\n\r\f")):
+            self.handle_starttag("body", [])
         if self.in_title and not self.raw and not self.embedded and not self.templates:
             self.title_parts.append(data)
         if self.raw == "style":
@@ -1323,7 +1325,7 @@ class Document(HTMLParser):
                        len(self.positions["figure"]) - figures, self.sections[-1], block))
 
     def add_text(self, data, note=False):
-        _, style, pre = self.stack[-1] if self.stack else ("br", self.root_style, False)
+        _, style, pre = self.stack[-1] if self.stack else ("br", DEFAULT_STYLE, False)
         if self.stack and self.stack[-1][0] == "details" and not self.details[-1].opened:
             return
         if self.svg_text:
