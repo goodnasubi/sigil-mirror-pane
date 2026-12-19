@@ -660,3 +660,30 @@ URL・フラグメント・履歴は変えず、「戻る」の行き先も変�
 
 `fetch.fetch` で https://httpbin.org/forms/post への直接接続を試みたが、
 「HTTPS取得に失敗しました」となり、実ページでの表示は未確認。固定試験では模擬 HTTPS 応答を使用した。
+
+## 段6m　メディア・埋め込み要素の読み取り表示
+
+ローカル文書と HTTPS 文書で、次の要素を本文中に `[video aria-label=海]` のように表示する。
+どの要素も alt、aria-label、title の順に、track はさらに label を表示する。
+同名属性は先頭を使い、前後の空白を除く。欠落・値なし・空ならその属性を省き、
+説明が一つもなければ `[video]` のように種類だけを残す。
+
+- audio・video は子の source・track と代替本文、canvas・object は代替内容を文書順に続ける。
+  embed・source・track は印だけを置き、後続の文字色に影響しない。
+- picture は source に続く img の alt を従来どおり読める。map は子の area ごとに印を置く。
+  area の href からリンクは作らない。
+- iframe は印だけで、srcdoc や内部の本文は表示しない。svg は印に続けて
+  `[title]`・`[desc]` とその説明文だけを読み、図形の描画や内部のリンク・スタイルの適用はしない。
+
+src・srcset・poster・data・href 等の参照先は、不正な値も含めて印に出さない。
+HTTPS の混在コンテンツ検査は従来どおり行う。サブリソースの取得、再生、埋め込みの実行はしない。
+要素名による文字色と継承、セル配置・折り返しは従来どおり。段6i の検索は印を含む表示文字が対象。
+段6j の一覧では印自体は項目を作らず、見出しやリンクの中にあればその表示文字に含める。
+
+固定試験は `python3 -B -m unittest test_stage6m`。取得全体 10 秒、転送 5 回、本文 64 KiB、
+配置 2 秒の上限と信頼境界は変更していない。
+
+### 実ページの確認（段6m、Codex Cloud）
+
+`fetch.fetch` で https://www.w3.org/AudioVideo/ への直接接続を試みたが、
+「HTTPS取得に失敗しました」となり、実ページでの表示は未確認。固定試験では模擬 HTTPS 応答を使用した。
