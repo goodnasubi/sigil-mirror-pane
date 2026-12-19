@@ -856,6 +856,53 @@ class Disclosure:
 Effects = namedtuple("Effects", "bold italic strike underline note align leading decoration family inline")
 
 
+class TableEvents:
+    """表直下の本文と表構造を分け、HTML に戻さずに解析イベントを再生する。"""
+
+    def __init__(self, attrs):
+        self.attrs = attrs
+        self.before = []
+        self.inside = []
+        self.depth = 0
+        self.parts = []
+        self.destination = self.before
+        self.opaque = None
+        self.opaque_depth = 0
+
+    def append(self, event, tag, value=None):
+        start = event == "start"
+        if self.opaque:
+            if tag == self.opaque:
+                self.opaque_depth += 1 if start else -1
+                if not self.opaque_depth:
+                    self.opaque = None
+        elif tag == "table":
+            if not start and not self.depth:
+                return True
+            if not self.depth:
+                self.destination = self.inside
+            self.depth += 1 if start else -1
+        elif not self.depth:
+            # 表構造の終了タグ省略は open_table_part と同じ境界で扱う。
+            parts = self.parts
+            if tag in TABLE_TAGS or tag in ("col", "colgroup"):
+                if start and tag != "col":
+                    stops = GROUPS if tag == "tr" else GROUPS + ("tr",) if tag in CELLS else ()
+                    while parts and parts[-1] not in stops:
+                        parts.pop()
+                    parts.append(tag)
+                elif not start and tag in parts:
+                    del parts[parts.index(tag):]
+                self.destination = self.inside
+            else:
+                self.destination = self.inside if parts or tag in HEAD_CONTENT else self.before
+                if start and tag in ("template", "title", "svg", "iframe", "style", "script"):
+                    self.opaque = tag
+                    self.opaque_depth = 1
+        self.destination.append((event, tag, value))
+        return False
+
+
 class Document(HTMLParser):
     CDATA_CONTENT_ELEMENTS = ("script", "style", "textarea")
 
@@ -885,12 +932,13 @@ class Document(HTMLParser):
         self.summaries = {}
         self.text_blocks = []
         self.sections = [object()]  # 同名の隣接要素も区別する。
-        self.positions = {tag: [] for tag in TAGS}
+        self.positions = {tag: [] for tag in TAGS + ("frameset", "noframes")}
         self.lists = []
         self.selections = []
         self.disabled_groups = []
         self.containers = [(self.blocks, 0, 0)]
         self.tables = []
+        self.buffered_table = None
         self.ignored = 0
         self.ignored_text = False
         self.current = None
@@ -913,6 +961,12 @@ class Document(HTMLParser):
             super().handle_startendtag(tag, attrs)
 
     def handle_starttag(self, tag, attrs):
+        self.start_element(tag, attrs, self.get_starttag_text())
+
+    def start_element(self, tag, attrs, source, *, replay=False):
+        if self.buffered_table:
+            self.buffered_table.append("start", tag, (attrs, source))
+            return
         if self.https:
             for name, value in attrs:
                 if not value:
@@ -958,7 +1012,7 @@ class Document(HTMLParser):
         if tag == "template":
             self.templates += 1
         if not self.templates:
-            if tag == "script" and self.get_starttag_text() == P2_SCRIPT:
+            if tag == "script" and source == P2_SCRIPT:
                 self.wasm = True
             element = (tag, dict(attrs).get("id"))
             if element == ("button", "add"):
@@ -970,6 +1024,19 @@ class Document(HTMLParser):
         # 表示対象外のラッパーも、子孫の表示判定にだけ使う。
         wrapper = not self.https and tag not in UNSTACKED
         if (tag in TAGS or wrapper) and not self.templates:
+            if (tag == "table" and not replay and not self.https
+                    and len(self.tables) < MAX_TABLE_DEPTH):
+                # 元の表が非表示なら移動で本文を復活させない。仮照合は兄弟履歴を進めない。
+                state = self.selector_states[-1]
+                probe = SelectorState(state.children, state.descendants)
+                probe.adjacent, probe.siblings = state.adjacent, state.siblings
+                parent = self.stack[-1][1] if self.stack else DEFAULT_STYLE
+                visibility = self.css.resolve(tag, dict(attrs), parent, [probe])
+                closed_details = (self.stack and self.stack[-1][0] == "details"
+                                  and not self.details[-1].opened)
+                if visibility.displayed and visibility.visible and not closed_details:
+                    self.buffered_table = TableEvents(attrs)
+                    return
             if tag in TABLE_TAGS and not self.open_table_part(tag):
                 return
             if tag in BLOCKS:
@@ -991,6 +1058,8 @@ class Document(HTMLParser):
                 self.css.match(tag, dict(attrs), self.selector_states[-1])
                 return
             parent = self.stack[-1][1] if self.stack else DEFAULT_STYLE
+            if self.stack and self.stack[-1][0] == "frameset" and tag not in ("frameset", "noframes"):
+                parent = parent._replace(displayed=False)
             attributes = dict(attrs)
             # 閉じた本文も解析し、入れ子の番号・参照先検査・CSS収集を保つ。
             summary = None
@@ -1147,7 +1216,32 @@ class Document(HTMLParser):
             if label := form_label(tag, attrs):
                 self.add_text(label)
 
+    def flush_table(self, closed):
+        table = self.buffered_table
+        self.buffered_table = None
+        level = len(self.stack)
+        self.replay_events(table.before)
+        while len(self.stack) > level:
+            self.pop_element()
+        self.start_element("table", table.attrs, None, replay=True)
+        self.replay_events(table.inside)
+        if closed:
+            self.handle_endtag("table")
+
+    def replay_events(self, events):
+        for event, tag, value in events:
+            if event == "start":
+                self.start_element(tag, *value)
+            elif event == "end":
+                self.handle_endtag(tag)
+            else:
+                self.text_data(*value)
+
     def handle_endtag(self, tag):
+        if self.buffered_table:
+            if self.buffered_table.append("end", tag):
+                self.flush_table(True)
+            return
         if self.embedded:
             if tag == self.raw:
                 self.raw = None
@@ -1206,6 +1300,8 @@ class Document(HTMLParser):
 
     def close(self):
         super().close()
+        while self.buffered_table:
+            self.flush_table(False)
         # 文末まで閉じられなかった引用・ルビ・選択欄・注記も、内側から順に閉じる。
         while self.positions["q"] or self.positions["rt"] or self.selections or self.notes:
             self.pop_element()
@@ -1294,6 +1390,12 @@ class Document(HTMLParser):
             self.pop_element()
 
     def handle_data(self, data):
+        self.text_data(data, self.cdata_elem)
+
+    def text_data(self, data, cdata):
+        if self.buffered_table:
+            self.buffered_table.append("data", None, (data, cdata))
+            return
         if (self.before_body and not self.https and not self.in_title and not self.raw
                 and not self.templates and data.strip(" \t\n\r\f")):
             self.handle_starttag("body", [])
@@ -1312,13 +1414,15 @@ class Document(HTMLParser):
             if self.svg_text and not self.raw:
                 self.add_text(data)
         elif self.raw is None and not self.templates:
+            if self.last("frameset") > self.last("noframes"):
+                return
             if not self.content_tags:
-                if self.https or self.before_body or self.positions.get("frameset"):
+                if self.https or self.before_body:
                     return
                 if self.current is None and data.isspace():
                     return
             # 裸テキストも同じ文字列に流し込み、インライン要素との間の空白を保つ。
-            if self.cdata_elem == "textarea":
+            if cdata == "textarea":
                 data = unescape(data)
             if self.ignored and not data.isspace():
                 self.ignored_text = True
