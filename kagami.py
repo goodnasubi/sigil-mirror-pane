@@ -323,6 +323,9 @@ class Document(HTMLParser):
         if tag in TAGS and not self.templates:
             if tag in TABLE_TAGS and not self.open_table_part(tag):
                 return
+            if tag in BLOCKS:
+                while self.positions["rt"] or self.positions["rp"]:
+                    self.pop_element()
             if tag == "li":
                 self.close_element("li", LISTS)
             elif tag in ("rt", "rp"):

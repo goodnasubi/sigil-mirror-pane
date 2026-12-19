@@ -26,6 +26,17 @@ class ElementTests(unittest.TestCase):
             self.assertEqual(rows[0]["links"], [0] * len(title))
             self.assertEqual([r["text"] for r in rows], [title, "閉", "開", "検索", "・甲", "・乙"])
 
+    def test_unclosed_ruby_annotations_before_block(self):
+        cases = [
+            ("<div><ruby>a<rp>(<p>after</p><p>more</p></div>", ["a", "after", "more"]),
+            ("<p>before<rp>(<p>after</p>", ["before", "after"]),
+            ("<div><ruby>a<rt>b<p>after</p></div>", ["a（b）", "after"]),
+        ]
+        for page, expected in cases:
+            for body in self.documents(page):
+                with self.subTest(page=page):
+                    self.assertEqual([r["text"] for r in layout(body, 640)], expected)
+
     def test_values(self):
         page = ('<meter min="-1" max="2" value=".5">量</meter><progress value="3" max="4"/>'
                 '<meter/><progress/><meter min="x" max="NaN" value="1e999"/>'
