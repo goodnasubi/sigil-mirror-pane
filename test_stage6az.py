@@ -46,6 +46,11 @@ class RegistrationTests(unittest.TestCase):
             '@container (width>0px){p{color:red}}': '',
             '.a{container-type:bogus}@container (width>0px){p{color:red}}': '',
             '.a{container:and/inline-size}@container (width>0px){p{color:red}}': '',
+            # -- で始まる名前はカスタムプロパティ名の形で、名前にも @container の名前にも使えない。
+            '.a{container:--x/inline-size}@container (width>0px){p{color:red}}': '',
+            '.a{container-name:--x;container-type:inline-size}'
+            '@container --x (width>0px){p{color:red}}': '',
+            '.a{container:\\2d\\2dx/inline-size}@container (width>0px){p{color:red}}': '',
         }
         for css, expected in cases.items():
             with self.subTest(css=css):
@@ -57,7 +62,8 @@ class RegistrationTests(unittest.TestCase):
                '(container:none)', '(container-type:var(--t))', '(container:var(--c))']
         no = ['(container-type:block-size)', '(container-type:a)', '(container-name:none a)',
               '(container-name:and)', '(container-name:1a)', '(container:a/size/b)',
-              '(container:/size)', '(container-name:)']
+              '(container:/size)', '(container-name:)', '(container-name:--x)',
+              '(container-name:a --x)', '(container:--x/size)']
         for query in yes:
             self.assertTrue(supports_matches(query), query)
         for query in no:
@@ -180,6 +186,7 @@ class CascadeTests(unittest.TestCase):
                'or (width>1px)', 'not', 'width>1px', '(width>1px) and', '(width>1px) and or (x)',
                '(width>1px) and (width>1px) or (width>1px)', 'not (width>1px) and (width>1px)',
                '(width>1px) garbage', 'a b (width>1px)', 'not(width>1px)', '(width>1px',
+               '--a (width>1px)', '\\2d-a (width>1px)',
                '((width>1px)', '(width>1px))', 'initial (width>1px)', '"a" (width>1px)']
         for prelude in bad:
             with self.subTest(prelude=prelude):
@@ -218,6 +225,31 @@ class CascadeTests(unittest.TestCase):
         start = time.monotonic()
         self.assertEqual(layout(page.encode(), 320)[0]['color'], '#ff0000')
         self.assertLess(time.monotonic() - start, kagami.SECONDS)
+
+    def test_limits_named(self):
+        # 名前付きで見つからない条件と深い入れ子。探索の記録が増え続けず、
+        # メモリ上限（128 MiB）と配置2秒の上限内で配置できる。
+        missing = ''.join(f'@container n{i} (width>0px){{p{{color:red}}}}' for i in range(800))
+        for depth in (3000, 6000):
+            page = '<style>div{container-type:inline-size}' + missing + '</style>' + '<div>' * depth + '<p>A</p>'
+            self.assertLess(len(page), MAX_BYTES)
+            self.assertEqual(layout(page.encode(), 320)[0]['color'], '#000000')
+        # 祖先が名前を持つ形（自身の近くでは見つからず、外側で見つかる）。
+        names = ' '.join(f'n{i}' for i in range(32))
+        found = ''.join(f'@container n{i % 32} (min-width:{i}px){{p{{color:red}}}}' for i in range(600))
+        page = (f'<style>body{{container:{names}/inline-size}}div{{container:x/inline-size}}{found}</style>'
+                + '<div><p>A</p>' * 1500)
+        self.assertLess(len(page), MAX_BYTES)
+        rows = layout(page.encode(), 320)
+        self.assertEqual(len(rows), 1500)
+        self.assertEqual({r['color'] for r in rows}, {'#ff0000'})
+        # 寸法の等しい兄弟コンテナは判定結果を共有する。
+        siblings = ''.join(f'@container (min-width:{i}px){{p{{color:red}}}}' for i in range(400))
+        page = '<style>div{container-type:inline-size}' + siblings + '</style>' + '<div><p>A</p></div>' * 2000
+        self.assertLess(len(page), MAX_BYTES)
+        start = time.monotonic()
+        self.assertEqual(layout(page.encode(), 320)[0]['color'], '#ff0000')
+        self.assertLess(time.monotonic() - start, 1)
 
 
 class ViewerTests(unittest.TestCase):

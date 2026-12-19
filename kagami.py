@@ -1197,9 +1197,13 @@ def container_names(value):
         if not re.fullmatch(IDENT, word) or word.lower() in CONTAINER_RESERVED:
             return None
         try:
-            names.add(css_decode(word))
+            name = css_decode(word)
         except ValueError:
             return None
+        # -- で始まる値はカスタムプロパティ名の形で、<custom-ident> に使えない。
+        if name.startswith("--"):
+            return None
+        names.add(name)
     return frozenset(names)
 
 
@@ -1818,6 +1822,8 @@ def container_query(source):
             name = css_decode(word[0])
         except ValueError:
             return None
+        if name.startswith("--"):
+            return None
         source = source[word.end():]
         if not source[:1].isspace():
             return None
@@ -1861,42 +1867,44 @@ def evaluate_condition(node, sizes):
     return None
 
 
-class QueryContainer:
-    # 祖先のクエリコンテナを親方向へたどる連結。照合結果はコンテナごとに再利用する。
-    __slots__ = ("names", "kind", "sizes", "parent", "lookup", "results", "blocked")
+# 名前探索の記録はコンテナごとに件数を限り、判定結果の再利用も全体で上限を設ける。
+LOOKUP_LIMIT = 64
+RESULT_LIMIT = 1 << 16
+BLOCKED_LIMIT = 4096
 
-    def __init__(self, names, kind, sizes, parent):
+
+class QueryContainer:
+    # 祖先のクエリコンテナを親方向へたどる連結。named・sized は名前を持つ・size 型の
+    # 最も近い自身または祖先で、名前のないコンテナや inline-size 型を飛ばして探索する。
+    # signature は名前・種類・寸法と祖先の並びが等しいコンテナで共有する番号。
+    __slots__ = ("names", "kind", "sizes", "parent", "named", "sized", "lookup", "signature")
+
+    def __init__(self, names, kind, sizes, parent, signature):
         self.names, self.kind, self.sizes, self.parent = names, kind, sizes, parent
+        self.named = self if names else parent and parent.named
+        self.sized = self if kind == "size" else parent and parent.sized
+        self.signature = signature
         self.lookup = {}
-        self.results = {}
-        self.blocked = {}
 
     def find(self, name, height):
         # 名前（指定時）と、高さを調べる場合は size 型を満たす最も近い祖先。
+        if name is None:
+            return self.sized if height else self
         key = name, height
-        node, path, found = self, [], None
+        node, path, found = self.named, [], None
         while node is not None:
-            if (name is None or name in node.names) and (not height or node.kind == "size"):
-                found = node
-                break
             if key in node.lookup:
                 found = node.lookup[key]
                 break
+            if name in node.names and (not height or node.kind == "size"):
+                found = node
+                break
             path.append(node)
-            node = node.parent
+            node = node.parent and node.parent.named
         for visited in path:
-            visited.lookup[key] = found
+            if len(visited.lookup) < LOOKUP_LIMIT:
+                visited.lookup[key] = found
         return found
-
-    def holds(self, query):
-        target = self.find(query.name, query.height)
-        if target is None:
-            return False
-        result = target.results.get(query.condition)
-        if result is None:
-            result = target.results[query.condition] = (
-                evaluate_condition(query.condition, target.sizes) is True)
-        return result
 
 
 class Stylesheet:
@@ -1909,6 +1917,12 @@ class Stylesheet:
         self.rules = []
         self.ready = False
         self.queried = 0
+        # 段6az: 宣言された名前、コンテナの共有番号、判定結果（いずれも上限付きで再利用）。
+        self.declared = set()
+        self.signatures = {}
+        self.results = {}
+        self.blocked_cache = {}
+        self.query_ids = {}
 
     def add(self, source, depth=0, conditional=False, queries=()):
         for selector, block in css_parts(source, stylesheet=True):
@@ -1975,7 +1989,8 @@ class Stylesheet:
             if queries:
                 # @container は対象要素の最終成分だけに掛かり、詳細度は変えない。
                 self.queried |= bit
-                self.query_of[pos - 1] = queries
+                self.query_of[pos - 1] = tuple(
+                    (self.query_ids.setdefault(query, len(self.query_ids)), query) for query in queries)
             self.values[pos] = values
             for name in values.important:
                 self.important[name] = self.important.get(name, 0) | bit
@@ -2168,10 +2183,12 @@ class Stylesheet:
         return self.compute(own, attributes, parent, state)
 
     def blocked(self, context, bits):
-        # 条件を満たさない @container 内の規則のビット。結果はコンテナごとに再利用。
+        # 条件を満たさない @container 内の規則のビット。寸法と祖先の並びが等しい
+        # コンテナ（共有番号が同じ）の間で結果を再利用する。
         if context is None:
             return bits
-        cached = context.blocked.get(bits)
+        key = context.signature, bits
+        cached = self.blocked_cache.get(key)
         if cached is not None:
             return cached
         result = 0
@@ -2179,11 +2196,31 @@ class Stylesheet:
         while rest:
             index = rest.bit_length() - 1
             rest ^= 1 << index
-            if not all(context.holds(query) for query in self.query_of[index]):
+            if not all(self.holds(context, number, query) for number, query in self.query_of[index]):
                 result |= 1 << index
-        if len(context.blocked) < 64:
-            context.blocked[bits] = result
+        if len(self.blocked_cache) < BLOCKED_LIMIT:
+            self.blocked_cache[key] = result
         return result
+
+    def holds(self, context, number, query):
+        key = context.signature, number
+        result = self.results.get(key)
+        if result is None:
+            # どの祖先も宣言していない名前は探索せずに不一致とする。
+            if query.name is not None and query.name not in self.declared:
+                result = False
+            else:
+                target = context.find(query.name, query.height)
+                result = target is not None and evaluate_condition(query.condition, target.sizes) is True
+            if len(self.results) < RESULT_LIMIT:
+                self.results[key] = result
+        return result
+
+    def container(self, names, kind, sizes, parent):
+        self.declared.update(names)
+        key = names, kind, sizes, parent and parent.signature
+        signature = self.signatures.setdefault(key, len(self.signatures))
+        return QueryContainer(names, kind, sizes, parent, signature)
 
     def compute(self, matched, attributes, parent, state):
         inline = declarations(attributes["style"]) if attributes.get("style") else {}
@@ -2231,7 +2268,7 @@ class Stylesheet:
         style = self.style(tag, attributes, parent, props)
         if self.queried and kind in ("size", "inline-size"):
             # 祖先と自身の様式は確定済み。子孫の照合前に寸法を1回だけ求める。
-            state.context = QueryContainer(names, kind, self.measure(tag, kind, style, parent, props, state),
+            state.context = self.container(names, kind, self.measure(tag, kind, style, parent, props, state),
                                            state.context)
         return style
 
