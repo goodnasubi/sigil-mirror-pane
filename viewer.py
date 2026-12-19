@@ -3,6 +3,7 @@
 import ipaddress
 import json
 import os
+import socket
 import stat
 from collections import deque
 from contextlib import ExitStack
@@ -806,12 +807,16 @@ class Viewer:
             if self.url is not None:
                 target = https_target(self.url, href)
                 host = validate(target.partition("#")[0]).hostname
-                try:
-                    ip = ipaddress.ip_address(host)
-                except ValueError:
-                    pass  # ホスト名の接続先は取得時に検査する。
+                if ":" in host:
+                    check_public_ip(ipaddress.IPv6Address(host))
                 else:
-                    check_public_ip(ip)
+                    # 名前解決せず、取得時に IPv4 と解釈される整数・16進・8進・省略形も調べる。
+                    try:
+                        packed = socket.inet_aton(host.removesuffix("."))
+                    except OSError:
+                        pass  # ホスト名の接続先は取得時に検査する。
+                    else:
+                        check_public_ip(ipaddress.IPv4Address(packed))
                 return target, True
             path, mark, fragment = href.strip().partition("#")
             if mark and not path:

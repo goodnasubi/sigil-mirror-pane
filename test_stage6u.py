@@ -7,6 +7,22 @@ from unittest.mock import patch
 
 import test_viewer
 from kagami import ViewerError
+from viewer import Viewer
+
+
+class NumericHostTests(unittest.TestCase):
+    def test_encoded_ipv4(self):
+        view = Viewer.__new__(Viewer)
+        view.url = "https://example.com/"
+        with patch("socket.getaddrinfo") as dns:
+            for host in ("2130706433", "0x7f000001", "0177.0.0.1", "127.1",
+                         "127.0.0.1.", "0"):
+                with self.subTest(host=host):
+                    href = f"https://{host}/"
+                    self.assertEqual(view.link_target(href), (href, False))
+            public = "https://134744072/"  # 8.8.8.8
+            self.assertEqual(view.link_target(public), (public, True))
+            dns.assert_not_called()
 
 
 @unittest.skipUnless(os.environ.get("DISPLAY"), "X ディスプレイが必要")
