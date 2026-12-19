@@ -3,6 +3,7 @@
 import codecs
 from email.message import Message
 import json
+import math
 import os
 import re
 from html.parser import HTMLParser
@@ -139,8 +140,11 @@ TABLE_TAGS = TABLE_PARTS + ("caption",) + CELLS
 ITEMS = ("dt", "dd")
 BODY_TAGS = ("details", "summary", "figure", "figcaption", "dl") + ITEMS
 SECTIONS = ("header", "footer", "main", "nav", "article", "section", "aside", "address")
+SECTIONS += ("dialog", "menu", "search", "hgroup")
+LISTS = ("ul", "ol", "menu")
 INLINE = ("small", "sub", "sup", "mark", "time", "abbr", "cite", "q",
           "kbd", "samp", "var", "ins", "del", "s", "u")
+INLINE += ("ruby", "rt", "rp", "bdi", "bdo", "data", "meter", "progress")
 BLOCKS = HEADINGS + ("p", "div", "ul", "ol", "li", "blockquote", "pre") + TABLE_TAGS + BODY_TAGS
 BLOCKS += SECTIONS + ("hr",)
 TAGS = BLOCKS + INLINE + ("img", "span", "strong", "em", "code")
@@ -228,6 +232,28 @@ def check_resource(value, *, css=False, candidates=False):
         raise MixedContent
 
 
+def gauge_label(tag, attrs):
+    def number(name):
+        raw = (attrs.get(name) or "").strip()
+        if re.fullmatch(r"-?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?", raw):
+            value = float(raw)
+            if math.isfinite(value):
+                return int(value) if value.is_integer() and abs(value) < 1e16 else value
+        return None
+
+    value = number("value")
+    high = number("max")
+    if tag == "progress":
+        high = high if high is not None and high > 0 else 1
+        if value is None:
+            return f"[?/{high}]"
+        return f"[{min(high, max(0, value))}/{high}]"
+    low = number("min") or 0
+    high = max(low, 1 if high is None else high)
+    value = min(high, max(low, value or 0))
+    return f"[{value} ({low}〜{high})]"
+
+
 class Document(HTMLParser):
     CDATA_CONTENT_ELEMENTS = ("script", "style", "textarea")
 
@@ -298,7 +324,9 @@ class Document(HTMLParser):
             if tag in TABLE_TAGS and not self.open_table_part(tag):
                 return
             if tag == "li":
-                self.close_element("li", ("ul", "ol"))
+                self.close_element("li", LISTS)
+            elif tag in ("rt", "rp"):
+                self.close_element(max(("rt", "rp"), key=self.last), ("ruby",))
             elif tag in ITEMS:
                 # 直前の項目だけを閉じ、外側の dl や表のセルを越えない。
                 previous = max(ITEMS, key=self.last)
@@ -325,7 +353,11 @@ class Document(HTMLParser):
                 return
             if tag == "q":
                 self.add_text("「")
-            if tag in ("ul", "ol"):
+            elif tag == "rt":
+                self.add_text("（")
+            elif tag in ("meter", "progress"):
+                self.add_text(gauge_label(tag, dict(attrs)))
+            if tag in LISTS:
                 self.lists.append(0 if tag == "ol" else None)
             elif tag == "li" and self.lists:
                 marker = "・"
@@ -347,6 +379,7 @@ class Document(HTMLParser):
                 cell = Cell(tag == "th", colspan(dict(attrs).get("colspan")))
                 self.tables[-1].rows[-1][1].append(cell)
                 self.containers.append(cell.blocks)
+        # wbr は全セル境界で折り返せるため、文字も強制改行も追加しない。
         elif tag == "br":
             self.add_text(None)
         elif tag == "a":
@@ -406,20 +439,22 @@ class Document(HTMLParser):
 
     def close(self):
         super().close()
-        # 文末まで閉じられなかった引用も、内側から順に閉じる。
-        while self.positions["q"]:
+        # 文末まで閉じられなかった引用とルビも、内側から順に閉じる。
+        while self.positions["q"] or self.positions["rt"]:
             self.pop_element()
 
     def pop_element(self):
         if self.stack[-1][0] == "q":
             self.add_text("」")
+        elif self.stack[-1][0] == "rt":
+            self.add_text("）")
         closed, _, _ = self.stack.pop()
         self.positions[closed].pop()
         if closed in BLOCKS:
             if closed not in TABLE_PARTS:
                 self.text_blocks.pop()
             self.current = None
-        if closed in ("ul", "ol"):
+        if closed in LISTS:
             self.lists.pop()
         elif closed in CELLS or closed == "caption":
             self.containers.pop()
@@ -471,7 +506,7 @@ class Document(HTMLParser):
             self.add_text(data)
 
     def add_text(self, data):
-        if self.templates:
+        if self.templates or self.positions["rp"]:
             return
         if self.current is None:
             # セルの外の表内の文字は、表の前後の本文として表の親に置く。
