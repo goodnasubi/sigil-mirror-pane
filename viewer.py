@@ -1399,6 +1399,16 @@ class Viewer:
         canvas.create_rectangle(0, 0, self.width, height, fill="white", outline="", tags="paper")
         # 検索の一致は paper の直上、文字・下線・選択枠の下に置く。
         for row in self.rows:
+            for left, top, right, bottom, lines in row.get("borders", ()):
+                for side, width, style, color in lines:
+                    half = width / 2
+                    coords = ((left, top + half, right, top + half),
+                              (right - half, top, right - half, bottom),
+                              (left, bottom - half, right, bottom - half),
+                              (left + half, top, left + half, bottom))[side]
+                    dash = {"dotted": (width, width), "dashed": (3 * width, 2 * width)}
+                    canvas.create_line(*coords, width=width, fill=color,
+                                       dash=dash.get(style), tags=("paper", "border"))
             for left, top, bottom, thickness in row.get("quotes", ()):
                 canvas.create_rectangle(left, top, left + thickness, bottom,
                                         fill="#657589", outline="", tags=("paper", "quote"))
@@ -1430,7 +1440,16 @@ class Viewer:
             for i, char in enumerate(row.get("decoration", row["text"])):
                 link = row["links"][i] if "links" in row else None
                 code = "code" in row and row["code"][i]
-                face = (self.code_family if code and self.code_family else HOST[2], -size)
+                family = row.get("family")
+                if family == "monospace":
+                    name = self.code_family or "monospace"
+                elif family == "serif":
+                    name = "Noto Serif CJK JP"
+                elif family is None and code and self.code_family:
+                    name = self.code_family
+                else:
+                    name = HOST[2]
+                face = (name, -size)
                 if row.get("bold", code and not self.code_family and "background" in row):
                     face += ("bold",)
                 if row.get("italic"):
