@@ -160,7 +160,7 @@ MEDIA = MEDIA_VOID + ("audio", "video", "iframe", "canvas", "svg", "object", "pi
 INLINE += FORM_INLINE + MEDIA
 BLOCKS = HEADINGS + ("p", "div", "ul", "ol", "li", "blockquote", "pre") + TABLE_TAGS + BODY_TAGS
 BLOCKS += SECTIONS + ("hr", "form", "fieldset", "legend")
-TAGS = BLOCKS + INLINE + ("img", "span", "strong", "em", "code")
+TAGS = BLOCKS + INLINE + ("a", "img", "span", "strong", "em", "code")
 MAX_SPAN = 1000
 MAX_TABLE_DEPTH = 8
 SEPARATOR = "│"
@@ -351,6 +351,117 @@ class Selection:
         parts[index] = ("[選択中]", *parts[index][1:])
 
 
+NAMED_COLORS = {
+    "black": "#000000", "silver": "#c0c0c0", "gray": "#808080", "white": "#ffffff",
+    "maroon": "#800000", "red": "#ff0000", "purple": "#800080", "fuchsia": "#ff00ff",
+    "green": "#008000", "lime": "#00ff00", "olive": "#808000", "yellow": "#ffff00",
+    "navy": "#000080", "blue": "#0000ff", "teal": "#008080", "aqua": "#00ffff",
+    "orange": "#ffa500",
+}
+
+
+def css_parts(source):
+    # 引用符・関数・入れ子の内部の区切りを、別の規則や宣言として扱わない。
+    start = 0
+    ends = []
+    quote = None
+    escaped = False
+    for i, char in enumerate(source):
+        if escaped:
+            escaped = False
+        elif char == "\\":
+            escaped = True
+        elif quote:
+            if char == quote:
+                quote = None
+        elif char in "'\"":
+            quote = char
+        elif char in "([{":
+            if not ends and char == "{":
+                opening = i
+            ends.append({"(": ")", "[": "]", "{": "}"}[char])
+        elif ends:
+            if char == ends[-1]:
+                ends.pop()
+                if not ends and char == "}":
+                    yield source[start:opening].strip(), source[opening + 1:i]
+                    start = i + 1
+        elif char == ";":
+            yield source[start:i].strip(), None
+            start = i + 1
+    if not ends and not quote:
+        yield source[start:].strip(), None
+
+
+def declarations(source):
+    result = {}
+    for part, block in css_parts(source):
+        if block is not None:
+            continue
+        name, _, value = part.lower().partition(":")
+        name, value = name.strip(), value.strip()
+        if name == "font-size":
+            if re.fullmatch(r"[0-9]+px", value):
+                digits = value[:-2].lstrip("0")
+                if 1 <= len(digits) <= 2 and 8 <= int(digits) <= 48:
+                    result[name] = int(digits)
+        elif name in ("color", "background-color"):
+            if name == "background-color" and value == "transparent":
+                result[name] = None
+            elif value in NAMED_COLORS:
+                result[name] = NAMED_COLORS[value]
+            elif re.fullmatch(r"#[0-9a-f]{3}", value):
+                result[name] = "#" + "".join(c * 2 for c in value[1:])
+            elif re.fullmatch(r"#[0-9a-f]{6}", value):
+                result[name] = value
+    return result
+
+
+class Stylesheet:
+    def __init__(self):
+        self.rules = {}
+        self.order = 0
+
+    def add(self, source):
+        for selector, block in css_parts(source):
+            if block is None:
+                continue
+            keys = []
+            for item in selector.split(","):
+                tag, dot, cls = item.strip().partition(".")
+                if tag and not re.fullmatch(r"[a-zA-Z][a-zA-Z0-9-]*", tag):
+                    break
+                if dot and not re.fullmatch(r"(?:--|-?[^\W\d])[\w-]*", cls):
+                    break
+                if not tag and not dot:
+                    break
+                keys.append((tag.lower(), cls))
+            else:
+                self.order += 1
+                values = declarations(block)
+                for key in keys:
+                    rule = self.rules.setdefault(key, {})
+                    for name, value in values.items():
+                        rule[name] = self.order, value
+
+    def resolve(self, tag, classes, inline, parent):
+        # 同じ詳細度では class 属性内の順序によらず、文書中の後の規則を使う。
+        props = {k: v for k, (_, v) in self.rules.get((tag, ""), {}).items()}
+        for prefix in ("", tag):
+            winners = {}
+            for cls in classes:
+                for name, pair in self.rules.get((prefix, cls), {}).items():
+                    if name not in winners or pair[0] > winners[name][0]:
+                        winners[name] = pair
+                        props[name] = pair[1]
+        if inline:
+            props.update(declarations(inline))
+        color, size, backdrop = parent
+        # 透明なセルには親の背景が透ける。背景自体は継承しない。
+        return (props.get("color", color), props.get("font-size", size),
+                props.get("background-color") or backdrop)
+
+
 class Document(HTMLParser):
     CDATA_CONTENT_ELEMENTS = ("script", "style", "textarea")
 
@@ -358,7 +469,7 @@ class Document(HTMLParser):
         self.https = https
         super().__init__()
         self.blocks = []
-        self.colors = {}
+        self.css = Stylesheet()
         self.targets = []
         self.pending_ids = []
         self.anchors = {}
@@ -458,7 +569,14 @@ class Document(HTMLParser):
                 return
             parent = self.stack[-1][1] if self.stack else None
             style = len(self.styles)
-            self.styles.append((tag, parent))
+            attributes = dict(attrs)
+            classes = (attributes.get("class") or "").split()
+            self.styles.append((tag, parent, classes, attributes.get("style")))
+            if tag == "a":
+                href = attributes.get("href")
+                self.link = len(self.targets) if href else None
+                if href:
+                    self.targets.append(href)
             pre = tag in ("pre", "textarea") or bool(self.stack and self.stack[-1][2])
             self.positions[tag].append(len(self.stack))
             self.stack.append((tag, style, pre))
@@ -525,12 +643,6 @@ class Document(HTMLParser):
         # wbr は全セル境界で折り返せるため、文字も強制改行も追加しない。
         elif tag == "br":
             self.add_text(None)
-        elif tag == "a":
-            href = dict(attrs).get("href")
-            self.link = None
-            if href:
-                self.link = len(self.targets)
-                self.targets.append(href)
         elif tag in ("style", "script"):
             self.raw = tag
 
@@ -582,8 +694,6 @@ class Document(HTMLParser):
                 self.ignored -= 1
         elif tag in TAGS and not self.templates:
             self.close_element(tag)
-        elif tag == "a":
-            self.link = None
         elif tag == self.raw:
             self.raw = None
 
@@ -631,6 +741,8 @@ class Document(HTMLParser):
             self.add_text("）")
         closed, _, _ = self.stack.pop()
         self.positions[closed].pop()
+        if closed == "a":
+            self.link = None
         if closed in BLOCKS:
             if closed not in TABLE_PARTS:
                 self.text_blocks.pop()
@@ -684,14 +796,7 @@ class Document(HTMLParser):
                 check_resource(data, css=True)
             if self.embedded:
                 return
-            for rule in data.split("}")[:-1]:
-                selector, _, declarations = rule.partition("{")
-                tag = selector.strip().lower()
-                if tag in TAGS:
-                    for value in declarations.split(";"):
-                        match = re.fullmatch(r"color\s*:\s*(#[0-9a-f]{6})", value.strip().lower())
-                        if match:
-                            self.colors[tag] = match[1]
+            self.css.add(data)
         elif self.embedded:
             if self.svg_text and not self.raw:
                 self.add_text(data)
@@ -722,8 +827,8 @@ class Document(HTMLParser):
             self.pending_ids = []
         self.current.append((data, self.link, self.control, style, pre, emphasis, identifiers))
 
-    def cells(self, parts, colors, pending=None):
-        space = False
+    def cells(self, parts, default, pending=None):
+        space = None
         previous = None
         for data, link, control, style, pre, emphasis, identifiers in parts:
             if control and self.counter and self.button:
@@ -733,31 +838,33 @@ class Document(HTMLParser):
                 pre = True
             if pre:
                 data = data.replace("\r\n", "\n").replace("\r", "\n")
+            color, px, background = self.resolved[style] if style is not None else ("#000000", None, None)
+            size = px * self.zoom // 100 if px else default
             for char in data:
                 if pre and char == "\n":
-                    space = False
+                    space = None
                     previous = None
-                    yield None
+                    yield char, None, color, emphasis, background, size
                     continue
                 if not pre and char.isspace():
-                    space = True
+                    if space is None:
+                        space = (color, emphasis, background, size)
                     continue
-                color = colors[style]
                 if space and previous is not None:
-                    yield " ", link if previous[1] == link else None, previous[2], previous[3]
-                space = False
+                    yield " ", link if previous[1] == link else None, *space
+                space = None
                 if identifiers and pending is not None:
                     pending.extend(identifiers)
                     identifiers = ()
-                previous = (char, link, color, emphasis)
+                previous = (char, link, color, emphasis, background, size)
                 yield previous
 
     def lines(self, width, zoom):
-        # 後置の style も反映し、親から順に文字色を解決する。
+        # 後置の style も反映し、親から順に解決する。
         self.resolved = []
-        for name, parent in self.styles:
-            inherited = self.resolved[parent] if parent is not None else "#000000"
-            self.resolved.append(self.colors.get(name, inherited))
+        for name, parent, classes, inline in self.styles:
+            inherited = self.resolved[parent] if parent is not None else ("#000000", None, None)
+            self.resolved.append(self.css.resolve(name, classes, inline, inherited))
         self.zoom = zoom
         out = []
         self.place(self.blocks, 0, width, 0, out, False)
@@ -773,30 +880,33 @@ class Document(HTMLParser):
             first_run = len(out)
             size = (24 if tag in HEADINGS else 16) * self.zoom // 100
             offset = min(indent, max(0, width // size - 1)) * size
-            columns = max(1, (width - offset) // size)
+            used = tallest = 0
             line = []
             pending = []
-            for cell in self.cells(parts, self.resolved, pending):
-                if cell is None or len(line) == columns:
-                    out.extend(runs(tag, line, x + offset, y, size, bold or label))
-                    y += size * 5 // 4
+            for cell in self.cells(parts, size, pending):
+                if cell[0] == "\n" or (line and used + cell[-1] > width - offset):
+                    out.extend(runs(tag, line, x + offset, y, bold or label))
+                    y += (tallest or cell[-1]) * 5 // 4
                     line = []
-                if cell is not None:
+                    used = tallest = 0
+                if cell[0] != "\n":
                     # 空白の圧縮と折り返しが済んだ最初の文字の行を記録する。
                     for identifier in pending:
                         self.anchors.setdefault(identifier, y)
                     pending.clear()
                     line.append(cell)
+                    used += cell[-1]
+                    tallest = max(tallest, cell[-1])
             if line:
-                out.extend(runs(tag, line, x + offset, y, size, bold or label))
-                y += size * 5 // 4
+                out.extend(runs(tag, line, x + offset, y, bold or label))
+                y += tallest * 5 // 4
             if tag in HEADINGS and len(out) > first_run:
                 rows = out[first_run:]
                 self.headings.append((tag, "".join(row["text"] for row in rows), rows[0]["y"]))
         return y
 
     def measure(self, blocks):
-        # セルの内容の自然な幅（折り返さない最長行の文字数）。
+        # セルの内容の自然な幅（折り返さない最長行の幅を標準セル単位に切り上げる）。
         best = 0
         for block in blocks:
             if isinstance(block, Table):
@@ -804,9 +914,11 @@ class Document(HTMLParser):
                              for _, _, cells in block.rows), default=0)
             else:
                 width = count = 0
-                for cell in self.cells(block[1], self.resolved):
-                    count = 0 if cell is None else count + 1
-                    width = max(width, count)
+                unit = 16 * self.zoom // 100
+                default = 24 * self.zoom // 100 if block[0] in HEADINGS else unit
+                for cell in self.cells(block[1], default):
+                    count = 0 if cell[0] == "\n" else count + cell[-1]
+                    width = max(width, (count + unit - 1) // unit)
             best = max(best, width)
         return best
 
@@ -854,7 +966,7 @@ class Document(HTMLParser):
         starts = []
         for column, w in enumerate(natural):
             starts.append(starts[-1] + natural[column - 1] + 1 if starts else 0)
-        color = self.resolved[table.style]
+        color = self.resolved[table.style][0]
         for cells in rows:
             bottom = y
             edges = []
@@ -874,17 +986,20 @@ class Document(HTMLParser):
         return y
 
 
-def runs(tag, line, x, y, size, bold=False):
-    # 折り返し位置を決めてから、同じ行を色と太字ごとの描画単位に分ける。
+def runs(tag, line, x, y, bold=False):
+    # 折り返し位置を決めてから、同じ行を書式ごとの描画単位に分ける。
     start = 0
     while start < len(line):
-        color, emphasis = line[start][2:]
+        color, emphasis, background, size = line[start][2:]
         end = start + 1
-        while end < len(line) and line[end][2:] == (color, emphasis):
+        while end < len(line) and line[end][2:] == line[start][2:]:
             end += 1
-        text, links, _, _ = zip(*line[start:end])
-        row = dict(tag=tag, text="".join(text), x=x + start * size, y=y,
+        text, links, *_ = zip(*line[start:end])
+        row = dict(tag=tag, text="".join(text), x=x, y=y,
                    size=size, color=color)
+        x += len(text) * size
+        if background:
+            row["background"] = background
         if bold or emphasis:
             row["bold"] = True
         if any(link is not None for link in links):
