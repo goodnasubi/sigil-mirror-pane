@@ -67,15 +67,15 @@ def document_codec(data, charset):
         return CHARSETS.get(charset.strip().lower())
 
 
-def layout(document: bytes, width: int, zoom: int = 100, *, links=None, controls=None) -> list[dict]:
-    return _process(document, width, zoom, links, False, controls)
+def layout(document: bytes, width: int, zoom: int = 100, *, links=None, controls=None, anchors=None) -> list[dict]:
+    return _process(document, width, zoom, links, False, controls, anchors=anchors)
 
 
 def check_https_document(document: bytes, charset="") -> bytes:
     return _process(document, 1, 100, None, True, charset=charset)
 
 
-def _process(document, width, zoom, links, check_https, controls=None, charset=""):
+def _process(document, width, zoom, links, check_https, controls=None, charset="", anchors=None):
     if len(document) > MAX_BYTES:
         raise ViewerError("入力が64 KiBを超えています")
     if not (type(width) is int and 1 <= width <= 16384
@@ -111,7 +111,10 @@ def _process(document, width, zoom, links, check_https, controls=None, charset="
         checked = CheckedDocument(body.encode())
         checked.legacy = legacy
         return checked
-    rows, targets, detected = json.loads(worker.stdout)
+    rows, targets, detected, positions = json.loads(worker.stdout)
+    if anchors is not None:
+        anchors.clear()
+        anchors.update(positions)
     if isinstance(document, CheckedDocument) and document.legacy:
         detected = ["legacy"]
     if controls is not None:
@@ -232,6 +235,9 @@ class Document(HTMLParser):
         self.blocks = []
         self.colors = {}
         self.targets = []
+        self.pending_ids = []
+        self.anchors = {}
+        self.seen_ids = set()
         self.link = None
         self.stack = []
         self.text_blocks = []
@@ -275,6 +281,10 @@ class Document(HTMLParser):
             if tag == "script" and self.get_starttag_text() == P2_SCRIPT:
                 self.wasm = True
             element = (tag, dict(attrs).get("id"))
+            if identifier := element[1]:
+                if identifier not in self.seen_ids:
+                    self.seen_ids.add(identifier)
+                    self.pending_ids.append(identifier)
             if element == ("button", "add"):
                 self.button = True
                 self.control = tag
@@ -471,12 +481,16 @@ class Document(HTMLParser):
             self.containers[-1].append((tag, self.current, label > self.last("dd"), indent))
         _, style, pre = self.stack[-1] if self.stack else ("br", None, False)
         emphasis = bool(self.positions["mark"] or self.positions["kbd"])
-        self.current.append((data, self.link, self.control, style, pre, emphasis))
+        identifiers = ()
+        if data and (pre or not data.isspace()):
+            identifiers = self.pending_ids
+            self.pending_ids = []
+        self.current.append((data, self.link, self.control, style, pre, emphasis, identifiers))
 
-    def cells(self, parts, colors):
+    def cells(self, parts, colors, pending=None):
         space = False
         previous = None
-        for data, link, control, style, pre, emphasis in parts:
+        for data, link, control, style, pre, emphasis, identifiers in parts:
             if control and self.counter and self.button:
                 continue
             if data is None:
@@ -497,6 +511,9 @@ class Document(HTMLParser):
                 if space and previous is not None:
                     yield " ", link if previous[1] == link else None, previous[2], previous[3]
                 space = False
+                if identifiers and pending is not None:
+                    pending.extend(identifiers)
+                    identifiers = ()
                 previous = (char, link, color, emphasis)
                 yield previous
 
@@ -522,12 +539,17 @@ class Document(HTMLParser):
             offset = min(indent, max(0, width // size - 1)) * size
             columns = max(1, (width - offset) // size)
             line = []
-            for cell in self.cells(parts, self.resolved):
+            pending = []
+            for cell in self.cells(parts, self.resolved, pending):
                 if cell is None or len(line) == columns:
                     out.extend(runs(tag, line, x + offset, y, size, bold or label))
                     y += size * 5 // 4
                     line = []
                 if cell is not None:
+                    # 空白の圧縮と折り返しが済んだ最初の文字の行を記録する。
+                    for identifier in pending:
+                        self.anchors.setdefault(identifier, y)
+                    pending.clear()
                     line.append(cell)
             if line:
                 out.extend(runs(tag, line, x + offset, y, size, bold or label))
@@ -690,7 +712,7 @@ def main():
         if legacy:
             controls = ["legacy"]
         output = (legacy, source) if check_https else (
-            doc.lines(width, zoom), doc.targets, controls)
+            doc.lines(width, zoom), doc.targets, controls, doc.anchors)
         sys.stdout.buffer.write(json.dumps(output).encode())
         return 0
     except MixedContent:
