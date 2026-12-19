@@ -162,6 +162,40 @@ class PropertyAndCascadeTests(unittest.TestCase):
         self.assertEqual(len(rows), 5000)
         self.assertEqual(rows[0]['size'], 20)
 
+    def test_inline_without_style_and_no_rules(self):
+        # <style> がない場合でもビューポート幅を基準に cqw を解決し、空の <style> 有無で一致する。
+        html = b'<p style="width:10cqw;height:20px;background-color:red">X</p>'
+        rows_no_style = layout(html, 320)
+        rows_empty_style = layout(b'<style></style>' + html, 320)
+        self.assertEqual(rows_no_style[0]['fills'][0][2] - rows_no_style[0]['fills'][0][0], 32)
+        self.assertEqual(rows_empty_style[0]['fills'][0][2] - rows_empty_style[0]['fills'][0][0], 32)
+
+        # ルールがない場合も親のインラインコンテナを子孫へ伝播する。
+        nested = (b'<div style="container-type:size;width:200px;height:100px">'
+                  b'<p style="width:10cqw;height:50cqh;background-color:red">X</p></div>')
+        for prefix in (b'', b'<style></style>'):
+            with self.subTest(prefix=prefix):
+                rows = layout(prefix + nested, 320)
+                fill = rows[0]['fills'][0]
+                self.assertEqual((fill[2] - fill[0], fill[3] - fill[1]), (20, 50))
+
+    def test_deep_unmeasurable_containers(self):
+        # 測定不能なコンテナが深く入れ子になっても再走査せず高速に処理し、外側の寸法を保つ。
+        page = '<style>b{container-type:size}</style>' + '<b>' * 7000 + 'X' + '</b>' * 7000
+        self.assertLess(len(page), MAX_BYTES)
+        start = time.monotonic()
+        rows = layout(page.encode(), 320)
+        elapsed = time.monotonic() - start
+        self.assertLess(elapsed, 2)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]['text'], 'X')
+
+        # 測定不能な b の外側にある測定可能コンテナの寸法が引き継がれる。
+        nested = ('<style>.c{container-type:size;width:200px;height:100px}b{container-type:size}</style>'
+                  '<div class=c>' + '<b>' * 20 + '<span style="font-size:10cqw">X</span>' + '</b>' * 20 + '</div>')
+        rows2 = layout(nested.encode(), 320)
+        self.assertEqual(rows2[0]['size'], 20)
+
 
 class ViewerTests(unittest.TestCase):
     setUp = test_stage6h.FragmentTests.setUp

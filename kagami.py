@@ -1914,12 +1914,16 @@ class QueryContainer:
     # 祖先のクエリコンテナを親方向へたどる連結。named・sized は名前を持つ・size 型の
     # 最も近い自身または祖先で、名前のないコンテナや inline-size 型を飛ばして探索する。
     # signature は名前・種類・寸法と祖先の並びが等しいコンテナで共有する番号。
-    __slots__ = ("names", "kind", "sizes", "parent", "named", "sized", "lookup", "signature")
+    __slots__ = ("names", "kind", "sizes", "parent", "named", "sized", "lookup", "signature",
+                 "usable_width", "usable_height")
 
     def __init__(self, names, kind, sizes, parent, signature):
         self.names, self.kind, self.sizes, self.parent = names, kind, sizes, parent
         self.named = self if names else parent and parent.named
         self.sized = self if kind == "size" else parent and parent.sized
+        self.usable_width = sizes[0] if sizes[0] is not None else (parent.usable_width if parent is not None else None)
+        self.usable_height = sizes[1] if (kind == "size" and sizes[1] is not None) else (
+            parent.usable_height if parent is not None else None)
         self.signature = signature
         self.lookup = {}
 
@@ -2157,7 +2161,10 @@ class Stylesheet:
 
     def match(self, tag, attributes, parent, position=None):
         if not self.rules:
-            return self.compute(0, attributes, parent, SelectorState())
+            state = SelectorState()
+            state.context = parent.context
+            state.table = parent.table or tag in TABLE_TAGS
+            return self.compute(0, attributes, parent, state)
         if not self.ready:
             self.compile()
         facts = {("*",), ("tag", tag), ("#", attributes.get("id"))}
@@ -2297,21 +2304,10 @@ class Stylesheet:
         return props, computed
 
     def container_sizes(self, context):
-        width = self.width
-        node = context
-        while node is not None:
-            if node.sizes[0] is not None:
-                width = node.sizes[0]
-                break
-            node = node.parent
-        height = 0
-        node = context and context.sized
-        while node is not None:
-            if node.sizes[1] is not None:
-                height = node.sizes[1]
-                break
-            node = node.parent and node.parent.sized
-        return width, height
+        if context is None:
+            return self.width, 0
+        return (self.width if context.usable_width is None else context.usable_width,
+                0 if context.usable_height is None else context.usable_height)
 
     def resolve(self, tag, attributes, parent, states=None, *, push=False, position=None):
         props, state = self.match(tag, attributes, states[-1] if states else SelectorState(), position)
@@ -2578,7 +2574,7 @@ class Document(PageParser):
         self.generated_left = MAX_BYTES // 4
         self.content_tokens_left = MAX_BYTES
         self.blocks = []
-        self.css = css or Stylesheet()
+        self.css = css or Stylesheet(width, zoom)
         self.collected = Stylesheet(width, zoom) if css is None else None
         self.selector_states = [SelectorState()]
         self.head_state = self.raw_state = None
