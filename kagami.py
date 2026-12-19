@@ -1253,9 +1253,10 @@ def pseudo_selector(source, name, pos):
 class Structure:
     """表の再生後の要素を親ごと・タグごとに記録。本文の空白も残す。"""
 
-    __slots__ = ("by_tag", "count", "index", "text")
+    __slots__ = ("by_tag", "count", "index", "text", "relative", "following")
 
     def __init__(self, index=0):
+        self.relative = self.following = 0
         self.by_tag = {}
         self.count = 0
         self.text = False
@@ -1328,8 +1329,11 @@ def logical_arguments(source, opening):
     return args, end + 1
 
 
-def logical_selector(source, opening, name, depth, budget, strict):
+def logical_selector(source, opening, name, depth, budget, strict, inside_has):
     if depth >= MAX_LOGICAL_DEPTH:
+        raise InvalidRule
+    relative = name == "has"
+    if relative and inside_has:
         raise InvalidRule
     args, end = logical_arguments(source, opening)
     budget[0] -= len(args)
@@ -1339,19 +1343,28 @@ def logical_selector(source, opening, name, depth, budget, strict):
     maximum = (0, 0, 0)
     for arg in args:
         try:
-            parsed = selector_list(arg, depth + 1, budget, strict)
+            relation = " "
+            if relative and arg.startswith((">", "+", "~")):
+                relation, arg = arg[0], arg[1:].lstrip()
+            parsed = selector_list(arg, depth + 1, budget, strict, inside_has or relative)
         except ValueError:
             parsed = []
-        if len(parsed) != 1 or len(parsed[0][1]) != 1:
-            if strict or name == "not":
+        if len(parsed) != 1 or (not relative and len(parsed[0][1]) != 1):
+            if strict or name in ("not", "has"):
                 raise InvalidRule
             continue
         specificity, chain, _ = parsed[0]
-        choices.add(chain[0][1])
+        if relative:
+            chain[0] = relation, chain[0][1]
+            choices.add(tuple(chain))
+        else:
+            choices.add(chain[0][1])
         if name != "where":
             maximum = max(maximum, specificity)
     if not choices:
         raise InvalidRule
+    if relative:
+        return ("has", frozenset(choices)), maximum, end
     return ("logical", name == "not", frozenset(choices)), maximum, end
 
 
@@ -1363,7 +1376,7 @@ def selectors(source, *, strict=False):
         return []
 
 
-def selector_list(source, depth, budget, strict):
+def selector_list(source, depth, budget, strict, inside_has=False):
     # 属性値内の空白・カンマ・> は区切らない。不正な一覧は規則ごと捨てる。
     result = []
     chain = []
@@ -1383,6 +1396,8 @@ def selector_list(source, depth, budget, strict):
             double = source.startswith("::", pos)
             if match := PSEUDO.match(source, pos + double):
                 name = css_decode(match[1]).translate(ASCII_LOWER)
+                if inside_has and (double or name in ("before", "after", "first-line", "first-letter")):
+                    raise InvalidRule
                 if not depth and name in ("before", "after"):
                     pseudo = name
                     tags += 1
@@ -1392,8 +1407,9 @@ def selector_list(source, depth, budget, strict):
                     break
                 if double:
                     return []
-                if name in ("not", "is", "where") and source.startswith("(", match.end()):
-                    part, score, pos = logical_selector(source, match.end(), name, depth, budget, strict)
+                if name in ("not", "is", "where", "has") and source.startswith("(", match.end()):
+                    part, score, pos = logical_selector(
+                        source, match.end(), name, depth, budget, strict, inside_has)
                     ids += score[0]
                     qualifiers += score[1]
                     tags += score[2]
@@ -1686,8 +1702,17 @@ class Stylesheet:
         self.last_inputs = None
         self.index = {}
 
+        self.relative = {}
+        self.records = []
+
         def register(parts):
             for part in parts:
+                if part[0] == "has" and part not in self.relative:
+                    self.structural = True
+                    self.relative[part] = part[1]
+                    for chain in part[1]:
+                        for _, compound in chain:
+                            register(compound)
                 if part[0] == "logical" and part not in self.logical:
                     for choice in part[2]:
                         register(choice)
@@ -1704,7 +1729,51 @@ class Stylesheet:
             register(parts)
             key = min(parts, key=frequency.get)
             self.index.setdefault(key, []).append((parts, mask))
+        if self.relative:
+            self.compile_relative()
         self.ready = True
+
+    def compile_relative(self):
+        # 各列の先頭に起点用の1ビットを置く。末尾から右シフトして
+        # 直前の成分へ進む。異なる列の間には一致を伝えない。
+        self.anchors = {}
+        self.anchor_mask = 0
+        self.reverse_index = {}
+        self.ends = 0
+        self.edges = dict.fromkeys((" ", ">", "+", "~"), 0)
+        masks = {}
+        bit = 1
+        for part, chains in self.relative.items():
+            for chain in chains:
+                self.anchors[bit.bit_length()] = part
+                self.anchor_mask |= bit
+                for relation, parts in chain:
+                    self.edges[relation] |= bit
+                    bit <<= 1
+                    masks[parts] = masks.get(parts, 0) | bit
+                self.ends |= bit
+                bit <<= 1
+        frequency = Counter(part for parts in masks for part in parts)
+        for parts, mask in masks.items():
+            key = min(parts, key=frequency.get)
+            self.reverse_index.setdefault(key, []).append((parts, mask))
+
+    def resolve_relative(self):
+        # 親より子、兄より弟を先に処理。子孫と後続兄弟だけは累積し、
+        # 直後の兄弟の結果は要素ごとに置き換える。深さによる再帰は不要。
+        edges = self.edges
+        while self.records:
+            parent, tag, ordinal, facts = self.records.pop()
+            node = parent.facts(tag, ordinal, self.positions, facts)
+            self.add_logical(facts)
+            matched = self.match_mask(facts, self.reverse_index)
+            candidates = node.relative | parent.following
+            previous = (matched & (self.ends | candidates)) >> 1
+            parent.relative |= (previous & edges[">"]) | ((previous | node.relative) & edges[" "])
+            parent.following = ((previous & edges["+"]) |
+                                ((previous | parent.following) & edges["~"]))
+            node.relative = candidates & self.anchor_mask
+
 
     def attribute_facts(self, name, value):
         # 同じ属性値が続く場合は再利用。保持する値は属性名ごとに直近の一つ。
@@ -1727,6 +1796,27 @@ class Stylesheet:
         self.last_tests[name] = value, hits
         return hits
 
+    def add_logical(self, facts):
+        if self.logical:
+            # 引数に関係する成分が同じなら直前の結果を再利用する。
+            inputs = facts & self.logical_inputs
+            if inputs != self.last_inputs:
+                self.last_inputs = inputs
+                self.last_logical = inputs.copy()
+                for part, choices in self.logical.items():
+                    if any(choice <= self.last_logical for choice in choices) != part[1]:
+                        self.last_logical.add(part)
+            facts.update(self.last_logical)
+
+    @staticmethod
+    def match_mask(facts, index):
+        matched = 0
+        for key in facts:
+            for parts, mask in index.get(key, ()):
+                if parts <= facts:
+                    matched |= mask
+        return matched
+
     def match(self, tag, attributes, parent):
         if not self.rules:
             return self.compute(0, attributes, parent, SelectorState())
@@ -1743,24 +1833,19 @@ class Stylesheet:
         if parent.node is not None:
             if parent.seen is None:
                 node = parent.node.append(tag)
+                if self.relative:
+                    ordinal = len(parent.node.by_tag[tag]) - 1
+                    self.records.append((parent.node, tag, ordinal, facts.copy()))
             else:
                 node = parent.node.facts(tag, parent.seen[tag], self.positions, facts)
                 parent.seen[tag] += 1
-        if self.logical:
-            # 引数に関係する成分が同じなら直前の結果を再利用する。
-            inputs = facts & self.logical_inputs
-            if inputs != self.last_inputs:
-                self.last_inputs = inputs
-                self.last_logical = inputs.copy()
-                for part, choices in self.logical.items():
-                    if any(choice <= self.last_logical for choice in choices) != part[1]:
-                        self.last_logical.add(part)
-            facts.update(self.last_logical)
-        matched = 0
-        for key in facts:
-            for parts, mask in self.index.get(key, ()):
-                if parts <= facts:
-                    matched |= mask
+                if node is not None and self.relative:
+                    bits = node.relative
+                    while bits:
+                        facts.add(self.anchors[bits.bit_length()])
+                        bits ^= 1 << (bits.bit_length() - 1)
+        self.add_logical(facts)
+        matched = self.match_mask(facts, self.index)
         # 親で成立した接頭部を1つ進める。子孫候補だけはさらに下へ引き継ぐ。
         matched &= (self.starts | parent.children | parent.descendants |
                     parent.adjacent | parent.siblings)
@@ -2049,6 +2134,7 @@ class Document(PageParser):
         self.targets = []
         self.pending_ids = []
         self.anchors = {}
+        self.anchor_mask = 0
         self.anchor_order = []
         self.headings = []
         self.seen_ids = set()
@@ -3271,6 +3357,8 @@ def main():
                 doc.toggled = set(json.loads(sys.argv[5]))
                 doc.feed(source)
                 doc.close()
+                if css.relative:
+                    css.resolve_relative()
                 doc = Document(css=css, roots=roots)
                 doc.selector_states[0].node = tree
                 doc.selector_states[0].seen = Counter()
