@@ -21,6 +21,16 @@ class GeneratedTests(unittest.TestCase):
         self.assertEqual(document_text(render('p:before{content:";{}"}p::after{content:"Z"}')),
                          ";{}XZ")
 
+    def test_table_generated_content(self):
+        html = """<table><caption>C</caption>
+                  <thead><tr><th>H</th></tr></thead>
+                  <tbody><tr><td>X</td></tr></tbody>
+                  <tfoot><tr><td>F</td></tr></tfoot></table>"""
+        css = "table::before,table *::before{content:'['}table::after,table *::after{content:']'}"
+        rows = render(css, html)
+        self.assertEqual(document_text(rows), "[C]\n[H]\n[X]\n[F]")
+        self.assertEqual(len(list(find_matches(rows, "["))), 4)
+
     def test_invalid(self):
         for invalid in ("url(x)", "counter(n)", "attr(a b)", "attr(", "'unclosed", "none 'Y'", "42"):
             with self.subTest(invalid=invalid):

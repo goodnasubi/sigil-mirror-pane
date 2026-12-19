@@ -1691,6 +1691,7 @@ class Stylesheet:
         # 疑似要素は兄弟履歴に加えず、対象の継承値が決まってから計算する。
         generated = matched & (self.pseudos["before"] | self.pseudos["after"])
         if (generated and "hidden" not in attributes and tag not in MEDIA
+                and tag not in TABLE_PARTS
                 and tag not in ("br", "hr", "img", "input", "textarea", "select", "meter", "progress")
                 and (tag in TAGS or tag in ("html", "body"))):
             state.generated = generated, attributes
