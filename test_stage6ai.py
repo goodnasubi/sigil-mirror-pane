@@ -46,6 +46,24 @@ class SelectorTests(unittest.TestCase):
             <h2 off>X</h2><p>A</p><h2 hide>X</h2><img><p>B</p>
             <h2 hide>X</h2><p>C</p>""", [RED, BLUE, RED])
 
+    def test_head_siblings(self):
+        for start, end in [("<head>", "</head>"), ("", ""), ("<head>", "")]:
+            with self.subTest(start=start, end=end):
+                page = f"""<html>{start}<style>
+                    meta+body, title~body, style~body {{display:none}}
+                    head+body > p {{color:red}} head~body > div {{color:blue}}
+                    </style><title>T</title><meta charset=utf-8>{end}
+                    <body><p>A</p><div>B</div></body></html>"""
+                self.colors(page.encode(), [RED, BLUE])
+
+    def test_obsolete_siblings(self):
+        for tag in ("basefont", "bgsound", "frame", "keygen"):
+            with self.subTest(tag=tag):
+                page = f"""<style>h2+p{{display:none}} {tag}+p{{color:red}}
+                    h2~div{{color:blue}}</style>
+                    <h2 hidden>X</h2><{tag}><p>A</p><div>B</div>"""
+                self.colors(page.encode(), [RED, BLUE])
+
     def test_operators(self):
         for op, yes, no in [("*=", "xAby", "axb"), ("^=", "Abc", "xab"),
                             ("$=", "xAb", "abx"), ("~=", "x\tAb y", "xab"),

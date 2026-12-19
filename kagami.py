@@ -161,6 +161,8 @@ MEDIA = MEDIA_VOID + ("audio", "video", "iframe", "canvas", "svg", "object", "pi
 INLINE += FORM_INLINE + MEDIA
 BLOCKS = HEADINGS + ("p", "div", "ul", "ol", "li", "blockquote", "pre") + TABLE_TAGS + BODY_TAGS
 BLOCKS += SECTIONS + ("address", "dialog", "menu", "hr", "form", "fieldset", "legend")
+HEAD_CONTENT = ("title", "script", "style", "template", "base", "link", "meta", "basefont", "bgsound")
+UNSTACKED = HEAD_CONTENT + ("head", "col", "param", "wbr", "frame", "keygen")
 TAGS = BLOCKS + INLINE + ("a", "img", "span", "strong", "em", "code")
 MAX_SPAN = 1000
 MAX_TABLE_DEPTH = 8
@@ -864,6 +866,8 @@ class Document(HTMLParser):
         self.css = css or Stylesheet()
         self.collected = Stylesheet() if css is None else None
         self.selector_states = [SelectorState()]
+        self.head_state = None
+        self.before_body = True
         # html 開始タグを省略した文書にも要素名規則の書体を適用する。
         self.root_style = DEFAULT_STYLE._replace(
             family=self.css.resolve("html", {}, DEFAULT_STYLE).family)
@@ -937,10 +941,19 @@ class Document(HTMLParser):
             return
         if tag == "title" and not self.title_seen and not self.templates and not self.raw:
             self.in_title = self.title_seen = True
-        # 描画用スタックに積まない要素も隣接関係には含める。
-        if not self.templates and tag in ("style", "script", "template", "wbr", "link", "meta",
-                                          "base", "param", "col", "title"):
-            self.css.match(tag, dict(attrs), self.selector_states[-1])
+        if not self.templates:
+            parent_state = self.selector_states[-1]
+            # head は描画せず、開始・終了タグの省略時も子の兄弟履歴を分ける。
+            if self.before_body and tag != "html":
+                if self.head_state is None and (tag in HEAD_CONTENT or tag in ("head", "body")):
+                    attrs_head = dict(attrs) if tag == "head" else {}
+                    _, self.head_state = self.css.match("head", attrs_head, parent_state)
+                if tag in HEAD_CONTENT:
+                    parent_state = self.head_state
+                elif tag != "head":
+                    self.before_body = False
+            if tag in UNSTACKED and tag != "head":
+                self.css.match(tag, dict(attrs), parent_state)
         if tag == "template":
             self.templates += 1
         if not self.templates:
@@ -954,9 +967,7 @@ class Document(HTMLParser):
                 self.counter = True
                 self.control = tag
         # 表示対象外のラッパーも、子孫の表示判定にだけ使う。
-        wrapper = not self.https and tag not in (
-            "head", "title", "script", "style", "template", "base", "link", "meta",
-            "col", "param", "wbr", "basefont", "bgsound", "frame", "keygen")
+        wrapper = not self.https and tag not in UNSTACKED
         if (tag in TAGS or wrapper) and not self.templates:
             if tag in TABLE_TAGS and not self.open_table_part(tag):
                 return
@@ -1146,6 +1157,8 @@ class Document(HTMLParser):
                     self.embedded = self.svg_text = None
                     self.pop_element()
             return
+        if tag == "head" and not self.templates:
+            self.before_body = False
         if tag == "title":
             self.in_title = False
         if tag == "template" and self.templates:
