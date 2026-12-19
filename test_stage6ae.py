@@ -4,7 +4,7 @@ import unittest
 from unittest.mock import Mock
 
 import test_stage6h
-from kagami import MAX_BYTES, layout
+from kagami import DEFAULT_STYLE, MAX_BYTES, Stylesheet, layout
 from viewer import document_text, find_matches
 
 
@@ -31,6 +31,17 @@ class BoxTests(unittest.TestCase):
             self.assertEqual(layout(b'<p style="border:solid;' + css + b'">A</p>', 160), plain)
         self.assertEqual(layout(b'<p style="margin:1px auto;padding:-2px;border:bad solid;'
                                 b'font-family:unknown">A</p>', 160), plain)
+
+    def test_code_family(self):
+        css = Stylesheet()
+        css.add("body{font-family:sans-serif}")
+        body = css.resolve("body", {}, DEFAULT_STYLE)
+        self.assertEqual(body.family, "sans-serif")
+        for tag in ("code", "pre", "kbd", "samp"):
+            with self.subTest(tag=tag):
+                self.assertEqual(css.resolve(tag, {}, body).family, "monospace")
+                attrs = {"style": "font-family:serif"}
+                self.assertEqual(css.resolve(tag, attrs, body).family, "serif")
 
     def test_table_and_inline(self):
         page = b'<table><tr><td style="padding:3px;border:2px solid">A</td><td>B</td></tr></table>'

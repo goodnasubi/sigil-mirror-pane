@@ -627,6 +627,8 @@ class Stylesheet:
             props.update(declarations(inline))
         if tag == "mark":
             props.setdefault("background-color", "#ffff00")
+        elif tag in ("code", "pre", "kbd", "samp"):
+            props.setdefault("font-family", "monospace")
         reduced = "font-size" not in props and (parent.reduced or tag in ("small", "sub", "sup"))
         script = -1 if tag == "sup" else 1 if tag == "sub" else parent.script
         display = props.get("display", "none" if "hidden" in attributes else "inline")
