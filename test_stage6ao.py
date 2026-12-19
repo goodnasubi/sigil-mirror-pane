@@ -31,7 +31,7 @@ class StructureTests(unittest.TestCase):
     def test_invalid_list(self):
         expressions = ('', '2 n', 'n+', '2n3', 'n+-1', 'n 2', '1.5n', '--n', '2 of p')
         invalid = ['nth-child(' + expr + ')' for expr in expressions]
-        invalid += ['nth-child', 'empty()', 'root(1)', 'hover', ':before', 'first']
+        invalid += ['nth-child', 'empty()', 'root(1)', 'hover', '::before', 'first']
         css = ''.join('p,div:' + pseudo + '{display:none}' for pseudo in invalid)
         self.assertEqual(document_text(layout(f'<style>{css}</style><p>A'.encode(), 480)), 'A')
 

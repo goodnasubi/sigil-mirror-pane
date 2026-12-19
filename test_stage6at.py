@@ -18,7 +18,7 @@ class SupportsTests(unittest.TestCase):
         no = ['(height:auto)', '(display:flex)', '(display:grid)', '(display:bad)',
               '(width:-1px)', '(color:unknown)', '(position:fixed)',
               '(unknown:var(--x))', '(color:red) and (height:auto)',
-              'selector(:has(p))', 'selector(p::before)', 'selector(a:hover)',
+              'selector(:has(p))', 'selector(p::first-line)', 'selector(a:hover)',
               'selector(:is(p,:has(a)))', 'selector(a,b)', 'font-format(woff2)',
               '2(x) or (color:red)', '-(x) or (color:red)', 'not(color:red) or (display:block)',
               'and(x) or (color:red)', 'or(x) or (color:red)', '(color:red) or AND(x)',
