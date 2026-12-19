@@ -2,7 +2,7 @@
 
 from bisect import bisect_left
 import codecs
-from collections import namedtuple
+from collections import Counter, namedtuple
 from email.message import Message
 import json
 import math
@@ -584,45 +584,128 @@ def declarations(source):
     return result
 
 
+IDENT = r"(?:--|-?[^\W\d])[\w-]*"
+TYPE_SELECTOR = re.compile(r"[a-zA-Z][a-zA-Z0-9-]*")
+QUALIFIER = re.compile(
+    rf'([.#])({IDENT})|\[\s*({IDENT})\s*'
+    rf'''(?:=\s*(?:"([^"]*)"|'([^']*)'|({IDENT}))\s*)?\]''')
+SELECTOR_SEPARATOR = re.compile(r"\s*([>,])\s*|\s+")
+
+
+def selectors(source):
+    # 属性値内の空白・カンマ・> は区切らない。不正な一覧は規則ごと捨てる。
+    result = []
+    chain = []
+    relation = None
+    ids = qualifiers = tags = pos = 0
+    while True:
+        parts = set()
+        if match := TYPE_SELECTOR.match(source, pos):
+            parts.add(("tag", match[0].lower()))
+            tags += 1
+            pos = match.end()
+        while match := QUALIFIER.match(source, pos):
+            prefix, name, attr, double, single, bare = match.groups()
+            if prefix:
+                parts.add((prefix, name))
+            else:
+                value = next((v for v in (double, single, bare) if v is not None), None)
+                parts.add(("attr", attr.lower(), value))
+            if prefix == "#":
+                ids += 1
+            else:
+                qualifiers += 1
+            pos = match.end()
+        if not parts:
+            return []
+        chain.append((relation, frozenset(parts)))
+        if pos == len(source):
+            return result + [((ids, qualifiers, tags), chain)]
+        separator = SELECTOR_SEPARATOR.match(source, pos)
+        if not separator:
+            return []
+        pos = separator.end()
+        relation = separator[1] or " "
+        if relation == ",":
+            result.append(((ids, qualifiers, tags), chain))
+            chain = []
+            relation = None
+            ids = qualifiers = tags = 0
+
+
 class Stylesheet:
     def __init__(self):
-        self.rules = {}
-        self.order = 0
+        self.rules = []
+        self.ready = False
 
     def add(self, source):
         for selector, block in css_parts(source):
-            if block is None:
-                continue
-            keys = []
-            for item in selector.split(","):
-                tag, dot, cls = item.strip().partition(".")
-                if tag and not re.fullmatch(r"[a-zA-Z][a-zA-Z0-9-]*", tag):
-                    break
-                if dot and not re.fullmatch(r"(?:--|-?[^\W\d])[\w-]*", cls):
-                    break
-                if not tag and not dot:
-                    break
-                keys.append((tag.lower(), cls))
-            else:
-                self.order += 1
-                values = declarations(block)
-                for key in keys:
-                    rule = self.rules.setdefault(key, {})
-                    for name, value in values.items():
-                        rule[name] = self.order, value
+            if block is not None and (values := declarations(block)):
+                for specificity, chain in selectors(selector):
+                    self.rules.append((specificity, chain, values))
+                    self.ready = False
 
-    def resolve(self, tag, attributes, parent):
-        classes = (attributes.get("class") or "").split()
+    def compile(self):
+        # 複合セレクターごとに1ビット。詳細度の安定ソートで上位ビットほど優先。
+        self.starts = self.children = self.descendants = 0
+        self.properties = {}
+        self.values = {}
+        masks = {}
+        frequency = Counter()
+        pos = 0
+        for _, chain, values in sorted(self.rules, key=lambda rule: rule[0]):
+            for relation, parts in chain:
+                bit = 1 << pos
+                if relation is None:
+                    self.starts |= bit
+                elif relation == ">":
+                    self.children |= bit
+                else:
+                    self.descendants |= bit
+                if parts not in masks:
+                    frequency.update(parts)
+                masks[parts] = masks.get(parts, 0) | bit
+                pos += 1
+            self.values[pos] = values
+            for name in values:
+                self.properties[name] = self.properties.get(name, 0) | bit
+        self.index = {}
+        for parts, mask in masks.items():
+            key = min(parts, key=frequency.get)
+            self.index.setdefault(key, []).append((parts, mask))
+        self.ready = True
+
+    def match(self, tag, attributes, parent):
+        if not self.rules:
+            return {}, (0, 0)
+        if not self.ready:
+            self.compile()
+        facts = {("tag", tag), ("#", attributes.get("id"))}
+        facts.update((".", cls) for cls in (attributes.get("class") or "").split())
+        for name, value in attributes.items():
+            facts.add(("attr", name, None))
+            facts.add(("attr", name, value or ""))
+        matched = 0
+        for key in facts:
+            for parts, mask in self.index.get(key, ()):
+                if parts <= facts:
+                    matched |= mask
+        # 親で成立した接頭部を1つ進める。子孫候補だけはさらに下へ引き継ぐ。
+        children, descendants = parent
+        matched &= self.starts | children | descendants
+        following = matched << 1
+        state = following & self.children, descendants | (following & self.descendants)
+        props = {}
+        for name, mask in self.properties.items():
+            if winners := matched & mask:
+                props[name] = self.values[winners.bit_length()][name]
+        return props, state
+
+    def resolve(self, tag, attributes, parent, states=None, *, push=False):
+        props, state = self.match(tag, attributes, states[-1] if states else (0, 0))
+        if push:
+            states.append(state)
         inline = attributes.get("style")
-        # 同じ詳細度では class 属性内の順序によらず、文書中の後の規則を使う。
-        props = {k: v for k, (_, v) in self.rules.get((tag, ""), {}).items()}
-        for prefix in ("", tag):
-            winners = {}
-            for cls in classes:
-                for name, pair in self.rules.get((prefix, cls), {}).items():
-                    if name not in winners or pair[0] > winners[name][0]:
-                        winners[name] = pair
-                        props[name] = pair[1]
         if inline:
             props.update(declarations(inline))
         if tag == "mark":
@@ -678,7 +761,8 @@ class Document(HTMLParser):
         super().__init__()
         self.blocks = []
         self.css = css or Stylesheet()
-        self.collect_css = css is None
+        self.collected = Stylesheet() if css is None else None
+        self.selector_states = []
         # html 開始タグを省略した文書にも要素名規則の書体を適用する。
         self.root_style = DEFAULT_STYLE._replace(
             family=self.css.resolve("html", {}, DEFAULT_STYLE).family)
@@ -747,7 +831,7 @@ class Document(HTMLParser):
                 self.raw = tag
             elif self.embedded == "svg" and tag in ("title", "desc") and not self.svg_text:
                 self.svg_text = tag
-                self.svg_style = self.css.resolve(tag, dict(attrs), self.stack[-1][1])
+                self.svg_style = self.css.resolve(tag, dict(attrs), self.stack[-1][1], self.selector_states)
                 self.add_text(f"[{tag}]")
             return
         if tag == "title" and not self.title_seen and not self.templates and not self.raw:
@@ -798,7 +882,7 @@ class Document(HTMLParser):
                     summary = detail
                 elif not detail.opened:
                     parent = parent._replace(displayed=False)
-            style = self.css.resolve(tag, attributes, parent)
+            style = self.css.resolve(tag, attributes, parent, self.selector_states, push=True)
             if tag == "details":
                 index = self.detail_count
                 self.detail_count += 1
@@ -1029,6 +1113,7 @@ class Document(HTMLParser):
                 if tag == "abbr" or not self.same_time(start, value):
                     self.add_text(f"（{value}）", note=True)
         closed, style, _ = self.stack.pop()
+        self.selector_states.pop()
         # 表示文字を持たずに閉じた要素の id だけを失効させる。
         if self.pending_ids and self.pending_ids[-1][0] == len(self.stack):
             _, identifier = self.pending_ids.pop()
@@ -1097,8 +1182,8 @@ class Document(HTMLParser):
                 check_resource(data, css=True)
             if self.embedded:
                 return
-            if self.collect_css and not self.templates:
-                self.css.add(data)
+            if self.collected and not self.templates:
+                self.collected.add(data)
         elif self.embedded:
             if self.svg_text and not self.raw:
                 self.add_text(data)
@@ -1629,7 +1714,7 @@ def main():
         if not check_https and "<style" in source.lower():
             doc.feed(source)
             doc.close()
-            doc = Document(css=doc.css)
+            doc = Document(css=doc.collected)
         doc.toggled = set(json.loads(sys.argv[5]))
         doc.feed(source)
         doc.close()
