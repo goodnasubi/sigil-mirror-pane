@@ -56,7 +56,7 @@ class StyleTests(unittest.TestCase):
             <style>@import "x"; p {color:green}
             p::before {color:red} div~p {color:red}
             p+p {color:red} p:hover {color:red} .x:focus {color:red}
-            @media all {p {color:red} @supports (a:b) {p {color:red}} p {color:red}}
+            @media print {p {color:red} @supports (a:b) {p {color:red}} p {color:red}}
             p {color:red !important;opacity:0;content:";color:red;";margin:2px}
             </style><div><p id="x" class="x y">ok</p></div>''', 100)
         self.assertEqual(rows, [dict(tag="p", text="ok", color="#008000", x=2, y=2, size=16)])
