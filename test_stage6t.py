@@ -84,7 +84,7 @@ class HiddenTests(unittest.TestCase):
 
     def test_unsupported(self):
         page = b"""<style>#a,p:hover{display:none} div~p{display:none}
-            p+p{display:none} @media all{p{display:none}} p,[id*=x]{visibility:hidden}
+            p++p{display:none} @media all{p{display:none}} p,[id!=x]{visibility:hidden}
             p{display:none!important;opacity:0;position:absolute;clip:auto}</style>
             <div><p id="a">A</p><p>B</p></div><template><p>X</p></template>
             <script>Y</script>"""
