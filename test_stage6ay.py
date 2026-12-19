@@ -65,6 +65,24 @@ class HasTests(unittest.TestCase):
             self.assertEqual(rows[-1]["y"], 48*z)
             self.assertEqual(rows[0]["fills"][0][2], 86*z)
 
+    def test_table_relocation(self):
+        body = '<table><p>X<b></b></p><tr><td>Y</td></tr></table><p>Z</p>'
+        cases = {
+            'table:has(td){display:none}': 'Z',
+            'table{display:none}table:has(td){display:block}': 'Y\nZ',
+            'div{display:none}div:has(td){display:block}': 'Y\nZ',
+            'div:has(td){visibility:hidden}': 'Z',
+        }
+        for rule, expected in cases.items():
+            html = '<style>' + rule + 'p:has(b){display:none}</style>'
+            if rule.startswith('div'):
+                html += '<div>' + body.replace('<p>Z', '<p style="visibility:visible">Z') + '</div>'
+            else:
+                html += body
+            for zoom in (100, 200):
+                with self.subTest(rule=rule, zoom=zoom):
+                    self.assertEqual(document_text(layout(html.encode(), 480, zoom)), expected)
+
     def test_limits(self):
         self.assertEqual((fetch.SECONDS, fetch.REDIRECTS, kagami.MAX_BYTES, kagami.SECONDS),
                          (10, 5, 65536, 2))
@@ -76,6 +94,26 @@ class HasTests(unittest.TestCase):
 
 class ViewerTests(unittest.TestCase):
     setUp = test_stage6h.FragmentTests.setUp
+
+    def test_table_targets(self):
+        v = self.view
+        v.directory, v.fragment, v.copy_status = [], "", Mock()
+        for rule, expected in ((b'table:has(td){display:none}', 'Z'),
+                               (b'table{display:none}table:has(td){display:block}', 'Y\nZ')):
+            v.data = (b'<style>' + rule + b'h2:has(b){display:none}</style>'
+                      b'<table><h2><a href="#x">X</a><b></b></h2><tr><td>Y</td></tr></table>'
+                      b'<h2><a href="#z">Z</a></h2>')
+            for zoom in (100, 200):
+                with self.subTest(rule=rule, zoom=zoom):
+                    v.zoom.get.return_value = zoom
+                    v.reflow()
+                    self.assertEqual(document_text(v.rows), expected)
+                    for letter in "XYZ":
+                        self.assertEqual(len(list(find_matches(v.rows, letter))), expected.count(letter))
+                    self.assertEqual([e[0] for e in v.list_entries("見出し")], ["h2  Z"])
+                    self.assertEqual([e[0] for e in v.list_entries("リンク")], ["Z → #z"])
+                    v.copy_document()
+                    v.root.clipboard_append.assert_called_with(expected)
 
     def test_targets(self):
         v = self.view
