@@ -387,7 +387,7 @@ def css_parts(source):
             if char == ends[-1]:
                 ends.pop()
                 if not ends and char == "}":
-                    yield source[start:opening].strip(), source[opening + 1:i]
+                    yield source[start:opening].lstrip(), source[opening + 1:i]
                     start = i + 1
         elif char == ";":
             yield source[start:i].strip(), None
@@ -584,15 +584,55 @@ def declarations(source):
     return result
 
 
-IDENT = r"(?:--|-?[^\W\d])[\w-]*"
-TYPE_SELECTOR = re.compile(r"[a-zA-Z][a-zA-Z0-9-]*")
+CSS_WORD = re.compile(r"[^ \t\r\n\f]+")
+ESCAPE = r"\\(?>[0-9a-fA-F]{1,6}(?:\r\n|[ \t\n\r\f])?|[^\r\n\f])"
+ESCAPED = re.compile(ESCAPE)
+IDENT = rf"(?:--|-?(?:[^\W\d]|{ESCAPE}))(?:[\w-]|{ESCAPE})*+"
+TYPE_SELECTOR = re.compile(rf"\*|{IDENT}")
 QUALIFIER = re.compile(
     rf'([.#])({IDENT})|\[\s*({IDENT})\s*'
-    rf'''(?:=\s*(?:"([^"]*)"|'([^']*)'|({IDENT}))\s*)?\]''')
-SELECTOR_SEPARATOR = re.compile(r"\s*([>,])\s*|\s+")
+    rf'''(?:([*^$~|]?=)\s*(?:"((?:[^"\\\r\n\f]|{ESCAPE})*)"'''
+    rf"""|'((?:[^'\\\r\n\f]|{ESCAPE})*)'|({IDENT}))\s*([iIsS])?\s*)?\]""")
+SELECTOR_SEPARATOR = re.compile(r"\s*([>+~,])\s*|\s+")
+ASCII_LOWER = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
+
+
+def css_decode(token):
+    def decode(match):
+        raw = match[0][1:]
+        if raw[0] not in "0123456789abcdefABCDEF":
+            return raw
+        code = int(raw, 16)
+        if not code or code > 0x10ffff or 0xd800 <= code <= 0xdfff:
+            raise ValueError
+        return chr(code)
+
+    return ESCAPED.sub(decode, token)
+
+
+def attribute_matches(actual, op, expected):
+    if op == "=":
+        return actual == expected
+    if op == "|=":
+        return actual == expected or actual.startswith(expected + "-")
+    if not expected:
+        return False
+    if op == "^=":
+        return actual.startswith(expected)
+    if op == "$=":
+        return actual.endswith(expected)
+    return expected in actual  # *=
 
 
 def selectors(source):
+    try:
+        return selector_list(source)
+    except ValueError:
+        # 無効な符号位置を含む場合も一覧全体を捨てる。
+        return []
+
+
+def selector_list(source):
     # 属性値内の空白・カンマ・> は区切らない。不正な一覧は規則ごと捨てる。
     result = []
     chain = []
@@ -601,16 +641,29 @@ def selectors(source):
     while True:
         parts = set()
         if match := TYPE_SELECTOR.match(source, pos):
-            parts.add(("tag", match[0].lower()))
-            tags += 1
+            if match[0] == "*":
+                parts.add(("*",))
+            else:
+                parts.add(("tag", css_decode(match[0]).lower()))
+                tags += 1
             pos = match.end()
         while match := QUALIFIER.match(source, pos):
-            prefix, name, attr, double, single, bare = match.groups()
+            prefix, name, attr, op, double, single, bare, flag = match.groups()
             if prefix:
-                parts.add((prefix, name))
+                parts.add((prefix, css_decode(name)))
             else:
                 value = next((v for v in (double, single, bare) if v is not None), None)
-                parts.add(("attr", attr.lower(), value))
+                attr = css_decode(attr).lower()
+                if op is None:
+                    parts.add(("attr", attr, None))
+                elif op == "=" and flag not in ("i", "I"):
+                    parts.add(("attr", attr, css_decode(value)))
+                else:
+                    insensitive = flag in ("i", "I")
+                    value = css_decode(value)
+                    if insensitive:
+                        value = value.translate(ASCII_LOWER)
+                    parts.add(("test", attr, op, value, insensitive))
             if prefix == "#":
                 ids += 1
             else:
@@ -626,11 +679,22 @@ def selectors(source):
             return []
         pos = separator.end()
         relation = separator[1] or " "
+        if relation == " " and pos == len(source):
+            return result + [((ids, qualifiers, tags), chain)]
         if relation == ",":
             result.append(((ids, qualifiers, tags), chain))
             chain = []
             relation = None
             ids = qualifiers = tags = 0
+
+
+class SelectorState:
+    __slots__ = ("children", "descendants", "adjacent", "siblings")
+
+    def __init__(self, children=0, descendants=0):
+        self.children = children
+        self.descendants = descendants
+        self.adjacent = self.siblings = 0
 
 
 class Stylesheet:
@@ -648,6 +712,9 @@ class Stylesheet:
     def compile(self):
         # 複合セレクターごとに1ビット。詳細度の安定ソートで上位ビットほど優先。
         self.starts = self.children = self.descendants = 0
+        self.adjacent = self.siblings = 0
+        self.tests = {}
+        self.last_tests = {}
         self.properties = {}
         self.values = {}
         masks = {}
@@ -660,6 +727,10 @@ class Stylesheet:
                     self.starts |= bit
                 elif relation == ">":
                     self.children |= bit
+                elif relation == "+":
+                    self.adjacent |= bit
+                elif relation == "~":
+                    self.siblings |= bit
                 else:
                     self.descendants |= bit
                 if parts not in masks:
@@ -671,30 +742,60 @@ class Stylesheet:
                 self.properties[name] = self.properties.get(name, 0) | bit
         self.index = {}
         for parts, mask in masks.items():
+            for part in parts:
+                if part[0] == "test":
+                    self.tests.setdefault(part[1], set()).add(part)
             key = min(parts, key=frequency.get)
             self.index.setdefault(key, []).append((parts, mask))
         self.ready = True
 
+    def attribute_facts(self, name, value):
+        # 同じ属性値が続く場合は再利用。保持する値は属性名ごとに直近の一つ。
+        previous = self.last_tests.get(name)
+        if previous and previous[0] == value:
+            return previous[1]
+        folded = value.translate(ASCII_LOWER)
+        words = {}
+        hits = set()
+        for test in self.tests[name]:
+            _, _, op, expected, insensitive = test
+            actual = folded if insensitive else value
+            if op == "~=":
+                if insensitive not in words:
+                    words[insensitive] = set(CSS_WORD.findall(actual))
+                if expected in words[insensitive]:
+                    hits.add(test)
+            elif attribute_matches(actual, op, expected):
+                hits.add(test)
+        self.last_tests[name] = value, hits
+        return hits
+
     def match(self, tag, attributes, parent):
         if not self.rules:
-            return {}, (0, 0)
+            return {}, SelectorState()
         if not self.ready:
             self.compile()
-        facts = {("tag", tag), ("#", attributes.get("id"))}
+        facts = {("*",), ("tag", tag), ("#", attributes.get("id"))}
         facts.update((".", cls) for cls in (attributes.get("class") or "").split())
         for name, value in attributes.items():
             facts.add(("attr", name, None))
             facts.add(("attr", name, value or ""))
+            if name in self.tests:
+                facts.update(self.attribute_facts(name, value or ""))
         matched = 0
         for key in facts:
             for parts, mask in self.index.get(key, ()):
                 if parts <= facts:
                     matched |= mask
         # 親で成立した接頭部を1つ進める。子孫候補だけはさらに下へ引き継ぐ。
-        children, descendants = parent
-        matched &= self.starts | children | descendants
+        matched &= (self.starts | parent.children | parent.descendants |
+                    parent.adjacent | parent.siblings)
         following = matched << 1
-        state = following & self.children, descendants | (following & self.descendants)
+        # 親のフレームに直前の要素と先行要素の和を記録。子の兄弟履歴は空から始める。
+        parent.adjacent = following & self.adjacent
+        parent.siblings |= following & self.siblings
+        state = SelectorState(following & self.children,
+                              parent.descendants | (following & self.descendants))
         props = {}
         for name, mask in self.properties.items():
             if winners := matched & mask:
@@ -702,7 +803,7 @@ class Stylesheet:
         return props, state
 
     def resolve(self, tag, attributes, parent, states=None, *, push=False):
-        props, state = self.match(tag, attributes, states[-1] if states else (0, 0))
+        props, state = self.match(tag, attributes, states[-1] if states else SelectorState())
         if push:
             states.append(state)
         inline = attributes.get("style")
@@ -762,7 +863,7 @@ class Document(HTMLParser):
         self.blocks = []
         self.css = css or Stylesheet()
         self.collected = Stylesheet() if css is None else None
-        self.selector_states = []
+        self.selector_states = [SelectorState()]
         # html 開始タグを省略した文書にも要素名規則の書体を適用する。
         self.root_style = DEFAULT_STYLE._replace(
             family=self.css.resolve("html", {}, DEFAULT_STYLE).family)
@@ -836,6 +937,10 @@ class Document(HTMLParser):
             return
         if tag == "title" and not self.title_seen and not self.templates and not self.raw:
             self.in_title = self.title_seen = True
+        # 描画用スタックに積まない要素も隣接関係には含める。
+        if not self.templates and tag in ("style", "script", "template", "wbr", "link", "meta",
+                                          "base", "param", "col", "title"):
+            self.css.match(tag, dict(attrs), self.selector_states[-1])
         if tag == "template":
             self.templates += 1
         if not self.templates:
@@ -871,6 +976,7 @@ class Document(HTMLParser):
                 previous = max(ITEMS, key=self.last)
                 self.close_element(previous)
             elif tag == "img" and not (alt := dict(attrs).get("alt")):
+                self.css.match(tag, dict(attrs), self.selector_states[-1])
                 return
             parent = self.stack[-1][1] if self.stack else self.root_style
             attributes = dict(attrs)

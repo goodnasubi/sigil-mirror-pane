@@ -40,7 +40,7 @@ class SelectorTests(unittest.TestCase):
 
     def test_attributes(self):
         invalid = b''.join(b'[type' + op + b'=text]{display:none}' for op in
-                           (b'*', b'^', b'$', b'~', b'|'))
+                           (b'!', b'?', b'=='))
         self.colors(b"""<style>[disabled]{color:red} [TYPE="text"]{color:blue}
             [type = other], [data-v='a, > b']{color:lime}""" + invalid + b"""</style>
             <p disabled>A</p><p type=text>B</p><p type=other>C</p>
@@ -59,12 +59,19 @@ class ViewerTests(unittest.TestCase):
     setUp = test_stage6h.FragmentTests.setUp
 
     def test_body(self):
+        self.check_body(b'#m > h2, #m a[href]', b'#m [data-off]', b'main>section.hide')
+
+    def test_stage6ai_body(self):
+        self.check_body(br'#m > h2, h2 + a[href^="\23 "]', b'h2 ~ *[data-off]',
+                        br'main>section.h\69 de')
+
+    def check_body(self, decorated, removed, invisible):
         v = self.view
         v.directory, v.fragment = [], ""
         v.copy_status = Mock()
         hidden = b'<h2><a href="bad">X</a></h2>'
-        v.data = (b'<style>#m > h2, #m a[href]{padding:3px;border:1px solid red}'
-                  b'#m [data-off]{display:none} main>section.hide{visibility:hidden}</style>'
+        v.data = (b'<style>' + decorated + b'{padding:3px;border:1px solid red}' +
+                  removed + b'{display:none}' + invisible + b'{visibility:hidden}</style>'
                   b'<main id=m><h2>A</h2><a href="#end">BC</a><p id=end>D</p>' +
                   b''.join(b'<section ' + attr + b'>' + hidden + b'</section>' for attr in
                            (b'hidden', b'data-off', b'class=hide')) +
