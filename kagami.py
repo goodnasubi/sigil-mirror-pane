@@ -164,12 +164,14 @@ class Table:
         self.caption = []
         self.rows = []
         self.group = None
+        self.group_id = 0
 
 
 class Cell:
-    def __init__(self, header, span):
+    def __init__(self, header, span, rowspan):
         self.header = header
         self.span = span
+        self.rowspan = rowspan
         self.blocks = []
 
 
@@ -180,6 +182,36 @@ def colspan(value):
     if not digits:
         return 1
     return MAX_SPAN if len(digits) > 4 else min(int(digits), MAX_SPAN)
+
+
+def table_grid(ordered, limit):
+    # 列ごとに再利用できる最初の行を記録。表示幅を超えたら縦並びに切り替える。
+    widest = max((len(cells) for _, _, cells in ordered), default=0)
+    rows = []
+    count = 0
+    previous = None
+    for index, (_, group, cells) in enumerate(ordered):
+        if group != previous:
+            free_at = []
+            previous = group
+        row = []
+        column = 0
+        for cell in cells:
+            span = min(cell.span, widest)
+            # colspan の途中に占有列があれば、その右から連続した空きを探す。
+            end = column
+            while end < column + span:
+                if end >= limit:
+                    return None
+                if end < len(free_at) and free_at[end] > index:
+                    column = end + 1
+                end += 1
+            row.append((cell, column, span))
+            free_at[column:end] = [index + cell.rowspan] * span
+            column = end
+        count = max(count, column)
+        rows.append(row)
+    return rows, count
 
 
 class MixedContent(Exception):
@@ -467,12 +499,16 @@ class Document(HTMLParser):
             elif tag == "caption":
                 self.containers.append(self.tables[-1].caption)
             elif tag in GROUPS:
+                self.tables[-1].group_id += 1
                 self.tables[-1].group = tag
             elif tag == "tr":
-                self.tables[-1].rows.append((self.tables[-1].group, []))
+                table = self.tables[-1]
+                table.rows.append((table.group, table.group_id, []))
             elif tag in CELLS:
-                cell = Cell(tag == "th", colspan(dict(attrs).get("colspan")))
-                self.tables[-1].rows[-1][1].append(cell)
+                values = dict(attrs)
+                cell = Cell(tag == "th", colspan(values.get("colspan")),
+                            colspan(values.get("rowspan")))
+                self.tables[-1].rows[-1][2].append(cell)
                 self.containers.append(cell.blocks)
         # wbr は全セル境界で折り返せるため、文字も強制改行も追加しない。
         elif tag == "br":
@@ -596,6 +632,7 @@ class Document(HTMLParser):
         elif closed in CELLS or closed == "caption":
             self.containers.pop()
         elif closed in GROUPS:
+            self.tables[-1].group_id += 1
             self.tables[-1].group = None
         elif closed == "table":
             self.tables.pop()
@@ -748,7 +785,7 @@ class Document(HTMLParser):
         for block in blocks:
             if isinstance(block, Table):
                 width = max((sum(self.measure(cell.blocks) for cell in cells) + len(cells) - 1
-                             for _, cells in block.rows), default=0)
+                             for _, _, cells in block.rows), default=0)
             else:
                 width = count = 0
                 for cell in self.cells(block[1], self.resolved):
@@ -764,28 +801,23 @@ class Document(HTMLParser):
         step = size * 5 // 4
         available = max(1, width // size)
         y = self.place(table.caption, x, width, y, out, bold)
-        rows = ([cells for group, cells in table.rows if group == "thead"]
-                + [cells for group, cells in table.rows if group not in ("thead", "tfoot")]
-                + [cells for group, cells in table.rows if group == "tfoot"])
-        widest = max(map(len, rows), default=0)
-        rows = [[(cell, min(cell.span, widest)) for cell in cells] for cells in rows]
-        count = max((sum(span for _, span in cells) for cells in rows), default=0)
-        if 2 * count - 1 > available:
-            for cells in rows:
-                for cell, _ in cells:
+        ordered = sorted(table.rows, key=lambda row: {"thead": -1, "tfoot": 1}.get(row[0], 0))
+        grid = table_grid(ordered, (available + 1) // 2)
+        if grid is None:
+            for _, _, cells in ordered:
+                for cell in cells:
                     y = self.place(cell.blocks, x, width, y, out, bold or cell.header)
             return y
+        rows, count = grid
         natural = [1] * count
         spanning = []
         for cells in rows:
-            column = 0
-            for cell, span in cells:
+            for cell, column, span in cells:
                 need = min(self.measure(cell.blocks), available)
                 if span == 1:
                     natural[column] = max(natural[column], need)
                 else:
                     spanning.append((column, span, need))
-                column += span
         # 複数列にまたがるセルが収まるよう、最後の列を広げる。
         for column, span, need in spanning:
             have = sum(natural[column:column + span]) + span - 1
@@ -808,10 +840,9 @@ class Document(HTMLParser):
             starts.append(starts[-1] + natural[column - 1] + 1 if starts else 0)
         color = self.resolved[table.style]
         for cells in rows:
-            column = 0
             bottom = y
             edges = []
-            for cell, span in cells:
+            for cell, column, span in cells:
                 left = starts[column]
                 right = starts[column + span - 1] + natural[column + span - 1]
                 if column:
@@ -819,7 +850,6 @@ class Document(HTMLParser):
                 bottom = max(bottom, self.place(cell.blocks, x + left * size,
                                                 (right - left) * size, y, out,
                                                 bold or cell.header))
-                column += span
             for line in range(y, bottom, step):
                 for edge in edges:
                     out.append(dict(tag="table", text=SEPARATOR, x=edge, y=line,
