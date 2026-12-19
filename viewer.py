@@ -8,6 +8,7 @@ import stat
 from bisect import bisect_right
 from collections import deque, namedtuple
 from contextlib import ExitStack
+from dataclasses import dataclass, field
 from itertools import groupby
 from pathlib import Path
 import tkinter as tk
@@ -150,7 +151,53 @@ class BodySelection:
                                fill=color, width=2, state="disabled", tags="caret")
 
 
+MAX_TABS = 8
+
+
+def new_history():
+    # 現在の文書を含めて32件。履歴移動では前後の配分だけが変わる。
+    return deque(maxlen=31)
+
+
+@dataclass
+class Document:
+    data: bytes | None = None
+    url: str | None = None
+    fragment: str = ""
+    root_fd: int | None = None
+    directory: list = field(default_factory=list)
+    selected: Path | str | None = None
+    local_link: tuple | None = None
+    history: deque = field(default_factory=new_history)
+    future: list = field(default_factory=list)
+    layout_width: int | None = None
+    error_reason: str | None = None
+    rows: list = field(default_factory=list)
+    links: list = field(default_factory=list)
+    controls: list = field(default_factory=list)
+    anchors: dict = field(default_factory=dict)
+    headings: list = field(default_factory=list)
+    metadata: dict = field(default_factory=dict)
+
+
+def layout_document(doc, width, zoom):
+    doc.rows = layout(doc.data, width, zoom, links=doc.links, controls=doc.controls,
+                      anchors=doc.anchors, headings=doc.headings, metadata=doc.metadata)
+    doc.layout_width = width
+    doc.error_reason = None
+
+
+@dataclass
+class Tab:
+    document: Document = field(default_factory=Document)
+    label: str = "新しいタブ"
+    address: str = ""
+    position: float = 0
+    zoom: int = 100
+
+
 class Viewer:
+    tabs = None
     selection = None
     pressing = False
     find_query = None
@@ -162,21 +209,30 @@ class Viewer:
     def __init__(self, root):
         self.root = root
         root.title("Kagami")
-        self.data = None
-        self.rows = []
+        self.restore_document(Document())
         self.width = 0
-        self.root_fd = None
-        self.url = None
-        self.anchors = {}
         root.bind("<F6>", lambda event: self.show_list("見出し"))
         root.bind("<F7>", lambda event: self.show_list("リンク"))
-        self.fragment = ""
-        self.init_history()
-        self.links = []
+        self.tabs = [Tab()]
+        self.current = 0
+        strip = ttk.Frame(root)
+        strip.pack(fill="x")
+        ttk.Button(strip, text="+", width=3, command=self.new_tab).pack(side="right")
+        ttk.Button(strip, text="閉じる", width=6, command=self.close_tab).pack(side="right")
+        self.strip = ttk.Frame(strip)
+        self.strip.pack(fill="x", expand=True)
+        self.tab_buttons = []
+        ttk.Style(root).configure("Tab.TButton", anchor="w")
+        for i in range(MAX_TABS):
+            button = ttk.Button(self.strip, width=1, style="Tab.TButton",
+                                command=lambda n=i: self.switch_tab(n))
+            button.grid(row=0, column=i, sticky="ew")
+            self.tab_buttons.append(button)
+        self.refresh_tabs()
         self.canvas_links = {}
         root.bind("<Destroy>", self.destroy, add="+")
         self.zoom = tk.IntVar(root, 100)
-        bar = ttk.Frame(root, padding=6)
+        bar = ttk.Frame(root, padding=(6, 1))
         bar.pack(fill="x")
         self.open_button = ttk.Button(bar, text="開く…", command=self.choose)
         self.open_button.pack(side="left")
@@ -197,7 +253,6 @@ class Viewer:
         self.page = None
         self.wasm_page = None
         self.form = None
-        self.controls = []
         self.panel = ttk.Frame(root, padding=(6, 2))
         self.permission = tk.BooleanVar(root)
         self.toggle = ttk.Checkbutton(self.panel, text="この文書の JS を許可",
@@ -298,9 +353,153 @@ class Viewer:
         self.webmcp_allow.state(["disabled"])
         self.webmcp_deny.state(["disabled"])
         self.webmcp_result = ttk.Label(root, padding=(6, 2), wraplength=760)
+        # Entry の編集操作や Canvas のリンク選択より先に処理する。
+        for widget in (root, self.canvas, self.entry, self.find_entry, self.webmcp_entry):
+            for key in ("t", "w", "Tab"):
+                widget.bind(f"<Control-{key}>", self.tab_key)
         # Tk が代替字体に置き換える場合も表示しない。
         if font.Font(root, family=HOST[2], size=-16).actual("family") != HOST[2]:
             self.error(f"{HOST[2]} unavailable / 指定字体を利用できません", disable=True)
+
+    def tab_message(self, reason):
+        self.message.configure(text=reason)
+        self.message.pack(before=self.canvas, fill="x")
+
+    def can_add(self):
+        if len(self.tabs) >= MAX_TABS:
+            self.tab_message(f"タブは最大{MAX_TABS}件です。追加するにはタブを閉じてください。")
+            return False
+        return not self.go.instate(["disabled"])
+
+    def new_tab(self):
+        if self.can_add():
+            self.add_tab(Tab())
+
+    def tab_key(self, event):
+        if event.keysym == "t":
+            self.new_tab()
+        elif event.keysym == "w":
+            self.close_tab()
+        else:
+            self.switch_tab((self.current + 1) % len(self.tabs))
+        return "break"
+
+    def refresh_tabs(self):
+        if self.tabs is None:
+            return
+        if self.data is None:
+            label = "エラー" if self.error_reason else "新しいタブ"
+        else:
+            label = self.metadata.get("title", "").strip() or self.url or self.local_name()
+        self.tabs[self.current].label = " ".join(label.split())[:80]
+        for i, button in enumerate(self.tab_buttons):
+            if i < len(self.tabs):
+                button.configure(text=("● " if i == self.current else "") + self.tabs[i].label)
+                button.state(["pressed" if i == self.current else "!pressed"])
+                button.grid()
+                self.strip.columnconfigure(i, weight=1)
+            else:
+                button.grid_remove()
+                self.strip.columnconfigure(i, weight=0)
+
+    def add_tab(self, tab):
+        self.tabs.append(tab)
+        self.switch_tab(len(self.tabs) - 1)
+
+    def close_tab(self):
+        self.close_folder()
+        self.tabs.pop(self.current)
+        if not self.tabs:
+            self.tabs.append(Tab())
+        index = min(self.current, len(self.tabs) - 1)
+        self.current = None
+        self.switch_tab(index)
+
+    def restore_document(self, document):
+        for name, value in vars(document).items():
+            setattr(self, name, value)
+
+    def switch_tab(self, index):
+        if index == self.current:
+            return
+        # 非表示の間は文書と配置結果だけを保持。実行環境や Tk の項目は共有しない。
+        if self.current is not None:
+            tab = self.tabs[self.current]
+            for name in vars(tab.document):
+                setattr(tab.document, name, getattr(self, name))
+            tab.position = self.canvas.yview()[0]
+            tab.address = self.address.get()
+            tab.zoom = self.zoom.get()
+        self.reset_page()
+        self.end_find()
+        self.clear_link_selection()
+        self.message.pack_forget()
+        self.current = index
+        tab = self.tabs[index]
+        self.restore_document(tab.document)
+        # 表示中は Viewer が所有する。遷移後の古い fd や本文を残さない。
+        tab.document = Document()
+        self.address.set(tab.address)
+        self.zoom.set(tab.zoom)
+        self.update_history_buttons()
+        if self.data is None or not self.width:
+            self.canvas.delete("all")
+            self.canvas_links.clear()
+            self.link_boxes = {}
+            self.selection = None
+            self.canvas.configure(scrollregion=(0, 0, 0, 0))
+            if self.error_reason:
+                self.message.configure(text=self.error_reason)
+                self.message.pack(before=self.canvas, fill="x")
+            self.refresh_tabs()
+            self.entry.focus_set()
+        else:
+            if self.layout_width != self.width:
+                self.reflow()
+                if self.data is None:
+                    self.entry.focus_set()
+                    return
+            else:
+                self.display_layout()
+            self.root.update_idletasks()
+            self.canvas.yview_moveto(tab.position)
+            self.canvas.focus_set()
+
+    def link_tab(self, index):
+        if not self.can_add():
+            return
+        href = self.links[index]
+        target, allowed = self.link_target(href)
+        if not allowed:
+            self.tab_message("リンクを開けません（許可されていないリンク先です）")
+            return
+        # 取得・検査・配置に成功してから新しいタブへ移る。
+        doc = Document()
+        try:
+            if self.url:
+                url, mark, name = target.partition("#")
+                final, doc.data = fetch(url)
+                doc.url, redirect, fragment = final.partition("#")
+                doc.fragment = redirect + fragment if redirect else mark + name
+            else:
+                path, mark, name = href.strip().partition("#")
+                doc.fragment = mark + name
+                if path:
+                    doc.data, doc.directory = read_link(self.root_fd, self.directory, href)
+                    doc.local_link = self.directory, href
+                else:
+                    doc.data, doc.directory = self.data, self.directory
+                    doc.selected, doc.local_link = self.selected, self.local_link
+                doc.root_fd = os.dup(self.root_fd)
+            layout_document(doc, self.width, self.zoom.get())
+        except (OSError, ViewerError) as exc:
+            if doc.root_fd is not None:
+                os.close(doc.root_fd)
+            self.tab_message(f"リンクを開けません ({exc})")
+            return
+        self.add_tab(Tab(document=doc, address=doc.url or "", zoom=self.zoom.get()))
+        if doc.fragment:
+            self.jump(doc.fragment)
 
     def clear_wasm(self):
         if self.wasm_page:
@@ -450,6 +649,8 @@ class Viewer:
         self.reset_webmcp()
         self.wasm_page = None
         self.permission.set(False)
+        if self.page:
+            self.page.reload()
         self.page = None
         self.count.configure(text="0")
         self.panel.pack_forget()
@@ -504,6 +705,11 @@ class Viewer:
         if event.widget is self.root:
             if self.wasm_page:
                 self.wasm_page.reload()
+            if self.webmcp_page:
+                self.webmcp_page.reload()
+            for tab in self.tabs:
+                if tab.document.root_fd is not None:
+                    os.close(tab.document.root_fd)
             self.close_folder()
 
     def close_folder(self):
@@ -608,6 +814,7 @@ class Viewer:
                 for index, chars in labels.items()]
 
     def show_list(self, kind):
+        history = self.history
         rows = self.rows
         entries = self.list_entries(kind)
         dialog = tk.Toplevel(self.root)
@@ -636,6 +843,8 @@ class Viewer:
                 if selection:
                     dialog.destroy()
                     # 背後の文書が再配置されたら古い座標を使わない。
+                    if self.history is not history:
+                        return
                     if kind == "履歴":
                         self.move_history(entries[selection[0]][1])
                     elif self.rows is rows:
@@ -711,8 +920,7 @@ class Viewer:
         self.canvas.yview_moveto(y / max(1, self.height))
 
     def init_history(self):
-        # 現在の文書を含めて32件。履歴移動では前後の配分だけが変わる。
-        self.history = deque(maxlen=31)
+        self.history = new_history()
         self.future = []
 
     def update_history_buttons(self):
@@ -1007,7 +1215,11 @@ class Viewer:
         current = self.canvas.find_withtag("current")
         if not current or current[0] not in self.canvas_links:
             return
-        self.activate_link(self.canvas_links[current[0]])
+        index = self.canvas_links[current[0]]
+        if getattr(event, "state", 0) & 4:
+            self.link_tab(index)
+        else:
+            self.activate_link(index)
 
     def activate_link(self, index):
         href = self.links[index]
@@ -1051,6 +1263,7 @@ class Viewer:
         self.links.clear()
         self.canvas_links.clear()
         self.data = None
+        self.error_reason = reason
         self.metadata = {}
         self.headings = []
         self.end_find()
@@ -1062,6 +1275,7 @@ class Viewer:
         self.canvas.configure(scrollregion=(0, 0, 0, 0))
         self.message.configure(text=reason)
         self.message.pack(before=self.canvas, fill="x")
+        self.refresh_tabs()
         if disable:
             self.clear_history()
             for widget in (self.open_button, self.entry, self.go, self.back_button):
@@ -1080,12 +1294,14 @@ class Viewer:
         try:
             self.headings = []
             self.metadata = {}
-            self.rows = layout(self.data, self.width, self.zoom.get(), links=self.links,
-                               controls=self.controls, anchors=self.anchors, headings=self.headings,
-                               metadata=self.metadata)
+            layout_document(self, self.width, self.zoom.get())
         except ViewerError as exc:
             self.error(str(exc), disable=str(exc) == DISABLED)
             return
+        self.display_layout()
+
+    def display_layout(self):
+        self.refresh_tabs()
         self.end_find()
         self.reload_button.state(["!disabled"])
         if self.page is None and self.wasm_page is None:
