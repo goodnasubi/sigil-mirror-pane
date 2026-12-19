@@ -377,8 +377,20 @@ def unclosed_variables(source):
     return {token.end() - 1 for token in stack if token[0] != "("}
 
 
+def unclosed_blocks(source):
+    openings = []
+    for token in re.finditer(r"""\\.|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|[{}]""", source, re.S):
+        if token[0] == "{":
+            openings.append(token.start())
+        elif token[0] == "}" and openings:
+            openings.pop()
+    return set(openings)
+
+
 def css_parts(source, *, stylesheet=False):
     broken = unclosed_variables(source)
+    discard = False
+    unclosed = unclosed_blocks(source) if stylesheet and "@" in source else set()
     # 引用符・関数・入れ子の内部の区切りを、別の規則や宣言として扱わない。
     start = 0
     ends = []
@@ -395,10 +407,15 @@ def css_parts(source, *, stylesheet=False):
         elif char in "'\"":
             quote = char
         elif char in "([{" and i not in broken:
-            # 論理疑似クラス内の閉じ忘れで後続規則まで失わない。
-            if (stylesheet and char == "{" and ends and ends[0] == ")"
-                    and re.search(r":(?:is|where|not)\(", source[start:i], re.I)):
-                ends.clear()
+            if stylesheet and char == "{":
+                # 条件や論理疑似クラスの閉じ忘れを規則の境界で回復する。
+                while ends and ends[-1] == ")":
+                    ends.pop()
+                if i in unclosed and not ends and MEDIA_RULE.match(source[start:i].lstrip()):
+                    # 最初の子規則を無効な前置部と一緒に捨て、次の規則から復帰。
+                    discard = True
+                    start = i + 1
+                    continue
             if not ends and char == "{":
                 opening = i
             ends.append({"(": ")", "[": "]", "{": "}"}[char])
@@ -406,7 +423,9 @@ def css_parts(source, *, stylesheet=False):
             if char == ends[-1]:
                 ends.pop()
                 if not ends and char == "}":
-                    yield source[start:opening].lstrip(), source[opening + 1:i]
+                    if not discard:
+                        yield source[start:opening].lstrip(), source[opening + 1:i]
+                    discard = False
                     start = i + 1
         elif char == ";":
             yield source[start:i].strip(), None
@@ -1041,15 +1060,71 @@ class SelectorState:
         self.adjacent = self.siblings = 0
 
 
+MEDIA_DEPTH = 8
+MEDIA_QUERIES = 128
+MEDIA_CONDITIONS = 32
+MEDIA_RULE = re.compile(r"@media(?=\s|\(|$)", re.I | re.ASCII)
+MEDIA_WIDTH = re.compile(
+    r"\(\s*((?:min-|max-)?width)\s*:\s*"
+    r"([+]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+))(px|em|rem)\s*\)", re.ASCII)
+
+
+def media_query(query, width):
+    query = " ".join(query.split())
+    prefix = re.match(r"(not|only) ", query)
+    if prefix:
+        query = query[prefix.end():]
+    parts = query.split(" and ")
+    matches = True
+    if not query.startswith("("):
+        kind = parts.pop(0)
+        if not re.fullmatch(r"[a-z_][a-z0-9_-]*", kind) or kind in {
+                "and", "or", "only", "not"}:
+            return False
+        matches = kind in ("all", "screen")
+    for part in parts:
+        condition = MEDIA_WIDTH.fullmatch(part)
+        if not condition:
+            return False
+        name, number, unit = condition.groups()
+        pixels = float(number) * (1 if unit == "px" else 16)
+        if pixels == float("inf"):
+            return False
+        if name == "width":
+            matches &= width == pixels
+        elif name == "min-width":
+            matches &= width >= pixels
+        else:
+            matches &= width <= pixels
+    # 不正な条件は途中で除外し、有効なクエリだけを全体として反転する。
+    return not matches if prefix and prefix[1] == "not" else matches
+
+
+def media_matches(source, width):
+    queries = source.lower().split(",", MEDIA_QUERIES)
+    # 一致する枝が先にあっても、上限超過なら規則全体を無効にする。
+    return (len(queries) <= MEDIA_QUERIES
+            and all(q.count("(") <= MEDIA_CONDITIONS for q in queries)
+            and any(media_query(q, width) for q in queries))
+
+
 class Stylesheet:
-    def __init__(self):
+    def __init__(self, width=0):
+        self.width = width
         self.last_computed = None
         self.rules = []
         self.ready = False
 
-    def add(self, source):
+    def add(self, source, depth=0):
         for selector, block in css_parts(source, stylesheet=True):
-            if block is not None and (values := declarations(block)):
+            if block is None:
+                continue
+            if selector.startswith("@"):
+                if (depth < MEDIA_DEPTH and (media := MEDIA_RULE.match(selector))
+                        and media_matches(selector[media.end():], self.width)):
+                    self.add(block, depth + 1)
+                continue
+            if values := declarations(block):
                 for specificity, chain in selectors(selector):
                     self.rules.append((specificity, chain, values))
                     self.ready = False
@@ -1387,14 +1462,14 @@ class RootAttributes(PageParser):
 
 
 class Document(PageParser):
-    def __init__(self, https=False, css=None, roots=None):
+    def __init__(self, https=False, css=None, roots=None, width=0):
         self.roots = roots
         self.started_roots = set()
         self.https = https
         super().__init__()
         self.blocks = []
         self.css = css or Stylesheet()
-        self.collected = Stylesheet() if css is None else None
+        self.collected = Stylesheet(width) if css is None else None
         self.selector_states = [SelectorState()]
         self.head_state = self.raw_state = None
         self.before_body = True
@@ -2456,7 +2531,7 @@ def main():
             parser.feed(source)
             parser.close()
             roots = parser.values
-        doc = Document(check_https, roots=roots)
+        doc = Document(check_https, roots=roots, width=width * 100 / zoom)
         # 後置規則も表・段落を組み立てる前に確定。参照先検査やスクリプト収集とは独立。
         if not check_https and "<style" in source.lower():
             doc.feed(source)
