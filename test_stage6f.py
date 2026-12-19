@@ -18,7 +18,7 @@ class SectionTests(unittest.TestCase):
                 "</section></article><aside>F</aside></main><footer>G<address>H</address>")
         rows, colors = colored(page, tags)
         self.assertEqual([(r["tag"], r["text"], r["y"], r["color"]) for r in rows],
-                         list(zip(tags, "ABCDE─FGH", range(0, 180, 20), colors)))
+                         list(zip(tags, [*"ABCDE", "", *"FGH"], range(0, 180, 20), colors)))
 
     def test_inline(self):
         tags = "small sub sup mark time abbr cite q kbd samp var ins del s u".split()
@@ -33,7 +33,7 @@ class SectionTests(unittest.TestCase):
     def test_nested_and_omitted(self):
         rows = layout(b"<main>A<section/><aside><u/>B<q>C</aside></q>D<hr/>"
                       b"<address>E<q>F<q>G", 320)
-        self.assertEqual([r["text"] for r in rows], ["A", "B「C」", "D", "─", "E「F「G」」"])
+        self.assertEqual([r["text"] for r in rows], ["A", "B「C」", "D", "", "E「F「G」」"])
         self.assertEqual([r["y"] for r in rows], [0, 20, 40, 60, 80])
 
     def test_wrapping(self):
@@ -44,8 +44,10 @@ class SectionTests(unittest.TestCase):
         self.assertEqual([r.get("links") for r in rows], [None, [0], [0], [0]])
 
     def test_full_documents(self):
-        for page, expected in [(b"<hr>" * 16384, "─" * 16384),
+        for page, expected in [(b"<hr>" * 16384, ""),
                                (b"<u>" * 10000 + b"<main/>x" * 4400, "x" * 4400),
                                (b"<q>" * 20000 + b"z", "「" * 20000 + "z" + "」" * 20000)]:
             rows = layout(page.rjust(MAX_BYTES, b" "), 320)
+            if page.startswith(b"<hr>"):
+                self.assertEqual([r["rule"] for r in rows], [320] * 16384)
             self.assertEqual("".join(r["text"] for r in rows), expected)

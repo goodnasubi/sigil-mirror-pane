@@ -28,7 +28,7 @@ class BodyTests(unittest.TestCase):
         rows = [r for r in rows if r["text"]]
         self.assertEqual([(r["text"], r["x"], r["y"], r.get("bold", False)) for r in rows], [
             ("概要", 16, 0, True), ("本文", 0, 20, False),
-            ("図", 0, 40, False), ("猫", 16, 40, False), ("説明", 0, 60, True),
+            ("図", 16, 40, False), ("猫", 32, 40, False), ("説明", 16, 60, True),
             ("一覧", 0, 80, False), ("用語", 0, 100, True),
             ("定義", 16, 120, False), ("次", 0, 140, True)])
         self.assertEqual([r["color"] for r in rows],
