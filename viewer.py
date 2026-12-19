@@ -12,9 +12,9 @@ from urllib.parse import unquote, urljoin
 
 import wasm
 import webmcp
-from fetch import fetch
+from fetch import REDIRECTS, SECONDS as FETCH_SECONDS, fetch
 from javascript import Page
-from kagami import DISABLED, HOST, MAX_BYTES, ViewerError, layout
+from kagami import DISABLED, HOST, MAX_BYTES, SECONDS as LAYOUT_SECONDS, ViewerError, layout
 
 
 def read_link(root_fd, directory, href):
@@ -96,6 +96,7 @@ class Viewer:
         self.update_history_buttons()
         ttk.Button(bar, text="履歴", width=5,
                    command=lambda: self.show_list("履歴")).pack(side="left")
+        ttk.Button(bar, text="ページ情報", command=self.show_page_info).pack(side="left")
         self.reload_button = ttk.Button(bar, text="再読込", width=6, command=self.reload)
         self.reload_button.pack(side="left")
         self.reload_button.state(["disabled"])
@@ -420,13 +421,58 @@ class Viewer:
     def submit(self, event=None):
         self.navigate(self.address.get())
 
+    def local_name(self):
+        name = Path(self.selected).name if self.selected else self.local_link[1].split("#")[0]
+        return "ローカル " + name
+
+    def page_info(self):
+        if self.data is None or not self.width:
+            return "表示中の文書はありません"
+
+        def shorten(value):
+            value = " ".join(value.split()).replace("\x00", "�")
+            return value if len(value) <= 80 else value[:79] + "…"
+
+        def state(allowed):
+            return "許可中" if allowed else "無効"
+
+        wasm_allowed = self.wasm_page and self.wasm_page.allowed
+        js_allowed = wasm_allowed or (self.page and self.page.allowed)
+        mcp_allowed = self.webmcp_page and self.webmcp_page.allowed
+        if self.url:
+            location = "最終URL " + shorten(self.url + self.fragment)
+        else:
+            location = shorten(self.local_name() + self.fragment)
+        return "\n".join((
+            "タイトル " + (shorten(self.metadata["title"]) or "（タイトルなし）"),
+            location,
+            f"文字コード {self.metadata['codec']}",
+            f"本文（UTF-8換算） {self.metadata['size']} バイト",
+            f"拡大率 {self.zoom.get()}%",
+            f"HTTPS取得上限 全体{FETCH_SECONDS}秒・転送{REDIRECTS}回",
+            f"本文上限 {MAX_BYTES // 1024} KiB・配置上限 {LAYOUT_SECONDS}秒",
+            "文書取得時のサブリソース取得なし・Cookieなし",
+            f"JS {state(js_allowed)}・Wasm {state(wasm_allowed)}",
+            f"WebMCP ページ実行 {state(mcp_allowed)}（読み取り専用・呼出ごとに許可）",
+        ))
+
+    def show_page_info(self):
+        dialog = tk.Toplevel(self.root)
+        dialog.title("ページ情報")
+        dialog.transient(self.root)
+        ttk.Label(dialog, text=self.page_info(), wraplength=480, padding=12).pack()
+        close = ttk.Button(dialog, text="閉じる", command=dialog.destroy)
+        close.pack(pady=6)
+        dialog.bind("<Escape>", lambda event: dialog.destroy())
+        dialog.grab_set()
+        close.focus_set()
+
     def list_entries(self, kind):
         if kind == "履歴":
             entries = []
             for index, (url, _, fragment, _) in enumerate(self.timeline()):
                 if url is None:
-                    name = Path(self.selected).name if self.selected else self.local_link[1].split("#")[0]
-                    url = "ローカル " + name
+                    url = self.local_name()
                 marker = "（現在）" if self.data is not None and index == len(self.history) else ""
                 entries.append((f"{index + 1} {marker}{url}{fragment}", index))
             return entries
@@ -695,6 +741,7 @@ class Viewer:
         self.links.clear()
         self.canvas_links.clear()
         self.data = None
+        self.metadata = {}
         self.headings = []
         self.end_find()
         self.rows = []
@@ -718,8 +765,10 @@ class Viewer:
             return
         try:
             self.headings = []
+            self.metadata = {}
             self.rows = layout(self.data, self.width, self.zoom.get(), links=self.links,
-                               controls=self.controls, anchors=self.anchors, headings=self.headings)
+                               controls=self.controls, anchors=self.anchors, headings=self.headings,
+                               metadata=self.metadata)
         except ViewerError as exc:
             self.error(str(exc), disable=str(exc) == DISABLED)
             return

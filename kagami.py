@@ -69,15 +69,18 @@ def document_codec(data, charset):
         return CHARSETS.get(charset.strip().lower())
 
 
-def layout(document: bytes, width: int, zoom: int = 100, *, links=None, controls=None, anchors=None, headings=None) -> list[dict]:
-    return _process(document, width, zoom, links, False, controls, anchors=anchors, headings=headings)
+def layout(document: bytes, width: int, zoom: int = 100, *, links=None, controls=None,
+           anchors=None, headings=None, metadata=None) -> list[dict]:
+    return _process(document, width, zoom, links, False, controls,
+                    anchors=anchors, headings=headings, metadata=metadata)
 
 
 def check_https_document(document: bytes, charset="") -> bytes:
     return _process(document, 1, 100, None, True, charset=charset)
 
 
-def _process(document, width, zoom, links, check_https, controls=None, charset="", anchors=None, headings=None):
+def _process(document, width, zoom, links, check_https, controls=None, charset="",
+             anchors=None, headings=None, metadata=None):
     if len(document) > MAX_BYTES:
         raise ViewerError("入力が64 KiBを超えています")
     if not (type(width) is int and 1 <= width <= 16384
@@ -109,11 +112,16 @@ def _process(document, width, zoom, links, check_https, controls=None, charset="
             5: "入力が64 KiBを超えています",
         }.get(worker.returncode, "文書処理を中止しました"))
     if check_https:
-        legacy, body = json.loads(worker.stdout)
+        codec, body = json.loads(worker.stdout)
         checked = CheckedDocument(body.encode())
-        checked.legacy = legacy
+        checked.codec = codec
+        checked.legacy = codec != "utf-8"
         return checked
-    rows, targets, detected, positions, outline = json.loads(worker.stdout)
+    rows, targets, detected, positions, outline, title, codec, size = json.loads(worker.stdout)
+    if metadata is not None:
+        if isinstance(document, CheckedDocument):
+            codec = document.codec
+        metadata.update(title=title, codec=codec, size=size)
     if headings is not None:
         headings[:] = outline
     if anchors is not None:
@@ -370,6 +378,8 @@ class Document(HTMLParser):
         self.ignored_text = False
         self.current = None
         self.raw = None
+        self.title_parts = []
+        self.in_title = self.title_seen = False
         self.templates = 0
         self.embedded = None
         self.embedded_depth = 0
@@ -408,6 +418,8 @@ class Document(HTMLParser):
                 self.svg_text = tag
                 self.add_text(f"[{tag}]")
             return
+        if tag == "title" and not self.title_seen and not self.templates and not self.raw:
+            self.in_title = self.title_seen = True
         if tag == "template":
             self.templates += 1
         if not self.templates:
@@ -559,6 +571,8 @@ class Document(HTMLParser):
                     self.embedded = self.svg_text = None
                     self.pop_element()
             return
+        if tag == "title":
+            self.in_title = False
         if tag == "template" and self.templates:
             self.templates -= 1
         if tag == self.control:
@@ -663,6 +677,8 @@ class Document(HTMLParser):
             self.pop_element()
 
     def handle_data(self, data):
+        if self.in_title and not self.raw and not self.embedded and not self.templates:
+            self.title_parts.append(data)
         if self.raw == "style":
             if self.https:
                 check_resource(data, css=True)
@@ -917,7 +933,8 @@ def main():
         if codec == "iso2022_jp" and re.search(rb"\x1b(?!\$[B@]|\([BJ])", data):
             return 3
         source = data.decode(codec)
-        if len(source.encode()) > MAX_BYTES:
+        size = len(source.encode())
+        if size > MAX_BYTES:
             return 8
         legacy = codec != "utf-8"
         doc.feed(source)
@@ -927,8 +944,9 @@ def main():
             controls.append("wasm")
         if legacy:
             controls = ["legacy"]
-        output = (legacy, source) if check_https else (
-            doc.lines(width, zoom), doc.targets, controls, doc.anchors, doc.headings)
+        output = (codec, source) if check_https else (
+            doc.lines(width, zoom), doc.targets, controls, doc.anchors, doc.headings,
+            "".join(doc.title_parts), codec, size)
         sys.stdout.buffer.write(json.dumps(output).encode())
         return 0
     except MixedContent:
