@@ -517,6 +517,9 @@ class Disclosure:
         self.summary = None
 
 
+Effects = namedtuple("Effects", "bold italic strike underline note")
+
+
 class Document(HTMLParser):
     CDATA_CONTENT_ELEMENTS = ("script", "style", "textarea")
 
@@ -534,6 +537,8 @@ class Document(HTMLParser):
         self.seen_ids = set()
         self.link = None
         self.link_stack = []
+        self.notes = []
+        self.time_text = []
         self.stack = []
         self.toggled = set()
         self.details = []
@@ -671,6 +676,10 @@ class Document(HTMLParser):
             pre = tag in ("pre", "textarea") or bool(self.stack and self.stack[-1][2])
             self.positions.setdefault(tag, []).append(len(self.stack))
             self.stack.append((tag, style, pre))
+            if tag in ("abbr", "time"):
+                key = "title" if tag == "abbr" else "datetime"
+                value = " ".join((attributes.get(key) or "").split())
+                self.notes.append((value, len(self.time_text)))
             if tag == "br":
                 self.add_text(None)
                 self.pop_element()
@@ -831,15 +840,31 @@ class Document(HTMLParser):
 
     def close(self):
         super().close()
-        # 文末まで閉じられなかった引用・ルビ・選択欄も、内側から順に閉じる。
-        while self.positions["q"] or self.positions["rt"] or self.selections:
+        # 文末まで閉じられなかった引用・ルビ・選択欄・注記も、内側から順に閉じる。
+        while self.positions["q"] or self.positions["rt"] or self.selections or self.notes:
             self.pop_element()
+
+    def same_time(self, start, value):
+        # 長さが一致する場合だけ比較し、深い入れ子で本文を何度も走査しない。
+        text = self.time_text
+        end = len(text)
+        if end > start and text[-1] == " ":
+            end -= 1
+        if start < end and text[start] == " ":
+            start += 1
+        return end - start == len(value) and value == "".join(text[start:end])
 
     def pop_element(self):
         if self.stack[-1][0] == "q":
             self.add_text("」")
         elif self.stack[-1][0] == "rt":
             self.add_text("）")
+        tag, style, _ = self.stack[-1]
+        if tag in ("abbr", "time"):
+            value, start = self.notes.pop()
+            if value and style.displayed and style.visible:
+                if tag == "abbr" or not self.same_time(start, value):
+                    self.add_text(f"（{value}）", note=True)
         closed, style, _ = self.stack.pop()
         # 表示文字を持たずに閉じた要素の id だけを失効させる。
         if self.pending_ids and self.pending_ids[-1][0] == len(self.stack):
@@ -924,7 +949,7 @@ class Document(HTMLParser):
         blocks, base = self.containers[-1]
         blocks.append((len(self.positions["blockquote"]) - base, block))
 
-    def add_text(self, data):
+    def add_text(self, data, note=False):
         _, style, pre = self.stack[-1] if self.stack else ("br", DEFAULT_STYLE, False)
         if self.stack and self.stack[-1][0] == "details" and not self.details[-1].opened:
             return
@@ -942,18 +967,27 @@ class Document(HTMLParser):
             indent = len(self.positions["dd"])
             summary = self.summaries.get(self.last("summary"))
             self.add_block((tag, self.current, label > self.last("dd"), indent, summary))
-        emphasis = bool(self.positions["mark"] or self.positions["kbd"])
+        pos = self.positions
+        if pos["time"] and style.visible and data and not note:
+            for char in data:
+                if char.isspace():
+                    if self.time_text and self.time_text[-1] == " ":
+                        continue
+                    char = " "
+                self.time_text.append(char)
+        effects = Effects(bool(pos["mark"] or pos["kbd"]), bool(pos["cite"] or pos["var"]),
+                          bool(pos["del"] or pos["s"]), bool(pos["ins"] or pos["u"]), note)
         identifiers = ()
-        if style.visible and data and (pre or not data.isspace()):
+        if not note and style.visible and data and (pre or not data.isspace()):
             identifiers = [identifier for _, identifier in self.pending_ids]
             self.pending_ids = []
-        code = bool(self.positions["code"] or self.positions["pre"])
-        self.current.append((data, self.link, self.control, style, pre, emphasis, code, identifiers))
+        code = bool(pos["code"] or pos["pre"] or pos["samp"] or pos["kbd"] or pos["var"])
+        self.current.append((data, self.link, self.control, style, pre, effects, code, identifiers))
 
     def cells(self, parts, default, pending=None):
         space = None
         previous = None
-        for data, link, control, style, pre, emphasis, code, identifiers in parts:
+        for data, link, control, style, pre, effects, code, identifiers in parts:
             if control and self.counter and self.button:
                 continue
             if data is None:
@@ -968,15 +1002,20 @@ class Document(HTMLParser):
             if style.reduced:
                 size = max(8 * self.zoom // 100, size * 3 // 4)
             shift = style.script * (size // 3)
+            if effects.note:
+                # 添え書きは本文の空白圧縮やリンク範囲に影響させない。
+                for char in data:
+                    yield char, None, code, color, effects, background, shift, size
+                continue
             for char in data:
                 if pre and char == "\n":
                     space = None
                     previous = None
-                    yield char, None, code, color, emphasis, background, shift, size
+                    yield char, None, code, color, effects, background, shift, size
                     continue
                 if not pre and char.isspace():
                     if space is None:
-                        space = (code, color, emphasis, background, shift, size)
+                        space = (code, color, effects, background, shift, size)
                     continue
                 if space and previous is not None:
                     yield " ", link if previous[1] == link else None, *space
@@ -984,7 +1023,7 @@ class Document(HTMLParser):
                 if identifiers and pending is not None:
                     pending.extend(identifiers)
                     identifiers = ()
-                previous = (char, link, code, color, emphasis, background, shift, size)
+                previous = (char, link, code, color, effects, background, shift, size)
                 yield previous
 
     def lines(self, width, zoom):
@@ -1160,7 +1199,7 @@ def runs(tag, line, x, y, above, bold=False):
     # 折り返し位置を決めてから、同じ行を書式ごとの描画単位に分ける。
     start = 0
     while start < len(line):
-        color, emphasis, background, shift, size = line[start][3:]
+        color, effects, background, shift, size = line[start][3:]
         end = start + 1
         while end < len(line) and line[end][3:] == line[start][3:]:
             end += 1
@@ -1178,7 +1217,15 @@ def runs(tag, line, x, y, above, bold=False):
             row["code"] = codes
         if background:
             row["background"] = background
-        if bold or emphasis:
+        if effects.note:
+            row["decoration"], row["text"] = row["text"], ""
+        if effects.italic:
+            row["italic"] = True
+        if effects.strike:
+            row["strike"] = True
+        if effects.underline:
+            row["underline"] = True
+        if bold or effects.bold:
             row["bold"] = True
         if any(link is not None for link in links):
             row["links"] = links
