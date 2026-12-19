@@ -133,9 +133,9 @@ class TableTests(unittest.TestCase):
             self.assertEqual(cells(layout(page, 320))[:2], [("p", 0, 0), ("q", 32, 0)])
         self.assertEqual(kagami.colspan(" +12"), 12)
         self.assertEqual(kagami.colspan("9" * 5000), kagami.MAX_SPAN)
-        # rowspan は配置に反映しないが、内容は欠けない。
+        # 過大な rowspan も表末で打ち切る。
         rowspan = layout(b"<table><tr><td rowspan=100000>r<td>s<tr><td>t</table>", 320)
-        self.assertEqual(cells(rowspan), [("r", 0, 0), ("s", 32, 0), ("│", 16, 0), ("t", 0, 20)])
+        self.assertEqual(cells(rowspan), [("r", 0, 0), ("s", 32, 0), ("│", 16, 0), ("t", 32, 20), ("│", 16, 20)])
 
     def test_huge_colspan_rows_stay_bounded(self):
         page = b"<table>" + b"<tr><td colspan=100000>x<td colspan=99999>y" * 3000
