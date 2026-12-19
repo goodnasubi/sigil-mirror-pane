@@ -357,6 +357,8 @@ class Viewer:
         for widget in (root, self.canvas, self.entry, self.find_entry, self.webmcp_entry):
             for key in ("t", "w", "Tab"):
                 widget.bind(f"<Control-{key}>", self.tab_key)
+        fixed = font.nametofont("TkFixedFont", root=root)
+        self.code_family = fixed.actual("family") if fixed.metrics("fixed") else None
         # Tk が代替字体に置き換える場合も表示しない。
         if font.Font(root, family=HOST[2], size=-16).actual("family") != HOST[2]:
             self.error(f"{HOST[2]} unavailable / 指定字体を利用できません", disable=True)
@@ -1339,18 +1341,29 @@ class Viewer:
         canvas.create_rectangle(0, 0, self.width, height, fill="white", outline="", tags="paper")
         # 検索の一致は paper の直上、文字・下線・選択枠の下に置く。
         for row in self.rows:
+            for left, top, bottom, thickness in row.get("quotes", ()):
+                canvas.create_rectangle(left, top, left + thickness, bottom,
+                                        fill="#657589", outline="", tags=("paper", "quote"))
             if "background" in row:
                 x, y, size = row["x"], row["y"], row["size"]
                 canvas.create_rectangle(x, y, x + len(row["text"]) * size, y + size * 5 // 4,
                                         fill=row["background"], outline="", tags=("paper", "background"))
+            elif "code" in row and not self.code_family:
+                size = row["size"]
+                for i, code in enumerate(row["code"]):
+                    if code:
+                        x, y = row["x"] + i * size, row["y"]
+                        canvas.create_rectangle(x, y, x + size, y + size * 5 // 4,
+                                                fill="#e8eef5", outline="", tags=("paper", "background"))
         items = {}
         for row in self.rows:
             items[id(row)] = []
             size = row["size"]
             for i, char in enumerate(row["text"]):
                 link = row["links"][i] if "links" in row else None
-                face = (HOST[2], -size)
-                if row.get("bold"):
+                code = "code" in row and row["code"][i]
+                face = (self.code_family if code and self.code_family else HOST[2], -size)
+                if row.get("bold") or (code and not self.code_family and "background" in row):
                     face += ("bold",)
                 if link is not None:
                     face += ("underline",)

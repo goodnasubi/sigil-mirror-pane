@@ -525,7 +525,7 @@ class Document(HTMLParser):
         self.lists = []
         self.selections = []
         self.disabled_groups = []
-        self.containers = [self.blocks]
+        self.containers = [(self.blocks, 0)]
         self.tables = []
         self.ignored = 0
         self.ignored_text = False
@@ -679,10 +679,10 @@ class Document(HTMLParser):
             elif tag == "table":
                 table = Table(style)
                 if style.displayed:
-                    self.containers[-1].append(table)
+                    self.add_block(table)
                 self.tables.append(table)
             elif tag == "caption":
-                self.containers.append(self.tables[-1].caption)
+                self.containers.append((self.tables[-1].caption, len(self.positions["blockquote"])))
             elif tag in GROUPS and style.displayed:
                 self.tables[-1].group_id += 1
                 self.tables[-1].group = tag
@@ -697,7 +697,7 @@ class Document(HTMLParser):
                             colspan(values.get("rowspan")), style.visible)
                 if style.displayed:
                     self.tables[-1].current_row.append(cell)
-                self.containers.append(cell.blocks)
+                self.containers.append((cell.blocks, len(self.positions["blockquote"])))
         # wbr は全セル境界で折り返せるため、文字も強制改行も追加しない。
         elif tag == "br":
             self.add_text(None)
@@ -872,6 +872,11 @@ class Document(HTMLParser):
                 self.ignored_text = True
             self.add_text(data)
 
+    def add_block(self, block):
+        # 表の外側の引用は表全体に一度だけ適用する。
+        blocks, base = self.containers[-1]
+        blocks.append((len(self.positions["blockquote"]) - base, block))
+
     def add_text(self, data):
         _, style, pre = self.stack[-1] if self.stack else ("br", DEFAULT_STYLE, False)
         if self.svg_text:
@@ -886,18 +891,19 @@ class Document(HTMLParser):
             self.current = []
             label = max(self.last(name) for name in ("summary", "figcaption", "dt"))
             indent = len(self.positions["dd"])
-            self.containers[-1].append((tag, self.current, label > self.last("dd"), indent))
+            self.add_block((tag, self.current, label > self.last("dd"), indent))
         emphasis = bool(self.positions["mark"] or self.positions["kbd"])
         identifiers = ()
         if style.visible and data and (pre or not data.isspace()):
             identifiers = [identifier for _, identifier in self.pending_ids]
             self.pending_ids = []
-        self.current.append((data, self.link, self.control, style, pre, emphasis, identifiers))
+        code = bool(self.positions["code"] or self.positions["pre"])
+        self.current.append((data, self.link, self.control, style, pre, emphasis, code, identifiers))
 
     def cells(self, parts, default, pending=None):
         space = None
         previous = None
-        for data, link, control, style, pre, emphasis, identifiers in parts:
+        for data, link, control, style, pre, emphasis, code, identifiers in parts:
             if control and self.counter and self.button:
                 continue
             if data is None:
@@ -913,11 +919,11 @@ class Document(HTMLParser):
                 if pre and char == "\n":
                     space = None
                     previous = None
-                    yield char, None, color, emphasis, background, size
+                    yield char, None, code, color, emphasis, background, size
                     continue
                 if not pre and char.isspace():
                     if space is None:
-                        space = (color, emphasis, background, size)
+                        space = (code, color, emphasis, background, size)
                     continue
                 if space and previous is not None:
                     yield " ", link if previous[1] == link else None, *space
@@ -925,7 +931,7 @@ class Document(HTMLParser):
                 if identifiers and pending is not None:
                     pending.extend(identifiers)
                     identifiers = ()
-                previous = (char, link, color, emphasis, background, size)
+                previous = (char, link, code, color, emphasis, background, size)
                 yield previous
 
     def lines(self, width, zoom):
@@ -941,45 +947,57 @@ class Document(HTMLParser):
                     row["links"] = [indices.get(i) for i in row["links"]]
         return out
 
-    def place(self, blocks, x, width, y, out, bold):
+    def place(self, blocks, left, available, y, out, bold):
         # x と幅の範囲に本文を並べ、次の y を返す。
-        for block in blocks:
+        for depth, block in blocks:
+            unit = 16 * self.zoom // 100
+            margin = min(depth * unit, available // 3, max(0, available - unit))
+            x, width = left + margin, available - margin
+            first_run, top = len(out), y
             if isinstance(block, Table):
                 y = self.place_table(block, x, width, y, out, bold)
-                continue
-            tag, parts, label, indent = block
-            first_run = len(out)
-            size = (24 if tag in HEADINGS else 16) * self.zoom // 100
-            offset = min(indent, max(0, width // size - 1)) * size
-            used = tallest = 0
-            line = []
-            pending = []
-            for cell in self.cells(parts, size, pending):
-                if cell[0] == "\n" or (line and used + cell[-1] > width - offset):
-                    out.extend(runs(tag, line, x + offset, y, bold or label))
-                    y += (tallest or cell[-1]) * 5 // 4
-                    line = []
-                    used = tallest = 0
-                if cell[0] != "\n":
-                    # 空白の圧縮と折り返しが済んだ最初の文字の行を記録する。
-                    for identifier in pending:
-                        self.anchors.setdefault(identifier, y)
-                    pending.clear()
-                    line.append(cell)
-                    used += cell[-1]
-                    tallest = max(tallest, cell[-1])
-            if line:
+            else:
+                y = self.place_text(block, x, width, y, out, bold)
+            if depth and len(out) > first_run:
+                # 文字列を増やさず、先頭の描画単位に線の座標だけを載せる。
+                out[first_run].setdefault("quotes", []).append(
+                    (left, top, y, min(margin, unit // 8) or 1))
+        return y
+
+    def place_text(self, block, x, width, y, out, bold):
+        tag, parts, label, indent = block
+        first_run = len(out)
+        size = (24 if tag in HEADINGS else 16) * self.zoom // 100
+        offset = min(indent, max(0, width // size - 1)) * size
+        used = tallest = 0
+        line = []
+        pending = []
+        for cell in self.cells(parts, size, pending):
+            if cell[0] == "\n" or (line and used + cell[-1] > width - offset):
                 out.extend(runs(tag, line, x + offset, y, bold or label))
-                y += tallest * 5 // 4
-            if tag in HEADINGS and len(out) > first_run:
-                rows = out[first_run:]
-                self.headings.append((tag, "".join(row["text"] for row in rows), rows[0]["y"]))
+                y += (tallest or cell[-1]) * 5 // 4
+                line = []
+                used = tallest = 0
+            if cell[0] != "\n":
+                # 空白の圧縮と折り返しが済んだ最初の文字の行を記録する。
+                for identifier in pending:
+                    self.anchors.setdefault(identifier, y)
+                pending.clear()
+                line.append(cell)
+                used += cell[-1]
+                tallest = max(tallest, cell[-1])
+        if line:
+            out.extend(runs(tag, line, x + offset, y, bold or label))
+            y += tallest * 5 // 4
+        if tag in HEADINGS and len(out) > first_run:
+            rows = out[first_run:]
+            self.headings.append((tag, "".join(row["text"] for row in rows), rows[0]["y"]))
         return y
 
     def measure(self, blocks):
         # セルの内容の自然な幅（折り返さない最長行の幅を標準セル単位に切り上げる）。
         best = 0
-        for block in blocks:
+        for depth, block in blocks:
             if isinstance(block, Table):
                 width = max((sum(self.measure(cell.blocks) for cell in cells) + len(cells) - 1
                              for _, _, cells in block.rows), default=0)
@@ -990,7 +1008,7 @@ class Document(HTMLParser):
                 for cell in self.cells(block[1], default):
                     count = 0 if cell[0] == "\n" else count + cell[-1]
                     width = max(width, (count + unit - 1) // unit)
-            best = max(best, width)
+            best = max(best, width + depth)
         return best
 
     def place_table(self, table, x, width, y, out, bold):
@@ -1061,14 +1079,17 @@ def runs(tag, line, x, y, bold=False):
     # 折り返し位置を決めてから、同じ行を書式ごとの描画単位に分ける。
     start = 0
     while start < len(line):
-        color, emphasis, background, size = line[start][2:]
+        color, emphasis, background, size = line[start][3:]
         end = start + 1
-        while end < len(line) and line[end][2:] == line[start][2:]:
+        while end < len(line) and line[end][3:] == line[start][3:]:
             end += 1
-        text, links, *_ = zip(*line[start:end])
+        text, links, codes, *_ = zip(*line[start:end])
         row = dict(tag=tag, text="".join(text), x=x, y=y,
                    size=size, color=color)
         x += len(text) * size
+        # 書体だけの境目では検索対象の文字列を分割しない。
+        if any(codes):
+            row["code"] = codes
         if background:
             row["background"] = background
         if bold or emphasis:
