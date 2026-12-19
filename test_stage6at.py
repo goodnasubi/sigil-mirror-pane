@@ -8,7 +8,7 @@ from viewer import document_text, find_matches
 
 class SupportsTests(unittest.TestCase):
     def test_conditions(self):
-        yes = ['(color:var(--ink))', '(COLOR: Red)', '(width:2rem)', '(margin:1px 0)', '(opacity:50%)',
+        yes = ['(width:calc(1px))', '(color:var(--ink))', '(COLOR: Red)', '(width:2rem)', '(margin:1px 0)', '(opacity:50%)',
                '(display:block)', '(display:none)', '(--ink: red)', 'not (height:1px)',
                '((color:red) AND (not (display:grid))) or (height:auto)',
                'selector(div > p:is(.a,#b))', 'selector([title=")"])',
@@ -16,7 +16,7 @@ class SupportsTests(unittest.TestCase):
                'unknown(x) or (color:red)',
                'font-tech(color-COLRv1) or (visibility:hidden)']
         no = ['(height:auto)', '(display:flex)', '(display:grid)', '(display:bad)',
-              '(width:calc(1px))', '(width:-1px)', '(color:unknown)', '(position:fixed)',
+              '(width:-1px)', '(color:unknown)', '(position:fixed)',
               '(unknown:var(--x))', '(color:red) and (height:auto)',
               'selector(:has(p))', 'selector(p::before)', 'selector(a:hover)',
               'selector(:is(p,:has(a)))', 'selector(a,b)', 'font-format(woff2)',
