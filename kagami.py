@@ -425,7 +425,7 @@ def valid_display(value):
 
 
 Rule = namedtuple("Rule", "style identifiers")
-Style = namedtuple("Style", "color size background displayed visible reduced script weight italic align decoration leading family boxes inline")
+Style = namedtuple("Style", "color size background displayed visible reduced script weight italic align decoration leading family boxes inline lang", defaults=(None,))
 DEFAULT_STYLE = Style("#000000", None, None, True, True, False, 0, None, None, "left", None, None, None, (), None)
 
 
@@ -841,7 +841,8 @@ class Stylesheet:
                      props.get("font-style", parent.italic), props.get("text-align", parent.align),
                      props.get("text-decoration", parent.decoration),
                      props.get("line-height", parent.leading),
-                     props.get("font-family", parent.family), boxes, inline)
+                     props.get("font-family", parent.family), boxes, inline,
+                     attributes.get("lang", parent.lang))
 
 
 class Disclosure:
@@ -950,10 +951,49 @@ class TableEvents:
         return False
 
 
-class Document(HTMLParser):
+class PageParser(HTMLParser):
     CDATA_CONTENT_ELEMENTS = ("script", "style", "textarea")
 
-    def __init__(self, https=False, css=None):
+    def handle_startendtag(self, tag, attrs):
+        if tag == "script":
+            # HTML の script は /> でも終了タグまで生テキスト。
+            self.handle_starttag(tag, attrs)
+            self.set_cdata_mode(tag)
+        else:
+            super().handle_startendtag(tag, attrs)
+
+
+class RootAttributes(PageParser):
+    """表の並び替え前に、文書順で最初の値（空値も含む）を確定する。"""
+
+    def __init__(self):
+        super().__init__()
+        self.values = {"html": {}, "body": {}}
+        self.opaque = None
+        self.depth = 0
+
+    def handle_starttag(self, tag, attrs):
+        if self.opaque:
+            if tag == self.opaque and tag != "title":
+                self.depth += 1
+        elif tag in ("template", "title", "svg", "iframe"):
+            self.opaque = tag
+            self.depth = 1
+        elif tag in self.values:
+            for name, value in attrs:
+                self.values[tag].setdefault(name, value)
+
+    def handle_endtag(self, tag):
+        if tag == self.opaque:
+            self.depth -= 1
+            if not self.depth:
+                self.opaque = None
+
+
+class Document(PageParser):
+    def __init__(self, https=False, css=None, roots=None):
+        self.roots = roots
+        self.started_roots = set()
         self.https = https
         super().__init__()
         self.blocks = []
@@ -1000,18 +1040,16 @@ class Document(HTMLParser):
         self.counter = self.button = self.wasm = False
         self.control = None
 
-    def handle_startendtag(self, tag, attrs):
-        if tag == "script":
-            # HTML の script は /> でも終了タグまで生テキスト。
-            self.handle_starttag(tag, attrs)
-            self.set_cdata_mode(tag)
-        else:
-            super().handle_startendtag(tag, attrs)
-
     def handle_starttag(self, tag, attrs):
         self.start_element(tag, attrs, self.get_starttag_text())
 
     def start_element(self, tag, attrs, source, *, replay=False):
+        # 暗黙生成と明示開始のどちらでも一度だけ積む。後続タグは表の構造にも数えない。
+        if self.roots and tag in self.roots:
+            if self.templates or self.embedded or self.in_title or tag in self.started_roots:
+                return
+            self.started_roots.add(tag)
+            attrs = self.roots[tag].items()
         if self.buffered_table:
             if not self.buffered_table.append("start", tag, (attrs, source)):
                 return
@@ -1985,7 +2023,6 @@ def main():
     except (ImportError, OSError, ValueError, AttributeError):
         return 4
     try:
-        doc = Document(check_https)
         data = sys.stdin.buffer.read(MAX_BYTES + 1)
         if len(data) > MAX_BYTES:
             return 5
@@ -1999,11 +2036,18 @@ def main():
         if size > MAX_BYTES:
             return 8
         legacy = codec != "utf-8"
+        roots = None
+        if not check_https and re.search(r"<(?:html|body)\b", source, re.I):
+            parser = RootAttributes()
+            parser.feed(source)
+            parser.close()
+            roots = parser.values
+        doc = Document(check_https, roots=roots)
         # 後置規則も表・段落を組み立てる前に確定。参照先検査やスクリプト収集とは独立。
         if not check_https and "<style" in source.lower():
             doc.feed(source)
             doc.close()
-            doc = Document(css=doc.collected)
+            doc = Document(css=doc.collected, roots=roots)
         doc.toggled = set(json.loads(sys.argv[5]))
         doc.feed(source)
         doc.close()
