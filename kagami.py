@@ -896,7 +896,7 @@ class Document(HTMLParser):
         self.current = None
         self.raw = None
         self.title_parts = []
-        self.in_title = self.title_seen = False
+        self.in_title = self.title_seen = self.collect_title = False
         self.templates = 0
         self.embedded = None
         self.embedded_depth = 0
@@ -936,7 +936,8 @@ class Document(HTMLParser):
                 self.svg_style = self.css.resolve(tag, dict(attrs), self.stack[-1][1], self.selector_states)
                 self.add_text(f"[{tag}]")
             return
-        if tag == "title" and not self.title_seen and not self.templates and not self.raw:
+        if tag == "title" and not self.templates and not self.raw:
+            self.collect_title = not self.title_seen
             self.in_title = self.title_seen = True
         if not self.templates:
             # </head> 後も本文が始まるまでは同じ head の兄弟履歴を使う。
@@ -1014,11 +1015,11 @@ class Document(HTMLParser):
                 summary.preceding_links = len(self.targets)
                 if style.displayed and style.visible:
                     self.summaries[len(self.stack)] = summary
-            if tag not in TAGS:
-                # 本文の総称書体と色は html・body を描画要素に加えずに引き継ぐ。
-                style = parent._replace(displayed=style.displayed, visible=style.visible,
-                                        family=style.family if tag in ("html", "body") else parent.family,
-                                        color=style.color if tag in ("html", "body") else parent.color)
+            if tag in ("html", "body"):
+                # 文字の継承と表示判定を保ち、ルート自身の背景や枠は描かない。
+                style = style._replace(background=parent.background, inline=parent.inline)
+            elif tag not in TAGS:
+                style = parent._replace(displayed=style.displayed, visible=style.visible)
             if style.displayed and (identifier := attributes.get("id")):
                 if identifier not in self.seen_ids:
                     self.seen_ids.add(identifier)
@@ -1297,7 +1298,9 @@ class Document(HTMLParser):
                 and not self.templates and data.strip(" \t\n\r\f")):
             self.handle_starttag("body", [])
         if self.in_title and not self.raw and not self.embedded and not self.templates:
-            self.title_parts.append(data)
+            if self.collect_title:
+                self.title_parts.append(data)
+            return
         if self.raw == "style":
             if self.https:
                 check_resource(data, css=True)
@@ -1308,7 +1311,13 @@ class Document(HTMLParser):
         elif self.embedded:
             if self.svg_text and not self.raw:
                 self.add_text(data)
-        elif self.raw is None and self.content_tags and not self.templates:
+        elif self.raw is None and not self.templates:
+            if not self.content_tags:
+                if self.https or self.before_body or self.positions.get("frameset"):
+                    return
+                if self.current is None and data.isspace():
+                    return
+            # 裸テキストも同じ文字列に流し込み、インライン要素との間の空白を保つ。
             if self.cdata_elem == "textarea":
                 data = unescape(data)
             if self.ignored and not data.isspace():

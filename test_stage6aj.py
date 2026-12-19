@@ -47,7 +47,7 @@ class TreeTests(unittest.TestCase):
     def test_body_content(self):
         self.colors(b"""<head></head>text<meta><p>A</p><style>
             body>meta+p {color:red} body>style+div {color:blue}
-            </style><div>B</div>""", [RED, BLUE])
+            </style><div>B</div>""", ["#000000", RED, BLUE])
         self.colors(b"""<body id=b><meta><p>A</p><style>
             head+body#b>meta+p {color:red}</style>""", [RED])
         self.colors(b"""<style>body p{display:none}</style>
