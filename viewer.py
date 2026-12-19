@@ -51,6 +51,8 @@ def read_link(root_fd, directory, href):
 
 
 class Viewer:
+    find_query = None
+
     def __init__(self, root):
         self.root = root
         root.title("Kagami")
@@ -100,6 +102,24 @@ class Viewer:
         self.entry.bind("<Return>", self.submit)
         self.go = ttk.Button(address, text="HTTPSで開く", command=self.submit)
         self.go.pack(side="right")
+        ttk.Button(bar, text="検索", width=5, command=self.start_find).pack(side="left")
+        search = self.find_bar = ttk.Frame(root, padding=(6, 0, 6, 4))
+        ttk.Label(search, text="ページ内検索").pack(side="left")
+        self.find_query = tk.StringVar(root)
+        self.find_entry = ttk.Entry(search, textvariable=self.find_query, width=8)
+        self.find_entry.pack(side="left", fill="x", expand=True)
+        self.find_status = ttk.Label(search, width=18)
+        self.find_status.pack(side="right")
+        for label, step in (("次", 1), ("前", -1)):
+            ttk.Button(search, text=label, width=3,
+                       command=lambda d=step: self.find(d)).pack(side="left")
+        ttk.Button(search, text="終了", width=4, command=self.end_find).pack(side="left")
+        root.bind("<Control-f>", self.start_find)
+        self.find_entry.bind("<Return>", lambda e: self.find(1))
+        self.find_entry.bind("<Shift-Return>", lambda e: self.find(-1))
+        self.find_entry.bind("<Escape>", lambda e: self.end_find())
+        self.matches = None
+        self.find_query.trace_add("write", self.clear_matches)
         self.message = ttk.Label(root, foreground="#992222", padding=6)
         scroll = ttk.Scrollbar(root)
         scroll.pack(side="right", fill="y")
@@ -379,6 +399,48 @@ class Viewer:
     def submit(self, event=None):
         self.navigate(self.address.get())
 
+    def start_find(self, event=None):
+        self.find_bar.pack(before=self.canvas, fill="x")
+        self.find_entry.focus_set()
+        self.find_entry.selection_range(0, "end")
+
+    def clear_matches(self, *_):
+        self.matches = None
+        self.canvas.delete("match")
+        self.find_status.configure(text="")
+
+    def end_find(self):
+        if self.find_query is not None:
+            self.find_query.set("")
+            self.find_bar.pack_forget()
+
+    def find(self, step):
+        query = self.find_query.get()
+        if self.matches is None:
+            self.matches = []
+            if query and self.data is not None:
+                for row in self.rows:
+                    start = 0
+                    while (index := row["text"].find(query, start)) != -1:
+                        self.matches.append((row, index))
+                        start = index + len(query)
+            self.match_index = 0 if step > 0 else len(self.matches) - 1
+        elif self.matches:
+            self.match_index = (self.match_index + step) % len(self.matches)
+        if not self.matches:
+            self.find_status.configure(text="0件")
+            return
+        self.find_status.configure(text=f"{len(self.matches)}件中{self.match_index + 1}件目")
+        row, index = self.matches[self.match_index]
+        size = row["size"]
+        x, y = row["x"] + index * size, row["y"]
+        self.canvas.delete("match")
+        highlight = self.canvas.create_rectangle(
+            x, y, x + len(query) * size, y + size * 5 // 4,
+            fill="#ffe680", outline="", tags="match")
+        self.canvas.tag_raise(highlight, "paper")
+        self.canvas.yview_moveto(y / max(1, self.height))
+
     def remember(self):
         self.history.append((self.url, self.data, self.fragment, self.canvas.yview()[0]))
         self.back_button.state(["!disabled"])
@@ -399,6 +461,7 @@ class Viewer:
                 self.reflow()
                 if self.data is None:
                     return
+        self.end_find()
         self.fragment = fragment
         if self.url:
             self.address.set(self.url + fragment)
@@ -495,6 +558,7 @@ class Viewer:
         self.links.clear()
         self.canvas_links.clear()
         self.data = None
+        self.end_find()
         self.rows = []
         self.canvas.delete("all")
         self.canvas.configure(scrollregion=(0, 0, 0, 0))
@@ -520,6 +584,7 @@ class Viewer:
         except ViewerError as exc:
             self.error(str(exc), disable=str(exc) == DISABLED)
             return
+        self.end_find()
         self.reload_button.state(["!disabled"])
         if self.page is None and self.wasm_page is None:
             self.message.pack_forget()
@@ -553,7 +618,7 @@ class Viewer:
         canvas = self.canvas
         canvas.delete("all")
         self.canvas_links.clear()
-        canvas.create_rectangle(0, 0, self.width, height, fill="white", outline="")
+        canvas.create_rectangle(0, 0, self.width, height, fill="white", outline="", tags="paper")
         for row in self.rows:
             size = row["size"]
             for i, char in enumerate(row["text"]):
