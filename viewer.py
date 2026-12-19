@@ -50,6 +50,18 @@ def read_link(root_fd, directory, href):
         return os.read(fd, MAX_BYTES + 1), parts
 
 
+def document_text(rows):
+    # 表のセルと罫線も描画位置順に戻し、同じ行の装飾の境目はつなぐ。
+    parts = []
+    last_y = None
+    for row in sorted(rows, key=lambda r: (r["y"], r["x"])):
+        if last_y is not None and last_y != row["y"]:
+            parts.append("\n")
+        parts.append(row["text"])
+        last_y = row["y"]
+    return "".join(parts)
+
+
 class Viewer:
     find_query = None
 
@@ -105,6 +117,9 @@ class Viewer:
         self.go = ttk.Button(address, text="HTTPSで開く", command=self.submit)
         self.go.pack(side="right")
         ttk.Button(bar, text="検索", width=5, command=self.start_find).pack(side="left")
+        ttk.Button(bar, text="本文をコピー", command=self.copy_document).pack(side="left")
+        root.bind("<F8>", self.copy_document)
+        self.copy_status = ttk.Label(root)
         search = self.find_bar = ttk.Frame(root, padding=(6, 0, 6, 4))
         ttk.Label(search, text="ページ内検索").pack(side="left")
         self.find_query = tk.StringVar(root)
@@ -309,6 +324,7 @@ class Viewer:
         self.webmcp_status.configure(text="拒否しました。操作は呼び出していません")
 
     def reset_page(self):
+        self.copy_status.pack_forget()
         self.clear_wasm()
         self.reset_webmcp()
         self.wasm_page = None
@@ -455,6 +471,20 @@ class Viewer:
         ttk.Button(dialog, text="閉じる", command=dialog.destroy).pack(side="right")
         dialog.grab_set()
         return "break"
+
+    def copy_document(self, event=None):
+        self.copy_status.pack(before=self.canvas, fill="x")
+        text = document_text(self.rows)
+        if not text:
+            self.copy_status.configure(text="本文がありません")
+            return
+        try:
+            self.root.clipboard_clear()
+            self.root.clipboard_append(text)
+        except tk.TclError:
+            self.copy_status.configure(text="コピーできませんでした")
+        else:
+            self.copy_status.configure(text="コピーしました")
 
     def start_find(self, event=None):
         self.find_bar.pack(before=self.canvas, fill="x")
