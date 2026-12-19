@@ -77,7 +77,7 @@ class Viewer:
         root.bind("<F6>", lambda event: self.show_list("見出し"))
         root.bind("<F7>", lambda event: self.show_list("リンク"))
         self.fragment = ""
-        self.history = deque(maxlen=32)
+        self.init_history()
         self.links = []
         self.canvas_links = {}
         root.bind("<Destroy>", self.destroy, add="+")
@@ -91,7 +91,11 @@ class Viewer:
                             value=scale, command=self.reflow).pack(side="left", padx=6)
         self.back_button = ttk.Button(bar, text="戻る", width=5, command=self.back)
         self.back_button.pack(side="left")
-        self.back_button.state(["disabled"])
+        self.forward_button = ttk.Button(bar, text="進む", width=5, command=self.forward)
+        self.forward_button.pack(side="left")
+        self.update_history_buttons()
+        ttk.Button(bar, text="履歴", width=5,
+                   command=lambda: self.show_list("履歴")).pack(side="left")
         self.reload_button = ttk.Button(bar, text="再読込", width=6, command=self.reload)
         self.reload_button.pack(side="left")
         self.reload_button.state(["disabled"])
@@ -395,9 +399,8 @@ class Viewer:
         self.fragment = ""
         self.selected = path
         self.url = None
-        self.history.clear()
+        self.clear_history()
         self.address.set("")
-        self.back_button.state(["disabled"])
         path = Path(path)
         self.directory = []
 
@@ -418,6 +421,15 @@ class Viewer:
         self.navigate(self.address.get())
 
     def list_entries(self, kind):
+        if kind == "履歴":
+            entries = []
+            for index, (url, _, fragment, _) in enumerate(self.timeline()):
+                if url is None:
+                    name = Path(self.selected).name if self.selected else self.local_link[1].split("#")[0]
+                    url = "ローカル " + name
+                marker = "（現在）" if self.data is not None and index == len(self.history) else ""
+                entries.append((f"{index + 1} {marker}{url}{fragment}", index))
+            return entries
         if not self.rows:
             return []
         if kind == "見出し":
@@ -451,7 +463,10 @@ class Viewer:
             box.pack(fill="both", expand=True)
             for label, _ in entries:
                 box.insert("end", " ".join(label.split()))
-            box.selection_set(0)
+            initial = len(self.history) if kind == "履歴" and self.data is not None else 0
+            box.selection_set(initial)
+            box.activate(initial)
+            box.see(initial)
             box.focus_set()
 
             def select(event=None):
@@ -459,7 +474,9 @@ class Viewer:
                 if selection:
                     dialog.destroy()
                     # 背後の文書が再配置されたら古い座標を使わない。
-                    if self.rows is rows:
+                    if kind == "履歴":
+                        self.move_history(entries[selection[0]][1])
+                    elif self.rows is rows:
                         self.end_find()
                         self.canvas.yview_moveto(entries[selection[0]][1] / max(1, self.height))
 
@@ -528,9 +545,31 @@ class Viewer:
         self.canvas.tag_raise(highlight, "paper")
         self.canvas.yview_moveto(y / max(1, self.height))
 
+    def init_history(self):
+        # 現在の文書を含めて32件。履歴移動では前後の配分だけが変わる。
+        self.history = deque(maxlen=31)
+        self.future = []
+
+    def update_history_buttons(self):
+        self.back_button.state(["!disabled" if self.history else "disabled"])
+        self.forward_button.state(["!disabled" if self.future else "disabled"])
+
+    def clear_history(self):
+        self.history.clear()
+        self.future.clear()
+        self.update_history_buttons()
+
+    def snapshot(self):
+        return self.url, self.data, self.fragment, self.canvas.yview()[0]
+
+    def timeline(self):
+        current = [self.snapshot()] if self.data is not None else []
+        return [*self.history, *current, *self.future]
+
     def remember(self):
-        self.history.append((self.url, self.data, self.fragment, self.canvas.yview()[0]))
-        self.back_button.state(["!disabled"])
+        self.history.append(self.snapshot())
+        self.future.clear()
+        self.update_history_buttons()
 
     def jump(self, fragment, *, remember=False):
         try:
@@ -564,9 +603,11 @@ class Viewer:
         self.reset_page()
         if self.url is not None and not reload:
             self.remember()
-        elif self.url is None and self.data is not None:
-            self.history.clear()
-            self.back_button.state(["disabled"])
+        elif self.root_fd is not None:
+            self.clear_history()
+        elif not reload:
+            self.future.clear()
+            self.update_history_buttons()
         self.fragment = ""
         self.close_folder()
         self.url = self.data = None
@@ -587,12 +628,23 @@ class Viewer:
             self.jump(redirect_mark + redirect_name if redirect_mark else mark + name)
 
     def back(self):
-        if not self.history:
+        self.move_history(len(self.history) - 1)
+
+    def forward(self):
+        self.move_history(len(self.history) + int(self.data is not None))
+
+    def move_history(self, index):
+        entries = self.timeline()
+        if not 0 <= index < len(entries):
+            return
+        if self.data is not None and index == len(self.history):
             return
         self.reset_page()
-        self.url, self.data, self.fragment, position = self.history.pop()
-        if not self.history:
-            self.back_button.state(["disabled"])
+        self.history.clear()
+        self.history.extend(entries[:index])
+        self.future = entries[index + 1:]
+        self.update_history_buttons()
+        self.url, self.data, self.fragment, position = entries[index]
         self.address.set(self.url + self.fragment if self.url else "")
         self.reflow()
         self.canvas.yview_moveto(position)
@@ -626,8 +678,7 @@ class Viewer:
             self.message.configure(text=f"リンクを開けません ({reason})")
             self.message.pack(before=self.canvas, fill="x")
             return
-        self.history.clear()
-        self.back_button.state(["disabled"])
+        self.clear_history()
         self.fragment = ""
         self.selected = None
         self.local_link = directory, href
@@ -637,8 +688,7 @@ class Viewer:
 
     def error(self, reason, disable=False):
         if self.root_fd is not None:
-            self.history.clear()
-            self.back_button.state(["disabled"])
+            self.clear_history()
         self.reset_page()
         self.close_folder()
         self.url = None
@@ -653,7 +703,7 @@ class Viewer:
         self.message.configure(text=reason)
         self.message.pack(before=self.canvas, fill="x")
         if disable:
-            self.history.clear()
+            self.clear_history()
             for widget in (self.open_button, self.entry, self.go, self.back_button):
                 widget.state(["disabled"])
 

@@ -1,6 +1,5 @@
 import tempfile
 import unittest
-from collections import deque
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -18,14 +17,14 @@ class FragmentTests(unittest.TestCase):
     def setUp(self):
         # Tk の描画先だけを置き換え、リンクの解決と配置は実際に行う。
         view = self.view = Viewer.__new__(Viewer)
-        view.history = deque(maxlen=32)
+        view.init_history()
         view.links, view.controls = [], []
         view.canvas_links, view.anchors = {}, {}
         view.width = 320
         view.data = view.url = view.root_fd = None
         view.page = view.wasm_page = view.webmcp_page = None
         for name in ("root", "canvas", "address", "message", "go", "zoom",
-                     "back_button", "reload_button", "reset_page"):
+                     "back_button", "forward_button", "reload_button", "reset_page"):
             setattr(view, name, Mock())
         view.go.instate.return_value = False
         view.zoom.get.return_value = 100

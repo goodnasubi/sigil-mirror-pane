@@ -1,7 +1,6 @@
 import tempfile
 import tkinter as tk
 import unittest
-from collections import deque
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -15,14 +14,14 @@ PAGE = (b'<p>Hit</p><p><a href="#a">hit</a>hit</p><p id="a"><img alt="hit"></p>'
 class FindTests(unittest.TestCase):
     def setUp(self):
         v = self.view = Viewer.__new__(Viewer)
-        v.history = deque(maxlen=32)
+        v.init_history()
         v.links, v.controls = [], []
         v.canvas_links, v.anchors = {}, {}
         v.width = 320
         v.data = v.url = v.root_fd = None
         v.page = v.wasm_page = v.webmcp_page = None
         for name in ("root", "canvas", "address", "message", "go", "zoom",
-                     "back_button", "reload_button", "reset_page", "find_bar", "find_status"):
+                     "back_button", "forward_button", "reload_button", "reset_page", "find_bar", "find_status"):
             setattr(v, name, Mock())
         v.go.instate.return_value = False
         v.zoom.get.return_value = 100
