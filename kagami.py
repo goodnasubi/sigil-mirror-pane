@@ -1232,7 +1232,10 @@ def supports_matches(source):
             end = ends[term.end() - 1]
             inner = source[term.end():end].strip()
             if term[1]:
-                result = term[1].lower() == "selector" and len(selectors(inner, strict=True)) == 1
+                name = term[1].lower()
+                if name in ("not", "and", "or") or not re.fullmatch(IDENT, term[1]):
+                    raise ValueError
+                result = name == "selector" and len(selectors(inner, strict=True)) == 1
             elif decl := SUPPORTS_DECL.match(inner):
                 result = supports_declaration(decl[1], inner[decl.end():])
             else:

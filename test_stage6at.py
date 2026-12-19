@@ -13,12 +13,15 @@ class SupportsTests(unittest.TestCase):
                '((color:red) AND (not (display:grid))) or (height:auto)',
                'selector(div > p:is(.a,#b))', 'selector([title=")"])',
                'selector(p:nth-child(2)) and (font-style:italic)',
+               'unknown(x) or (color:red)',
                'font-tech(color-COLRv1) or (visibility:hidden)']
         no = ['(height:auto)', '(display:flex)', '(display:grid)', '(display:bad)',
               '(width:calc(1px))', '(width:-1px)', '(color:unknown)', '(position:fixed)',
               '(unknown:var(--x))', '(color:red) and (height:auto)',
               'selector(:has(p))', 'selector(p::before)', 'selector(a:hover)',
               'selector(:is(p,:has(a)))', 'selector(a,b)', 'font-format(woff2)',
+              '2(x) or (color:red)', '-(x) or (color:red)', 'not(color:red) or (display:block)',
+              'and(x) or (color:red)', 'or(x) or (color:red)', '(color:red) or AND(x)',
               'not (bad)', 'not (width:)', '(color:red) or garbage',
               '(color:red) or (color:red) and (color:red)', '(color:red) trailing',
               'not (height:auto) and (color:red)', '(color:red; width:1px)', '']
