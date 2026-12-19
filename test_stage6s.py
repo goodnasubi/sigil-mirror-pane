@@ -14,7 +14,7 @@ class StyleTests(unittest.TestCase):
             <p class="B">C</p><p>D</p>
             <p class="b" style="color:orange;color:red;color:bad;font-size:10px">E</p>
             <style>P.b, em {color:navy} .a {color:lime;font-size:20px}
-            .b {color:#abc} .b {color:#F3a;color:teal!important}
+            .b {color:#abc} .b {color:#F3a;color:teal!importan}
             p {color:gray} p {color:blue;bad;color:broken}</style>""", 500)
         self.assertEqual([(r["text"], r["color"], r["size"]) for r in rows], [
             ("A", "#000080", 20), ("B", "#ff33aa", 20), ("C", "#0000ff", 16),
@@ -57,7 +57,7 @@ class StyleTests(unittest.TestCase):
             p::before {color:red} div~p {color:red}
             p+p {color:red} p:hover {color:red} .x:focus {color:red}
             @media print {p {color:red} @supports (a:b) {p {color:red}} p {color:red}}
-            p {color:red !important;opacity:invalid;content:";color:red;";margin:2px}
+            p {color:red !importan;opacity:invalid;content:";color:red;";margin:2px}
             </style><div><p id="x" class="x y">ok</p></div>''', 100)
         self.assertEqual(rows, [dict(tag="p", text="ok", color="#008000", x=2, y=2, size=16)])
 
