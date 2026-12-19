@@ -1431,13 +1431,13 @@ class Viewer:
                 link = row["links"][i] if "links" in row else None
                 code = "code" in row and row["code"][i]
                 face = (self.code_family if code and self.code_family else HOST[2], -size)
-                if row.get("bold") or (code and not self.code_family and "background" in row):
+                if row.get("bold", code and not self.code_family and "background" in row):
                     face += ("bold",)
                 if row.get("italic"):
                     face += ("italic",)
                 if row.get("strike"):
                     face += ("overstrike",)
-                if link is not None:
+                if link is not None and row.get("link_decoration", True):
                     face += ("underline",)
                 item = canvas.create_text(row["x"] + i * size, draw_y(row), anchor="nw",
                                           text=char, fill=row["color"], font=face)
