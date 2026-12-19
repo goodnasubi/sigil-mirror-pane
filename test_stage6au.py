@@ -64,7 +64,7 @@ class CalculationTests(unittest.TestCase):
                 self.assertFalse(supports_matches(f"(width:{expr})"))
                 css = f"width:32px;width:{expr};color:red"
                 self.assertEqual(declarations(css), {"width": (32, False), "color": "#ff0000"})
-        self.assertFalse(supports_matches("(height:calc(1px))"))
+        self.assertFalse(supports_matches("(height:calc(1))"))
         self.assertFalse(supports_matches("(letter-spacing:calc(10%))"))
         rows = layout(b"<style>p{width:calc((2px;color:red}div{color:blue}</style><p>a</p><div>b", 160)
         self.assertEqual([r["color"] for r in rows], ["#ff0000", "#0000ff"])

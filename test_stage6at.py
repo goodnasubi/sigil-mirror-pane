@@ -9,15 +9,15 @@ from viewer import document_text, find_matches
 class SupportsTests(unittest.TestCase):
     def test_conditions(self):
         yes = ['(width:calc(1px))', '(color:var(--ink))', '(COLOR: Red)', '(width:2rem)', '(margin:1px 0)', '(opacity:50%)',
-               '(display:block)', '(display:none)', '(--ink: red)', 'not (height:1px)',
+               '(display:block)', '(display:none)', '(--ink: red)', 'not (height:none)',
                '((color:red) AND (not (display:grid))) or (height:auto)',
                'selector(div > p:is(.a,#b))', 'selector([title=")"])',
                'selector(p:nth-child(2)) and (font-style:italic)',
                'unknown(x) or (color:red)',
                'font-tech(color-COLRv1) or (visibility:hidden)']
-        no = ['(height:auto)', '(display:flex)', '(display:grid)', '(display:bad)',
+        no = ['(height:none)', '(display:flex)', '(display:grid)', '(display:bad)',
               '(width:-1px)', '(color:unknown)', '(position:fixed)',
-              '(unknown:var(--x))', '(color:red) and (height:auto)',
+              '(unknown:var(--x))', '(color:red) and (height:none)',
               'selector(:has(p))', 'selector(p::first-line)', 'selector(a:hover)',
               'selector(:is(p,:has(a)))', 'selector(a,b)', 'font-format(woff2)',
               '2(x) or (color:red)', '-(x) or (color:red)', 'not(color:red) or (display:block)',
