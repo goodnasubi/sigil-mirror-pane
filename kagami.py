@@ -1220,7 +1220,7 @@ class Document(HTMLParser):
         table = self.buffered_table
         self.buffered_table = None
         level = len(self.stack)
-        self.replay_events(table.before)
+        self.replay_events(table.before, level)
         while len(self.stack) > level:
             self.pop_element()
         self.start_element("table", table.attrs, None, replay=True)
@@ -1228,16 +1228,16 @@ class Document(HTMLParser):
         if closed:
             self.handle_endtag("table")
 
-    def replay_events(self, events):
+    def replay_events(self, events, min_level=0):
         for event, tag, value in events:
             if event == "start":
                 self.start_element(tag, *value)
             elif event == "end":
-                self.handle_endtag(tag)
+                self.handle_endtag(tag, min_level)
             else:
                 self.text_data(*value)
 
-    def handle_endtag(self, tag):
+    def handle_endtag(self, tag, min_level=0):
         if self.buffered_table:
             if self.buffered_table.append("end", tag):
                 self.flush_table(True)
@@ -1263,7 +1263,9 @@ class Document(HTMLParser):
             if tag == "table":
                 self.ignored -= 1
         elif tag in self.positions and not self.templates:
-            self.close_element(tag)
+            # 表前へ移した終了タグは、再生中に開いた要素だけを閉じる。
+            if self.last(tag) >= min_level:
+                self.close_element(tag)
         elif tag == self.raw:
             self.raw = None
 

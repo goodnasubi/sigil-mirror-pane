@@ -25,6 +25,21 @@ class TreeTests(unittest.TestCase):
                 for row in rows:
                     self.assertEqual((row["family"], row["size"]), ("serif", 20*k))
 
+    def test_table_end_tags_preserve_outer_elements(self):
+        div = (b'<style>div{color:red}</style><div><table>X</div>'
+               b'<tr><td>C</td></tr></table><p>F</p>')
+        anchor = (b'<a href="#x"><table>X</a><tr><td>C</td></tr></table><p>F</p>')
+        for k in (1, 2):
+            rows = layout(div, 480*k, 100*k)
+            self.assertEqual(document_text(rows), "X\nC\nF")
+            self.assertEqual([r["color"] for r in rows], ["#ff0000"] * 3)
+
+            links = []
+            rows = layout(anchor, 480*k, 100*k, links=links)
+            self.assertEqual(document_text(rows), "X\nC\nF")
+            self.assertEqual(links, ["#x"])
+            self.assertEqual([r.get("links") for r in rows], [[0]] * 3)
+
     def test_exclusions(self):
         page = (b'<head><title>X</title><style>.off{display:none}</style></head>'
                 b'<table>X1<div hidden>X</div><span class=off>X</span>'
