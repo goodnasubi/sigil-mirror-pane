@@ -500,8 +500,8 @@ def css_color(value):
 
 
 MATH_OPEN = re.compile(r"(?<![\w-])(?:calc|min|max|clamp)\(", re.I)
-MATH_NUMBER = re.compile(r"([+-]?(?:[0-9]*\.[0-9]+|[0-9]+))(px|pt|rem|em|%)?")
-Relative = namedtuple("Relative", "source")
+MATH_NUMBER = re.compile(r"([+-]?(?:[0-9]*\.[0-9]+|[0-9]+))(px|pt|rem|em|%|cq(?:min|max|[whib]))?")
+Relative = namedtuple("Relative", "source cq", defaults=(None,))
 
 
 def common_math_type(left, right):
@@ -515,9 +515,10 @@ def common_math_type(left, right):
 class Calculation:
     """値と長さかどうかを対で返す。同じ優先度の演算は反復で処理する。"""
 
-    def __init__(self, source, basis):
+    def __init__(self, source, basis, cq=None):
         self.source = source
         self.basis = basis
+        self.cq = cq
         self.pos = 0
 
     def peek(self):
@@ -540,6 +541,13 @@ class Calculation:
                 return float(number) / (100 if unit else 1), False
             if unit == "%":
                 return float(number) * (self.basis / 100), True
+            if unit and unit.startswith("cq"):
+                if self.cq is None:
+                    return None, True
+                w, h = self.cq
+                base = (w if unit in ("cqw", "cqi") else h if unit in ("cqh", "cqb")
+                        else min(w, h) if unit == "cqmin" else max(w, h))
+                return float(number) * (base / 100), True
             factor = {None: 1, "px": 1, "pt": 96 / 72, "em": 16, "rem": 16}[unit]
             return float(number) * factor, bool(unit)
         if depth >= MAX_VAR_DEPTH:
@@ -613,10 +621,10 @@ class Calculation:
 
 
 @lru_cache(maxsize=128)
-def calculate(source, basis=16):
+def calculate(source, basis=16, cq=None):
     if len(source) > MAX_VAR_LENGTH or not MATH_OPEN.match(source):
         return None
-    parser = Calculation(source, basis)
+    parser = Calculation(source, basis, cq)
     try:
         value, length = parser.atom(0)
         if not parser.peek() and (value is None or math.isfinite(value)):
@@ -625,8 +633,8 @@ def calculate(source, basis=16):
         return None
 
 
-def relative_px(value, basis):
-    result = calculate(value.source, basis)
+def relative_px(value, basis, cq=None):
+    result = calculate(value.source, basis, value.cq if cq is None else cq)
     return result[0] if result else 0
 
 
@@ -657,15 +665,20 @@ def box_value(kind, word):
         result = calculate(word)
         if result and result[1] is not False:
             if result[0] is None:
-                return 0 if kind != "width" or "%" not in word else None
+                if "var(" in word:
+                    return 0 if kind != "width" or "%" not in word else None
+                return Relative(word) if kind != "width" or "%" not in word else None
             if "%" in word:
                 return Relative(word) if kind in ("margin", "padding") else None
             return round(max(0, min(result[0], 8 if kind == "width" else 32)))
         return None
     if word == "0":
         return 0
-    if re.fullmatch(r"(?:[0-9]+|[0-9]*\.[0-9]+)px", word):
-        return round(min(float(word[:-2]), 8 if kind == "width" else 32))
+    if match := re.fullmatch(r"([0-9]+|[0-9]*\.[0-9]+)(px|cq(?:min|max|[whib]))", word):
+        if match[2] == "px":
+            return round(min(float(match[1]), 8 if kind == "width" else 32))
+        if math.isfinite(float(match[1])):
+            return Relative(f"calc({word})")
 
 
 def box_px(value, basis):
@@ -710,20 +723,27 @@ def box_declaration(result, match, words):
 Edge = namedtuple("Edge", "margin padding width style color")
 
 
-def box_edges(props, color, parent, opacity):
+def box_edges(props, color, parent, opacity, cq=None):
     if not any(isinstance(key, tuple) for key in props):
         return None
     edges = []
     for side in SIDES:
         style = props.get(("style", side), "none")
         width = props.get(("width", side), 3) if style != "none" else 0
+        if isinstance(width, Relative):
+            width = round(max(0, min(8, relative_px(width, 16, cq))))
         ink = props.get(("color", side), "currentcolor")
         if ink == "currentcolor":
             ink = color
         elif ink != "transparent":
             ink = composite(ink, parent.paper, parent.background, opacity)
-        edges.append(Edge(props.get(("margin", side), 0), props.get(("padding", side), 0),
-                          width, style, ink))
+        margin = props.get(("margin", side), 0)
+        padding = props.get(("padding", side), 0)
+        if isinstance(margin, Relative):
+            margin = margin._replace(cq=cq)
+        if isinstance(padding, Relative):
+            padding = padding._replace(cq=cq)
+        edges.append(Edge(margin, padding, width, style, ink))
     return tuple(edges) if any(e.margin or e.padding or e.width for e in edges) else None
 
 
@@ -998,7 +1018,7 @@ def declarations(source):
     return normal
 
 
-LENGTH = re.compile(r"([+-]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+))(px|em|rem|%)?")
+LENGTH = re.compile(r"([+-]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+))(px|em|rem|%|cq(?:min|max|[whib]))?")
 WIDTH_KEYS = ("width", "min-width", "max-width")
 HEIGHT_KEYS = ("height", "min-height", "max-height")
 SIZE_KEYS = WIDTH_KEYS + HEIGHT_KEYS
@@ -1016,13 +1036,14 @@ def pixels(length, containing, scale, fallback=0):
     return round(number * containing / 100 if percent else number * scale)
 
 
-def height_px(value, basis):
+def height_px(value, basis, cq=None):
     if value is None:
         return None
     if isinstance(value, Relative) or value[1]:
-        if basis is None:
+        if basis is None and ((isinstance(value, tuple) and value[1])
+                              or (isinstance(value, Relative) and "%" in value.source)):
             return None
-        number = relative_px(value, basis) if isinstance(value, Relative) else value[0] * basis / 100
+        number = relative_px(value, basis or 0, cq) if isinstance(value, Relative) else value[0] * basis / 100
     else:
         number = value[0]
     return max(0, min(16384, number))
@@ -1053,15 +1074,20 @@ def parse_value(name, value):
             return result
         number, length = parsed
         if number is None:
-            # @supports の未展開変数は確定した型・単位の制約だけを検査する。
-            if scalar or name == "line-height" or (name == "font-weight" and not length):
-                return {name: None}
-            if length is False:
-                return result
-            if name in SIZE_KEYS or name in ("font-size", "text-indent"):
-                return {name: None}
-            if name in ("letter-spacing", "word-spacing") and "%" not in value:
-                return {name: None}
+            if "var(" in value:
+                # @supports の未展開変数は確定した型・単位の制約だけを検査する。
+                if scalar or name == "line-height" or (name == "font-weight" and not length):
+                    return {name: None}
+                if length is False:
+                    return result
+                if name in SIZE_KEYS or name in ("font-size", "text-indent"):
+                    return {name: None}
+                if name in ("letter-spacing", "word-spacing") and "%" not in value:
+                    return {name: None}
+            elif length:
+                if (name in SIZE_KEYS or name in ("text-indent", "font-size", "line-height")
+                        or (name in ("letter-spacing", "word-spacing") and "%" not in value)):
+                    result[name] = Relative(value)
             return result
         if scalar:
             result[name] = max(0, min(1, number))
@@ -1107,6 +1133,10 @@ def parse_value(name, value):
             number, unit = float(match[1]), match[2]
             if (not unit and number) or (spacing and unit == "%") or (name in SIZE_KEYS and number < 0):
                 return result
+            if unit and unit.startswith("cq"):
+                if math.isfinite(number):
+                    result[name] = Relative(f"calc({value})")
+                return result
             if unit in ("em", "rem"):
                 number *= 16
             # 表示幅の上限 16384px を超える値も有限のまま扱う。
@@ -1123,18 +1153,25 @@ def parse_value(name, value):
     elif name == "line-height":
         if value == "normal":
             result[name] = None
-        elif match := re.fullmatch(r"([0-9]*\.[0-9]+|[0-9]+)(px|%)?", value):
+        elif match := re.fullmatch(r"([0-9]*\.[0-9]+|[0-9]+)(px|%|cq(?:min|max|[whib]))?", value):
             number, unit = match.groups()
             amount = float(number)
             if amount > 0:
-                if unit == "%":
-                    amount /= 100
-                result[name] = (min(amount, 192 if unit == "px" else 4), unit == "px")
+                if unit and unit.startswith("cq"):
+                    if math.isfinite(amount):
+                        result[name] = Relative(f"calc({value})")
+                else:
+                    if unit == "%":
+                        amount /= 100
+                    result[name] = (min(amount, 192 if unit == "px" else 4), unit == "px")
     elif name == "font-size":
         if re.fullmatch(r"[0-9]+px", value):
             digits = value[:-2].lstrip("0")
             if 1 <= len(digits) <= 2 and 8 <= int(digits) <= 48:
                 result[name] = int(digits)
+        elif match := re.fullmatch(r"([0-9]*\.[0-9]+|[0-9]+)(cq(?:min|max|[whib]))", value):
+            if math.isfinite(float(match[1])):
+                result[name] = Relative(f"calc({value})")
     elif name in ("color", "background-color"):
         if name == "background-color" and value == "transparent":
             result[name] = None
@@ -1877,12 +1914,16 @@ class QueryContainer:
     # 祖先のクエリコンテナを親方向へたどる連結。named・sized は名前を持つ・size 型の
     # 最も近い自身または祖先で、名前のないコンテナや inline-size 型を飛ばして探索する。
     # signature は名前・種類・寸法と祖先の並びが等しいコンテナで共有する番号。
-    __slots__ = ("names", "kind", "sizes", "parent", "named", "sized", "lookup", "signature")
+    __slots__ = ("names", "kind", "sizes", "parent", "named", "sized", "lookup", "signature",
+                 "usable_width", "usable_height")
 
     def __init__(self, names, kind, sizes, parent, signature):
         self.names, self.kind, self.sizes, self.parent = names, kind, sizes, parent
         self.named = self if names else parent and parent.named
         self.sized = self if kind == "size" else parent and parent.sized
+        self.usable_width = sizes[0] if sizes[0] is not None else (parent.usable_width if parent is not None else None)
+        self.usable_height = sizes[1] if (kind == "size" and sizes[1] is not None) else (
+            parent.usable_height if parent is not None else None)
         self.signature = signature
         self.lookup = {}
 
@@ -2120,7 +2161,10 @@ class Stylesheet:
 
     def match(self, tag, attributes, parent, position=None):
         if not self.rules:
-            return self.compute(0, attributes, parent, SelectorState())
+            state = SelectorState()
+            state.context = parent.context
+            state.table = parent.table or tag in TABLE_TAGS
+            return self.compute(0, attributes, parent, state)
         if not self.ready:
             self.compile()
         facts = {("*",), ("tag", tag), ("#", attributes.get("id"))}
@@ -2259,20 +2303,27 @@ class Stylesheet:
             self.last_computed[baseline] = matched, variables, computed, props.copy()
         return props, computed
 
+    def container_sizes(self, context):
+        if context is None:
+            return self.width, 0
+        return (self.width if context.usable_width is None else context.usable_width,
+                0 if context.usable_height is None else context.usable_height)
+
     def resolve(self, tag, attributes, parent, states=None, *, push=False, position=None):
         props, state = self.match(tag, attributes, states[-1] if states else SelectorState(), position)
         if push:
             states.append(state)
         kind = props.get("container-type")
         names = props.get("container-name", frozenset())
-        style = self.style(tag, attributes, parent, props)
-        if self.queried and kind in ("size", "inline-size"):
+        cq = self.container_sizes(state.context)
+        style = self.style(tag, attributes, parent, props, cq)
+        if kind in ("size", "inline-size"):
             # 祖先と自身の様式は確定済み。子孫の照合前に寸法を1回だけ求める。
-            state.context = self.container(names, kind, self.measure(tag, kind, style, parent, props, state),
+            state.context = self.container(names, kind, self.measure(tag, kind, style, parent, props, state, cq),
                                            state.context)
         return style
 
-    def measure(self, tag, kind, style, parent, props, state):
+    def measure(self, tag, kind, style, parent, props, state, cq=None):
         # 既存の配置と同じ枠の幅計算（place）をたどり、内容の幅を求める。
         # 表の内部・行内要素・非表示の要素は寸法が定まらない（条件は一致しない）。
         if (not style.displayed or state.table or tag in TABLE_TAGS
@@ -2292,7 +2343,7 @@ class Stylesheet:
             # 寸法の封じ込め: 内容によらず、指定がなければ高さ0として判定する。
             preferred = low = high = None
             if len(style.boxes) > style.container:
-                preferred, low, high = (height_px(props.get(key), parent.definite) for key in HEIGHT_KEYS)
+                preferred, low, high = (height_px(props.get(key), parent.definite, cq) for key in HEIGHT_KEYS)
             height = preferred or 0
             if high is not None:
                 height = min(height, high)
@@ -2300,13 +2351,18 @@ class Stylesheet:
         return width / scale, height
 
     @staticmethod
-    def style(tag, attributes, parent, props):
+    def style(tag, attributes, parent, props, cq=None):
         if tag == "mark":
             props.setdefault("background-color", "#ffff00")
         elif tag in ("code", "pre", "kbd", "samp", "var"):
             props.setdefault("font-family", "monospace")
         if isinstance(props.get("font-size"), Relative):
-            props["font-size"] = round(max(8, min(48, relative_px(props["font-size"], parent.size or 16))))
+            props["font-size"] = round(max(8, min(48, relative_px(props["font-size"], parent.size or 16, cq))))
+        for key in ("letter-spacing", "word-spacing"):
+            if isinstance(props.get(key), Relative):
+                props[key] = max(-1638400, min(1638400, relative_px(props[key], 16, cq)))
+        if isinstance(props.get("line-height"), Relative):
+            props["line-height"] = props["line-height"]._replace(cq=cq)
         reduced = "font-size" not in props and (parent.reduced or tag in ("small", "sub", "sup"))
         script = -1 if tag == "sup" else 1 if tag == "sub" else parent.script
         display = props.get("display", "none" if "hidden" in attributes else "inline")
@@ -2320,7 +2376,7 @@ class Stylesheet:
         paper = background or parent.paper
         if background:
             background = composite(background, parent.paper, parent.background, opacity)
-        edges = box_edges(props, color, parent, opacity)
+        edges = box_edges(props, color, parent, opacity, cq)
         if edges and not visible:
             # 子が visible に戻っても、親の枠は幅だけを残す。
             edges = tuple(edge._replace(color="transparent") for edge in edges)
@@ -2330,11 +2386,15 @@ class Stylesheet:
             container = len(boxes)
             if tag in ("html", "body"):
                 edges = None
-            indent = props.get("text-indent", indent)
+            if isinstance(props.get("text-indent"), Relative):
+                indent = props["text-indent"]._replace(cq=cq)
+            else:
+                indent = props.get("text-indent", indent)
             inline = None
             # 深い入れ子でも各ブロックで走査する枠数は一定以下。
-            limits = tuple(props.get(key) for key in WIDTH_KEYS)
-            heights = tuple(height_px(props.get(key), parent.definite) for key in HEIGHT_KEYS)
+            limits = tuple(v._replace(cq=cq) if isinstance(v, Relative) else v
+                           for v in (props.get(key) for key in WIDTH_KEYS))
+            heights = tuple(height_px(props.get(key), parent.definite, cq) for key in HEIGHT_KEYS)
             definite, low, high = heights
             if definite is not None:
                 definite = max(low or 0, min(definite, high if high is not None else definite))
@@ -2514,7 +2574,7 @@ class Document(PageParser):
         self.generated_left = MAX_BYTES // 4
         self.content_tokens_left = MAX_BYTES
         self.blocks = []
-        self.css = css or Stylesheet()
+        self.css = css or Stylesheet(width, zoom)
         self.collected = Stylesheet(width, zoom) if css is None else None
         self.selector_states = [SelectorState()]
         self.head_state = self.raw_state = None
@@ -2982,7 +3042,8 @@ class Document(PageParser):
             return
         self.generated_left -= len(text)
         block = props.get("display") == "block"
-        style = self.css.style("div" if block else "span", {}, parent, props)
+        style = self.css.style("div" if block else "span", {}, parent, props,
+                               self.css.container_sizes(state.context))
         if block:
             self.current = None
         self.add_text(text, generated=style)

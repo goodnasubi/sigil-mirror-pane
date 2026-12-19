@@ -1454,3 +1454,37 @@ Tk の描画先などを置き換えて検索・コピー・一覧・移動と�
 画面試験（100%・200%での非表示・再表示と検索・全文コピー・見出し一覧・リンク一覧の一致）は
 Tk を模擬に置き換えた状態でだけ通過を確認し、実際の Tk での確認は CI に任せる。
 配置関数の固定試験は手元で通過した。
+
+## 段6ba　CSS のコンテナ相対単位（`cqw` / `cqh` / `cqi` / `cqb` / `cqmin` / `cqmax`）
+
+- 長さ単位 `cqw`・`cqh`・`cqi`・`cqb`・`cqmin`・`cqmax`（英字大小を区別しない）に対応する。
+  要素にとって最も近い祖先クエリコンテナ（`container-type: inline-size` / `size`）の
+  配置確定後の寸法の1%として解決する。書字方向は横書き固定のため `cqi` は `cqw`、
+  `cqb` は `cqh` と一致し、`cqmin`・`cqmax` はインライン・ブロック両寸法の小さい方・大きい方となる。
+  `::before`・`::after` は対象要素自身もコンテナとして参照できる。
+- 範囲の限定とフォールバック: 該当する祖先コンテナがない場合（`inline-size` のみの祖先しかなく
+  `cqh` / `cqb` を使う場合や、行内・表内等でコンテナ寸法が定まらない場合を含む）、
+  `cqw`・`cqi` はビューポート幅（`layout` の `width`）の1%へフォールバックする。
+  配置関数がビューポート高さを持たないため、`cqh`・`cqb` の該当コンテナなしは 0 として解決し、
+  `cqmin`・`cqmax` はそれぞれの小さい方・大きい方とする。
+- 要素自身の宣言（`width: 50cqw` 等）は祖先コンテナで解決し、その要素のコンテナ寸法を1回だけ
+  確定して子孫へ渡すため、単位の解決結果が自身の寸法へ戻って振動することはない。
+- 既存の長さを受け付ける全プロパティ（`width` / `min-width` / `max-width`・`height` / `min-height` /
+  `max-height`・`margin`・`padding`・`border-width` の各辺・`font-size`・`line-height`・
+  `text-indent`・`letter-spacing`・`word-spacing`）に適用し、CSS変数（`var()`）・数式
+  （`calc()` / `min()` / `max()` / `clamp()`、`%` との混在を含む）・カスケード・`!important`・
+  インライン指定・`@media` / `@supports` / `@container` 内でも一貫して解決する。
+  親の高さが未指定（`auto`）でも `height: 50cqh` 等は祖先 `size` コンテナの高さから解決する。
+- `@supports` の宣言判定でも同じ範囲で真偽を一致させる（`opacity`・`font-weight` や未知の単位は偽）。
+  不正な記法（未知の単位、非負制約違反、不正な数式、`@container` 条件内の `cqw` 等）はその宣言・
+  規則だけを無視する。
+- 拡大率100%・200%の両方で追従し、非表示（`display:none` / `visibility:hidden` / `hidden`）と
+  検索・コピー・見出し一覧・リンク一覧の対象の一致、上限・信頼境界は変えていない。
+
+### 実ページの確認（段6ba、agy）
+
+`fetch.fetch` で `https://example.com/` へ直接接続して本文を取得し、`kagami.layout`（幅320px）で
+8行の配置を確認した（`example.com` 自体はコンテナ相対単位未使用）。コンテナ相対単位の動作と
+100%・200%表示・一覧・コピーは `xvfb-run` 下の `test_stage6ba.py`・`test_stage6az.py`・
+`test_stage6at.py`・`test_stage6as.py` で通過を確認し、全量試験は CI に任せる。
+
