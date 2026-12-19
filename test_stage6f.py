@@ -18,7 +18,7 @@ class SectionTests(unittest.TestCase):
                 "</section></article><aside>F</aside></main><footer>G<address>H</address>")
         rows, colors = colored(page, tags)
         self.assertEqual([(r["tag"], r["text"], r["y"], r["color"]) for r in rows],
-                         list(zip(tags, [*"ABCDE", "", *"FGH"], range(0, 180, 20), colors)))
+                         list(zip(tags, [*"ABCDE", "", *"FGH"], [0, 28, 56, 84, 112, 132, 160, 188, 208], colors)))
 
     def test_inline(self):
         tags = "small sub sup mark time abbr cite q kbd samp var ins del s u".split()
@@ -34,7 +34,7 @@ class SectionTests(unittest.TestCase):
         rows = layout(b"<main>A<section/><aside><u/>B<q>C</aside></q>D<hr/>"
                       b"<address>E<q>F<q>G", 320)
         self.assertEqual([r["text"] for r in rows], ["A", "B「C」", "D", "", "E「F「G」」"])
-        self.assertEqual([r["y"] for r in rows], [0, 20, 40, 60, 80])
+        self.assertEqual([r["y"] for r in rows], [0, 28, 56, 76, 96])
 
     def test_wrapping(self):
         rows = layout(b'<article>A<a href="/"><mark>B<sub>C</sub></mark>D</a>', 32, links=[])

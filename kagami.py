@@ -150,8 +150,7 @@ CELLS = ("td", "th")
 TABLE_TAGS = TABLE_PARTS + ("caption",) + CELLS
 ITEMS = ("dt", "dd")
 BODY_TAGS = ("details", "summary", "figure", "figcaption", "dl") + ITEMS
-SECTIONS = ("header", "footer", "main", "nav", "article", "section", "aside", "address")
-SECTIONS += ("dialog", "menu", "search", "hgroup")
+SECTIONS = ("header", "footer", "main", "nav", "article", "section", "aside", "search", "hgroup")
 LISTS = ("ul", "ol", "menu")
 INLINE = ("small", "sub", "sup", "mark", "time", "abbr", "cite", "q",
           "kbd", "samp", "var", "ins", "del", "s", "u")
@@ -161,7 +160,7 @@ MEDIA_VOID = ("embed", "source", "track", "area")
 MEDIA = MEDIA_VOID + ("audio", "video", "iframe", "canvas", "svg", "object", "picture", "map")
 INLINE += FORM_INLINE + MEDIA
 BLOCKS = HEADINGS + ("p", "div", "ul", "ol", "li", "blockquote", "pre") + TABLE_TAGS + BODY_TAGS
-BLOCKS += SECTIONS + ("hr", "form", "fieldset", "legend")
+BLOCKS += SECTIONS + ("address", "dialog", "menu", "hr", "form", "fieldset", "legend")
 TAGS = BLOCKS + INLINE + ("a", "img", "span", "strong", "em", "code")
 MAX_SPAN = 1000
 MAX_TABLE_DEPTH = 8
@@ -546,6 +545,7 @@ class Document(HTMLParser):
         self.detail_count = 0
         self.summaries = {}
         self.text_blocks = []
+        self.sections = [object()]  # 同名の隣接要素も区別する。
         self.positions = {tag: [] for tag in TAGS}
         self.lists = []
         self.selections = []
@@ -693,6 +693,8 @@ class Document(HTMLParser):
                 self.current = None
                 if tag not in TABLE_PARTS:
                     self.text_blocks.append(tag)
+                if tag in SECTIONS:
+                    self.sections.append(object())
             if summary is not None and summary.summary.displayed and summary.summary.visible:
                 self.add_text("")  # 空の summary にも印を置く
             if tag == "hr":
@@ -886,6 +888,8 @@ class Document(HTMLParser):
         if closed in BLOCKS and style.displayed:
             if closed not in TABLE_PARTS:
                 self.text_blocks.pop()
+            if closed in SECTIONS:
+                self.sections.pop()
             self.current = None
         if closed == "select":
             selection = self.selections.pop()
@@ -955,7 +959,7 @@ class Document(HTMLParser):
     def add_block(self, block):
         blocks, quotes, figures = self.containers[-1]
         blocks.append((len(self.positions["blockquote"]) - quotes,
-                       len(self.positions["figure"]) - figures, block))
+                       len(self.positions["figure"]) - figures, self.sections[-1], block))
 
     def add_text(self, data, note=False):
         _, style, pre = self.stack[-1] if self.stack else ("br", DEFAULT_STYLE, False)
@@ -1053,10 +1057,14 @@ class Document(HTMLParser):
 
     def place(self, blocks, left, available, y, out, bold):
         # x と幅の範囲に本文を並べ、次の y を返す。
-        for depth, figures, block in blocks:
+        previous = None
+        for depth, figures, section, block in blocks:
             unit = 16 * self.zoom // 100
             margin = min((depth + figures) * unit, available // 3, max(0, available - unit))
             x, width = left + margin, available - margin
+            # 描画されるブロック間だけに半字分を空ける。入れ子の深さには依存しない。
+            gap = unit // 2 if previous is not None and previous is not section else 0
+            y += gap
             first_run, top = len(out), y
             if isinstance(block, Rule):
                 style = block.style
@@ -1074,7 +1082,11 @@ class Document(HTMLParser):
                     y = self.place_text(("summary", [], True, 0, block), x, width, y, out, bold)
             else:
                 y = self.place_text(block, x, width, y, out, bold)
-            if depth and len(out) > first_run:
+            if len(out) == first_run:
+                y -= gap
+                continue
+            previous = section
+            if depth:
                 # 文字列を増やさず、先頭の描画単位に線の座標だけを載せる。
                 out[first_run].setdefault("quotes", []).append(
                     (left, top, y, min(margin, unit // 8) or 1))
@@ -1131,7 +1143,7 @@ class Document(HTMLParser):
     def measure(self, blocks):
         # セルの内容の自然な幅（折り返さない最長行の幅を標準セル単位に切り上げる）。
         best = 0
-        for depth, figures, block in blocks:
+        for depth, figures, _, block in blocks:
             if isinstance(block, Rule):
                 width = 1
             elif isinstance(block, Table):
