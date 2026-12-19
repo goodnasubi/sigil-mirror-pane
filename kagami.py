@@ -6,6 +6,7 @@ import json
 import math
 import os
 import re
+from html import unescape
 from html.parser import HTMLParser
 from pathlib import Path
 import subprocess
@@ -145,8 +146,10 @@ LISTS = ("ul", "ol", "menu")
 INLINE = ("small", "sub", "sup", "mark", "time", "abbr", "cite", "q",
           "kbd", "samp", "var", "ins", "del", "s", "u")
 INLINE += ("ruby", "rt", "rp", "bdi", "bdo", "data", "meter", "progress")
+FORM_INLINE = ("label", "input", "select", "option", "optgroup", "textarea", "button", "datalist", "output")
+INLINE += FORM_INLINE
 BLOCKS = HEADINGS + ("p", "div", "ul", "ol", "li", "blockquote", "pre") + TABLE_TAGS + BODY_TAGS
-BLOCKS += SECTIONS + ("hr",)
+BLOCKS += SECTIONS + ("hr", "form", "fieldset", "legend")
 TAGS = BLOCKS + INLINE + ("img", "span", "strong", "em", "code")
 MAX_SPAN = 1000
 MAX_TABLE_DEPTH = 8
@@ -254,6 +257,58 @@ def gauge_label(tag, attrs):
     return f"[{value} ({low}〜{high})]"
 
 
+INPUT_TYPES = frozenset("""
+    text search email url tel number date datetime-local month week time range color
+    checkbox radio submit button reset image file password hidden
+""".split())
+
+
+def form_label(tag, attrs):
+    kind = tag
+    if tag in ("input", "button"):
+        kind = (attrs.get("type") or "").strip().lower()
+        if tag == "button":
+            if kind not in ("button", "reset", "submit"):
+                kind = "submit"
+        elif kind not in INPUT_TYPES:
+            kind = "text"
+        if kind == "hidden":
+            return ""
+    fields = [kind]
+    for key in ("id", "name", "list", "placeholder"):
+        if attrs.get(key):
+            fields.append(f"{key}={attrs[key]}")
+    if kind in ("checkbox", "radio"):
+        fields.append("選択中" if "checked" in attrs else "未選択")
+    if kind == "password":
+        fields.append("非表示")
+    elif kind == "image":
+        fields.append(attrs.get("alt") or "送信")
+    elif tag == "input" and kind != "file" and attrs.get("value"):
+        fields.append("value=" + attrs["value"])
+    return "[" + " ".join(fields) + "]"
+
+
+class Selection:
+    """単一選択の印は後続の selected を読み終えてから確定する。"""
+
+    def __init__(self, attrs):
+        self.multiple = "multiple" in attrs
+        self.choice = None
+
+    def mark(self, parts, attrs, disabled):
+        selected = "selected" in attrs
+        if self.multiple:
+            if selected:
+                self.select(parts, len(parts) - 1)
+        elif selected or (self.choice is None and not disabled):
+            self.choice = (parts, len(parts) - 1)
+
+    @staticmethod
+    def select(parts, index):
+        parts[index] = ("[選択中]", *parts[index][1:])
+
+
 class Document(HTMLParser):
     CDATA_CONTENT_ELEMENTS = ("script", "style", "textarea")
 
@@ -273,6 +328,8 @@ class Document(HTMLParser):
         self.positions = {tag: [] for tag in TAGS}
         self.styles = []
         self.lists = []
+        self.selections = []
+        self.disabled_groups = []
         self.containers = [self.blocks]
         self.tables = []
         self.ignored = 0
@@ -326,7 +383,11 @@ class Document(HTMLParser):
             if tag in BLOCKS:
                 while self.positions["rt"] or self.positions["rp"]:
                     self.pop_element()
-            if tag == "li":
+            if tag in ("option", "optgroup"):
+                self.close_element("option", ("select", "datalist"))
+                if tag == "optgroup":
+                    self.close_element("optgroup", ("select", "datalist"))
+            elif tag == "li":
                 self.close_element("li", LISTS)
             elif tag in ("rt", "rp"):
                 self.close_element(max(("rt", "rp"), key=self.last), ("ruby",))
@@ -339,7 +400,7 @@ class Document(HTMLParser):
             parent = self.stack[-1][1] if self.stack else None
             style = len(self.styles)
             self.styles.append((tag, parent))
-            pre = tag == "pre" or bool(self.stack and self.stack[-1][2])
+            pre = tag in ("pre", "textarea") or bool(self.stack and self.stack[-1][2])
             self.positions[tag].append(len(self.stack))
             self.stack.append((tag, style, pre))
             if tag == "img":
@@ -354,7 +415,12 @@ class Document(HTMLParser):
                 self.add_text("─")
                 self.pop_element()
                 return
-            if tag == "q":
+            if tag in FORM_INLINE:
+                self.show_form_part(tag, dict(reversed(attrs)))
+                if tag == "input":
+                    self.pop_element()
+                    return
+            elif tag == "q":
                 self.add_text("「")
             elif tag == "rt":
                 self.add_text("（")
@@ -393,6 +459,31 @@ class Document(HTMLParser):
                 self.targets.append(href)
         elif tag in ("style", "script"):
             self.raw = tag
+
+    def show_form_part(self, tag, attrs):
+        if tag == "label":
+            if attrs.get("for"):
+                self.add_text(f"[for={attrs['for']}]")
+        elif tag == "optgroup":
+            self.disabled_groups.append("disabled" in attrs)
+            self.add_text("[" + (attrs.get("label") or tag) + "]")
+        elif tag == "option":
+            in_select = self.last("select") > self.last("datalist")
+            if in_select and not self.positions["rp"]:
+                self.add_text("[ ]")
+                group = self.last("optgroup") > self.last("select")
+                disabled = "disabled" in attrs or (group and self.disabled_groups[-1])
+                self.selections[-1].mark(self.current, attrs, disabled)
+            else:
+                self.add_text("[候補]")
+            for key in ("label", "value"):
+                if attrs.get(key):
+                    self.add_text(f"[{key}={attrs[key]}]")
+        else:
+            if tag == "select":
+                self.selections.append(Selection(attrs))
+            if label := form_label(tag, attrs):
+                self.add_text(label)
 
     def handle_endtag(self, tag):
         if tag == "template" and self.templates:
@@ -442,8 +533,8 @@ class Document(HTMLParser):
 
     def close(self):
         super().close()
-        # 文末まで閉じられなかった引用とルビも、内側から順に閉じる。
-        while self.positions["q"] or self.positions["rt"]:
+        # 文末まで閉じられなかった引用・ルビ・選択欄も、内側から順に閉じる。
+        while self.positions["q"] or self.positions["rt"] or self.selections:
             self.pop_element()
 
     def pop_element(self):
@@ -457,7 +548,13 @@ class Document(HTMLParser):
             if closed not in TABLE_PARTS:
                 self.text_blocks.pop()
             self.current = None
-        if closed in LISTS:
+        if closed == "select":
+            selection = self.selections.pop()
+            if selection.choice:
+                selection.select(*selection.choice)
+        elif closed == "optgroup":
+            self.disabled_groups.pop()
+        elif closed in LISTS:
             self.lists.pop()
         elif closed in CELLS or closed == "caption":
             self.containers.pop()
@@ -504,6 +601,8 @@ class Document(HTMLParser):
                         if match:
                             self.colors[tag] = match[1]
         elif self.raw is None and self.stack and not self.templates:
+            if self.cdata_elem == "textarea":
+                data = unescape(data)
             if self.ignored and not data.isspace():
                 self.ignored_text = True
             self.add_text(data)

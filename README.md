@@ -626,3 +626,37 @@ URL・フラグメント・履歴は変えず、「戻る」の行き先も変�
 
 `fetch.fetch` で https://www.kernel.org/ と https://deb.debian.org/ に直接接続を試みた。
 どちらも「HTTPS取得に失敗しました」となり、実ページでの表示は未確認。
+
+## 段6l　フォーム部品の読み取り表示
+
+ローカル文書と HTTPS 文書で、欄の種類や初期状態を角括弧内に表示する。
+入力・選択変更・送信はできない。action や formaction へのリンクは作らず、画像も取得しない。
+
+- form・fieldset・legend は独立した区分にし、本文を記述順に置く。
+  label は本文を表示し、入れ子の部品はその位置に置く。離れた部品とは
+  ラベルの `[for=user]` と欄の `id=user` を照合して読める。参照先がなくても表示し、本文の複製はしない。
+- input は `[text id=user name=u placeholder=例 value=鏡]` のように表示する。
+  欄の id・name・list・placeholder は空でないものだけをこの順に添える。
+  重複属性は表示に先頭の値を使う。type は前後の空白と大文字小文字を区別せず、欠落・未知なら text とする。
+  text・search・email・url・tel・number・date・datetime-local・month・week・time・range・color は
+  空でない value を検証や補正なしに表示する。checkbox・radio は同じく value を添え、
+  checked 属性があれば「選択中」、なければ「未選択」とする。
+- hidden は欄ごと省略する。password は値の有無や長さによらず「非表示」とし、file も value を出さない。
+  submit・button・reset は種類と空でない value、image は種類と alt（空なら「送信」）を表示する。
+  button 要素は種類（button・reset・submit、欠落や未知なら submit）に続けて本文を表示する。
+- select は全 option の本文と空でない label・value を表示する。optgroup は label、空なら種類名を置く。
+  選択項目は `[選択中]`、他は `[ ]`。multiple があれば selected 属性のある全項目、
+  なければ最後の selected を選択扱いとする。単一選択で指定がなければ size にかかわらず
+  自身にも所属グループにも disabled がない最初の項目を使い、該当なしなら印を付けない。
+  datalist は id を欄の list と照合でき、select 外の option は `[候補]` とする。
+- textarea は文字参照を戻し、空白と改行を保って初期本文を表示する。output は本文をそのまま使う。
+  要素名による文字色と継承、セル配置・折り返しは従来どおり。段6iの検索は印を含む表示文字が対象。
+  段6jの一覧には見出し・リンク内に表示された文字としてのみ含まれる。
+
+固定試験は `python3 -B -m unittest test_stage6l`。取得全体 10 秒、転送 5 回、本文 64 KiB、
+配置 2 秒、接続先の制限・隔離は変更していない。
+
+### 実ページの確認（段6l、Codex Cloud）
+
+`fetch.fetch` で https://httpbin.org/forms/post への直接接続を試みたが、
+「HTTPS取得に失敗しました」となり、実ページでの表示は未確認。固定試験では模擬 HTTPS 応答を使用した。
