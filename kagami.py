@@ -377,7 +377,7 @@ def unclosed_variables(source):
     return {token.end() - 1 for token in stack if token[0] != "("}
 
 
-def css_parts(source):
+def css_parts(source, *, stylesheet=False):
     broken = unclosed_variables(source)
     # 引用符・関数・入れ子の内部の区切りを、別の規則や宣言として扱わない。
     start = 0
@@ -395,6 +395,10 @@ def css_parts(source):
         elif char in "'\"":
             quote = char
         elif char in "([{" and i not in broken:
+            # 論理疑似クラス内の閉じ忘れで後続規則まで失わない。
+            if (stylesheet and char == "{" and ends and ends[0] == ")"
+                    and re.search(r":(?:is|where|not)\(", source[start:i], re.I)):
+                ends.clear()
             if not ends and char == "{":
                 opening = i
             ends.append({"(": ")", "[": "]", "{": "}"}[char])
@@ -813,9 +817,7 @@ PSEUDO = re.compile(rf":({IDENT})")
 NTH = re.compile(r"([+-]?[0-9]*)n(?:[ \t\r\n\f]*([+-])[ \t\r\n\f]*([0-9]+))?", re.ASCII)
 
 
-def pseudo_selector(source, match):
-    name = css_decode(match[1]).translate(ASCII_LOWER)
-    pos = match.end()
+def pseudo_selector(source, name, pos):
     if name in ("root", "empty"):
         return (name,), pos
     for suffix in ("-child", "-of-type"):
@@ -887,15 +889,78 @@ class Structure:
         return child
 
 
+MAX_LOGICAL_DEPTH = 8
+MAX_LOGICAL_ARGUMENTS = 128
+
+
+class InvalidRule(Exception):
+    """外側が :is / :where でも規則全体を無効にする。"""
+
+
+def logical_arguments(source, opening):
+    # 引用符・エスケープを除いた括弧だけを数える。閉じ忘れがある場合は
+    # 最後の閉じ括弧を外側に割り当て、壊れた引数を個別に検証する。
+    levels = [[]]
+    end = None
+    for token in VALUE_TOKEN.finditer(source, opening + 1):
+        if token[0] == "(" or token[0].lower() == "var(":
+            levels.append([])
+        elif token[0] == ")":
+            end = token.start()
+            commas = levels.pop()
+            if not levels:
+                break
+        elif token[0] == ",":
+            levels[-1].append(token.start())
+    if end is None:
+        raise ValueError
+    if levels:
+        commas = [pos for level in levels for pos in level if pos < end] + commas
+    start = opening + 1
+    args = []
+    for pos in commas:
+        args.append(source[start:pos].lstrip())
+        start = pos + 1
+    args.append(source[start:end].lstrip())
+    return args, end + 1
+
+
+def logical_selector(source, opening, name, depth, budget):
+    if depth >= MAX_LOGICAL_DEPTH:
+        raise InvalidRule
+    args, end = logical_arguments(source, opening)
+    budget[0] -= len(args)
+    if budget[0] < 0:
+        raise InvalidRule
+    choices = set()
+    maximum = (0, 0, 0)
+    for arg in args:
+        try:
+            parsed = selector_list(arg, depth + 1, budget)
+        except ValueError:
+            parsed = []
+        if len(parsed) != 1 or len(parsed[0][1]) != 1:
+            if name == "not":
+                raise InvalidRule
+            continue
+        specificity, chain = parsed[0]
+        choices.add(chain[0][1])
+        if name != "where":
+            maximum = max(maximum, specificity)
+    if not choices:
+        raise InvalidRule
+    return ("logical", name == "not", frozenset(choices)), maximum, end
+
+
 def selectors(source):
     try:
-        return selector_list(source)
-    except ValueError:
+        return selector_list(source, 0, [MAX_LOGICAL_ARGUMENTS])
+    except (ValueError, InvalidRule):
         # 無効な符号位置を含む場合も一覧全体を捨てる。
         return []
 
 
-def selector_list(source):
+def selector_list(source, depth, budget):
     # 属性値内の空白・カンマ・> は区切らない。不正な一覧は規則ごと捨てる。
     result = []
     chain = []
@@ -912,9 +977,16 @@ def selector_list(source):
             pos = match.end()
         while True:
             if match := PSEUDO.match(source, pos):
-                part, pos = pseudo_selector(source, match)
+                name = css_decode(match[1]).translate(ASCII_LOWER)
+                if name in ("not", "is", "where") and source.startswith("(", match.end()):
+                    part, score, pos = logical_selector(source, match.end(), name, depth, budget)
+                    ids += score[0]
+                    qualifiers += score[1]
+                    tags += score[2]
+                else:
+                    part, pos = pseudo_selector(source, name, match.end())
+                    qualifiers += 1
                 parts.add(part)
-                qualifiers += 1
                 continue
             if not (match := QUALIFIER.match(source, pos)):
                 break
@@ -976,7 +1048,7 @@ class Stylesheet:
         self.ready = False
 
     def add(self, source):
-        for selector, block in css_parts(source):
+        for selector, block in css_parts(source, stylesheet=True):
             if block is not None and (values := declarations(block)):
                 for specificity, chain in selectors(selector):
                     self.rules.append((specificity, chain, values))
@@ -1016,15 +1088,28 @@ class Stylesheet:
             self.values[pos] = values
             for name in values:
                 self.properties[name] = self.properties.get(name, 0) | bit
+        # 内側から順に評価し、結果を通常の成分と同じ照合用集合に加える。
+        self.logical = {}
+        self.logical_inputs = set()
+        self.last_inputs = None
         self.index = {}
-        for parts, mask in masks.items():
+
+        def register(parts):
             for part in parts:
+                if part[0] == "logical" and part not in self.logical:
+                    for choice in part[2]:
+                        register(choice)
+                        self.logical_inputs.update(choice)
+                    self.logical[part] = part[2]
                 if part[0] in ("root", "empty", "position"):
                     self.structural = True
                     if part[0] == "position":
                         self.positions.add(part)
                 if part[0] == "test":
                     self.tests.setdefault(part[1], set()).add(part)
+
+        for parts, mask in masks.items():
+            register(parts)
             key = min(parts, key=frequency.get)
             self.index.setdefault(key, []).append((parts, mask))
         self.ready = True
@@ -1069,6 +1154,16 @@ class Stylesheet:
             else:
                 node = parent.node.facts(tag, parent.seen[tag], self.positions, facts)
                 parent.seen[tag] += 1
+        if self.logical:
+            # 引数に関係する成分が同じなら直前の結果を再利用する。
+            inputs = facts & self.logical_inputs
+            if inputs != self.last_inputs:
+                self.last_inputs = inputs
+                self.last_logical = inputs.copy()
+                for part, choices in self.logical.items():
+                    if any(choice <= self.last_logical for choice in choices) != part[1]:
+                        self.last_logical.add(part)
+            facts.update(self.last_logical)
         matched = 0
         for key in facts:
             for parts, mask in self.index.get(key, ()):
