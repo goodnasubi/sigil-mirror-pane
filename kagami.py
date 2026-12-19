@@ -423,8 +423,8 @@ def valid_display(value):
             and len(parts & DISPLAY_OUTSIDE) <= 1 and len(parts & DISPLAY_INSIDE) <= 1)
 
 
-Style = namedtuple("Style", "color size background displayed visible")
-DEFAULT_STYLE = Style("#000000", None, None, True, True)
+Style = namedtuple("Style", "color size background displayed visible reduced script")
+DEFAULT_STYLE = Style("#000000", None, None, True, True, False, 0)
 
 
 def declarations(source):
@@ -496,11 +496,16 @@ class Stylesheet:
                         props[name] = pair[1]
         if inline:
             props.update(declarations(inline))
+        if tag == "mark":
+            props.setdefault("background-color", "#ffff00")
+        reduced = "font-size" not in props and (parent.reduced or tag in ("small", "sub", "sup"))
+        script = -1 if tag == "sup" else 1 if tag == "sub" else parent.script
         display = props.get("display", "none" if "hidden" in attributes else "inline")
         # 透明なセルには親の背景が透ける。背景自体は継承しない。
         return Style(props.get("color", parent.color), props.get("font-size", parent.size),
                      props.get("background-color") or parent.background,
-                     parent.displayed and display != "none", props.get("visibility", parent.visible))
+                     parent.displayed and display != "none", props.get("visibility", parent.visible),
+                     reduced, script)
 
 
 class Disclosure:
@@ -960,15 +965,18 @@ class Document(HTMLParser):
             color = style.color if style.visible else None
             px, background = style.size, style.background
             size = px * self.zoom // 100 if px else default
+            if style.reduced:
+                size = max(8 * self.zoom // 100, size * 3 // 4)
+            shift = style.script * (size // 3)
             for char in data:
                 if pre and char == "\n":
                     space = None
                     previous = None
-                    yield char, None, code, color, emphasis, background, size
+                    yield char, None, code, color, emphasis, background, shift, size
                     continue
                 if not pre and char.isspace():
                     if space is None:
-                        space = (code, color, emphasis, background, size)
+                        space = (code, color, emphasis, background, shift, size)
                     continue
                 if space and previous is not None:
                     yield " ", link if previous[1] == link else None, *space
@@ -976,7 +984,7 @@ class Document(HTMLParser):
                 if identifiers and pending is not None:
                     pending.extend(identifiers)
                     identifiers = ()
-                previous = (char, link, code, color, emphasis, background, size)
+                previous = (char, link, code, color, emphasis, background, shift, size)
                 yield previous
 
     def lines(self, width, zoom):
@@ -1021,26 +1029,28 @@ class Document(HTMLParser):
         first_run = len(out)
         size = (24 if tag in HEADINGS else 16) * self.zoom // 100
         offset = min(indent, max(0, width // size - 1)) * size
-        used = tallest = 0
+        # 通常文字の上端を基準に、上下それぞれに必要な高さを確保する。
+        used = below = above = 0
         indent_x = offset
         if summary and summary.index not in self.marked:
             self.marked.add(summary.index)
             style = summary.summary or summary.style
             marker = ("▼" if summary.opened else "▶") + ("" if summary.summary else "詳細")
-            tallest = (style.size or 16) * self.zoom // 100
+            marker_size = (style.size or 16) * self.zoom // 100
             out.append(dict(tag="summary", text="", decoration=marker, x=x + offset,
-                            preceding_links=summary.preceding_links, y=y, size=tallest,
+                            preceding_links=summary.preceding_links, y=y, size=marker_size,
                             color=style.color, background=style.background))
-            offset += len(marker) * tallest
+            offset += len(marker) * marker_size
+            below = marker_size * 5 // 4
         line = []
         pending = []
         for cell in self.cells(parts, size, pending):
-            if cell[0] == "\n" or (tallest and used + cell[-1] > width - offset):
-                out.extend(runs(tag, line, x + offset, y, bold or label))
-                y += (tallest or cell[-1]) * 5 // 4
+            if cell[0] == "\n" or (below and used + cell[-1] > width - offset):
+                out.extend(runs(tag, line, x + offset, y, above, bold or label))
+                y += above + (below or cell[-1] * 5 // 4)
                 line = []
                 offset = indent_x
-                used = tallest = 0
+                used = below = above = 0
             if cell[0] != "\n":
                 # 空白の圧縮と折り返しが済んだ最初の文字の行を記録する。
                 for identifier in pending:
@@ -1048,10 +1058,12 @@ class Document(HTMLParser):
                 pending.clear()
                 line.append(cell)
                 used += cell[-1]
-                tallest = max(tallest, cell[-1])
+                shift, font_size = cell[-2:]
+                above = max(above, -shift)
+                below = max(below, shift + font_size * 5 // 4)
         if line:
-            out.extend(runs(tag, line, x + offset, y, bold or label))
-        y += tallest * 5 // 4
+            out.extend(runs(tag, line, x + offset, y, above, bold or label))
+        y += above + below
         if summary:
             for row in out[first_run:]:
                 row["detail"] = summary.index
@@ -1144,17 +1156,22 @@ class Document(HTMLParser):
         return y
 
 
-def runs(tag, line, x, y, bold=False):
+def runs(tag, line, x, y, above, bold=False):
     # 折り返し位置を決めてから、同じ行を書式ごとの描画単位に分ける。
     start = 0
     while start < len(line):
-        color, emphasis, background, size = line[start][3:]
+        color, emphasis, background, shift, size = line[start][3:]
         end = start + 1
         while end < len(line) and line[end][3:] == line[start][3:]:
             end += 1
         text, links, codes, *_ = zip(*line[start:end])
         row = dict(tag=tag, text="".join(text), x=x, y=y,
                    size=size, color=color)
+        # y はコピー・選択用の行頭。描画位置だけを上下にずらす。
+        if above + shift:
+            row["dy"] = above + shift
+        if start and line[start - 1][3] is not None:
+            row["continued"] = True
         x += len(text) * size
         # 書体だけの境目では検索対象の文字列を分割しない。
         if any(codes):

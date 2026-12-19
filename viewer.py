@@ -72,6 +72,38 @@ def display_lines(rows):
         yield y, runs, "".join(r["text"] for r in runs)
 
 
+def draw_y(row):
+    return row["y"] + row.get("dy", 0)
+
+
+def find_matches(rows, query):
+    if not query:
+        return
+    # 同じ表示行で連続する書式だけをつなぐ。セル境界や非表示部分は越えない。
+    end = 0
+    while end < len(rows):
+        start = end
+        end += 1
+        while end < len(rows) and rows[end].get("continued"):
+            end += 1
+        text = "".join(row["text"] for row in rows[start:end])
+        offset = pos = 0
+        while (pos := text.find(query, pos)) >= 0:
+            stop = pos + len(query)
+            spans = []
+            while offset < stop:
+                row = rows[start]
+                limit = offset + len(row["text"])
+                if limit > pos:
+                    spans.append((row, max(pos - offset, 0), min(stop, limit) - offset))
+                if limit >= stop:
+                    break
+                offset = limit
+                start += 1
+            yield spans
+            pos = stop
+
+
 def document_text(rows):
     return "\n".join(text for _, _, text in display_lines(rows))
 
@@ -97,9 +129,9 @@ class BodySelection:
                 size = row["size"]
                 for i, item in enumerate(items[id(row)]):
                     x = row["x"] + i * size
-                    self.cells.append(Cell(x, y, size, item, row["color"]))
+                    self.cells.append(Cell(x, draw_y(row), size, item, row["color"]))
             last = self.cells[-1]
-            self.cells.append(Cell(last.x + last.size, y, last.size, None, None))
+            self.cells.append(Cell(last.x + last.size, last.y, last.size, None, None))
         self.text = "\n".join(text)
 
     def position(self, x, y):
@@ -902,11 +934,7 @@ class Viewer:
         if self.matches is None:
             self.matches = []
             if query and self.data is not None:
-                for row in self.rows:
-                    start = 0
-                    while (index := row["text"].find(query, start)) != -1:
-                        self.matches.append((row, index))
-                        start = index + len(query)
+                self.matches = list(find_matches(self.rows, query))
             self.match_index = 0 if step > 0 else len(self.matches) - 1
         elif self.matches:
             self.match_index = (self.match_index + step) % len(self.matches)
@@ -914,15 +942,16 @@ class Viewer:
             self.find_status.configure(text="0件")
             return
         self.find_status.configure(text=f"{len(self.matches)}件中{self.match_index + 1}件目")
-        row, index = self.matches[self.match_index]
-        size = row["size"]
-        x, y = row["x"] + index * size, row["y"]
+        spans = self.matches[self.match_index]
         self.canvas.delete("match")
-        highlight = self.canvas.create_rectangle(
-            x, y, x + len(query) * size, y + size * 5 // 4,
-            fill="#ffe680", outline="", tags="match")
-        self.canvas.tag_raise(highlight, "paper")
-        self.canvas.yview_moveto(y / max(1, self.height))
+        for row, start, end in spans:
+            size = row["size"]
+            x, y = row["x"], draw_y(row)
+            highlight = self.canvas.create_rectangle(
+                x + start * size, y, x + end * size, y + size * 5 // 4,
+                fill="#ffe680", outline="", tags="match")
+            self.canvas.tag_raise(highlight, "paper")
+        self.canvas.yview_moveto(spans[0][0]["y"] / max(1, self.height))
 
     def init_history(self):
         self.toggled = set()
@@ -1374,7 +1403,7 @@ class Viewer:
                 canvas.create_rectangle(left, top, left + thickness, bottom,
                                         fill="#657589", outline="", tags=("paper", "quote"))
             if row.get("background"):
-                x, y, size = row["x"], row["y"], row["size"]
+                x, y, size = row["x"], draw_y(row), row["size"]
                 width = len(row.get("decoration", row["text"])) * size
                 canvas.create_rectangle(x, y, x + width, y + size * 5 // 4,
                                         fill=row["background"], outline="", tags=("paper", "background"))
@@ -1382,7 +1411,7 @@ class Viewer:
                 size = row["size"]
                 for i, code in enumerate(row["code"]):
                     if code:
-                        x, y = row["x"] + i * size, row["y"]
+                        x, y = row["x"] + i * size, draw_y(row)
                         canvas.create_rectangle(x, y, x + size, y + size * 5 // 4,
                                                 fill="#e8eef5", outline="", tags=("paper", "background"))
         items = {}
@@ -1402,7 +1431,7 @@ class Viewer:
                     face += ("bold",)
                 if link is not None:
                     face += ("underline",)
-                item = canvas.create_text(row["x"] + i * size, row["y"], anchor="nw",
+                item = canvas.create_text(row["x"] + i * size, draw_y(row), anchor="nw",
                                           text=char, fill=row["color"], font=face)
                 items[id(row)].append(item)
                 target = link if link is not None else detail
@@ -1410,7 +1439,7 @@ class Viewer:
                     self.canvas_links[item] = target
                     # 折り返しをまたぐリンクは行ごとに枠を分ける。
                     boxes = self.link_boxes.setdefault(target, [])
-                    x, y = row["x"] + i * size, row["y"]
+                    x, y = row["x"] + i * size, draw_y(row)
                     if previous == target:
                         boxes[-1][2] = x + size
                     else:
