@@ -1144,13 +1144,16 @@ class Document(HTMLParser):
         lines = style.decoration
         strike = bool(pos["del"] or pos["s"]) if lines is None else "line-through" in lines
         underline = bool(pos["ins"] or pos["u"]) if lines is None else "underline" in lines
+        fixed = bool(pos["code"] or pos["pre"] or pos["samp"] or pos["kbd"])
+        code = fixed or bool(pos["var"])
+        # コードの等幅書体は文字ごとの code で描画し、本文との境界で行を分けない。
+        family = None if fixed and style.family == "monospace" else style.family
         effects = Effects(weight, italic, strike, underline, note, style.align, style.leading,
-                          lines is not None, style.family, style.inline)
+                          lines is not None, family, style.inline)
         identifiers = ()
         if not note and style.visible and data and (pre or not data.isspace()):
             identifiers = [identifier for _, identifier in self.pending_ids]
             self.pending_ids = []
-        code = bool(pos["code"] or pos["pre"] or pos["samp"] or pos["kbd"] or pos["var"])
         self.current.append((data, self.link, self.control, style, pre, effects, code, identifiers))
 
     def cells(self, parts, default, pending=None):
