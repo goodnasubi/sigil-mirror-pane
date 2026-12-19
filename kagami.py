@@ -409,9 +409,12 @@ def css_parts(source, *, stylesheet=False):
         elif char in "([{" and i not in broken:
             if stylesheet and char == "{":
                 # 条件や論理疑似クラスの閉じ忘れを規則の境界で回復する。
+                if ends and ends[0] != "}" and SUPPORTS_RULE.match(source[start:i].lstrip()):
+                    ends.clear()
                 while ends and ends[-1] == ")":
                     ends.pop()
-                if i in unclosed and not ends and MEDIA_RULE.match(source[start:i].lstrip()):
+                if i in unclosed and not ends and (MEDIA_RULE.match(source[start:i].lstrip())
+                        or SUPPORTS_RULE.match(source[start:i].lstrip())):
                     # 最初の子規則を無効な前置部と一緒に捨て、次の規則から復帰。
                     discard = True
                     start = i + 1
@@ -993,7 +996,7 @@ def logical_arguments(source, opening):
     return args, end + 1
 
 
-def logical_selector(source, opening, name, depth, budget):
+def logical_selector(source, opening, name, depth, budget, strict):
     if depth >= MAX_LOGICAL_DEPTH:
         raise InvalidRule
     args, end = logical_arguments(source, opening)
@@ -1004,11 +1007,11 @@ def logical_selector(source, opening, name, depth, budget):
     maximum = (0, 0, 0)
     for arg in args:
         try:
-            parsed = selector_list(arg, depth + 1, budget)
+            parsed = selector_list(arg, depth + 1, budget, strict)
         except ValueError:
             parsed = []
         if len(parsed) != 1 or len(parsed[0][1]) != 1:
-            if name == "not":
+            if strict or name == "not":
                 raise InvalidRule
             continue
         specificity, chain = parsed[0]
@@ -1020,15 +1023,15 @@ def logical_selector(source, opening, name, depth, budget):
     return ("logical", name == "not", frozenset(choices)), maximum, end
 
 
-def selectors(source):
+def selectors(source, *, strict=False):
     try:
-        return selector_list(source, 0, [MAX_LOGICAL_ARGUMENTS])
+        return selector_list(source, 0, [MAX_LOGICAL_ARGUMENTS], strict)
     except (ValueError, InvalidRule):
         # 無効な符号位置を含む場合も一覧全体を捨てる。
         return []
 
 
-def selector_list(source, depth, budget):
+def selector_list(source, depth, budget, strict):
     # 属性値内の空白・カンマ・> は区切らない。不正な一覧は規則ごと捨てる。
     result = []
     chain = []
@@ -1047,7 +1050,7 @@ def selector_list(source, depth, budget):
             if match := PSEUDO.match(source, pos):
                 name = css_decode(match[1]).translate(ASCII_LOWER)
                 if name in ("not", "is", "where") and source.startswith("(", match.end()):
-                    part, score, pos = logical_selector(source, match.end(), name, depth, budget)
+                    part, score, pos = logical_selector(source, match.end(), name, depth, budget, strict)
                     ids += score[0]
                     qualifiers += score[1]
                     tags += score[2]
@@ -1099,10 +1102,13 @@ def selector_list(source, depth, budget):
 
 
 class SelectorState:
-    __slots__ = ("children", "descendants", "adjacent", "siblings", "node", "seen", "variables")
+    __slots__ = ("children", "descendants", "adjacent", "siblings", "node", "seen", "variables",
+                 "baseline", "visible")
 
     def __init__(self, children=0, descendants=0):
         self.variables = {}
+        self.baseline = self.variables
+        self.visible = True
         self.node = self.seen = None
         self.children = children
         self.descendants = descendants
@@ -1157,25 +1163,121 @@ def media_matches(source, width):
             and any(media_query(q, width) for q in queries))
 
 
+SUPPORTS_RULE = re.compile(r"@supports(?=\s|\(|$)", re.I | re.ASCII)
+VARIABLE_PROPERTIES = set(WIDTH_KEYS) | set("""
+display visibility font-weight font-style text-transform opacity text-indent
+letter-spacing word-spacing text-align text-decoration line-height font-size
+color background-color font-family
+""".split())
+SUPPORTS_TERM = re.compile(r"([\w-]*)\(")
+SUPPORTS_OPERATOR = re.compile(r"\s+(and|or)\s+", re.I | re.ASCII)
+SUPPORTS_DECL = re.compile(rf"({IDENT})\s*:\s*")
+
+
+def supports_declaration(name, value):
+    if not value or ";" in value:
+        raise ValueError
+    if name.startswith("--"):
+        custom_name(name)
+        variable_parts(value)
+        return True
+    name, value = name.lower(), value.lower()
+    # 単独の var() は要素ごとに展開される。未知のプロパティを
+    # declarations の保留値だけで対応済みと判定しない。
+    if value.startswith("var("):
+        parts = variable_parts(value)
+        if len(parts) != 3 or parts[0] or parts[-1]:
+            return False
+        if box := BOX_PROPERTY.fullmatch(name):
+            return box[1] == "border" or not box[3]
+        return name in VARIABLE_PROPERTIES
+    # display の受理だけでは flex・grid 等の配置には対応していない。
+    if name == "display" and value not in ("none", "block", "inline"):
+        return False
+    return bool(parse_value(name, value))
+
+
+def supports_matches(source):
+    # 括弧を一度だけ対応付け、深さ・項数は既存の条件数以内に抑える。
+    ends = {}
+    stack = []
+    for token in VALUE_TOKEN.finditer(source):
+        if token[0].lower() in ("(", "var("):
+            stack.append(token.end() - 1)
+            if len(stack) > MEDIA_CONDITIONS:
+                return False
+        elif token[0] == ")":
+            if not stack or len(ends) >= MEDIA_CONDITIONS:
+                return False
+            ends[stack.pop()] = token.start()
+    if stack:
+        return False
+
+    def condition(start, stop):
+        while start < stop and source[start].isspace():
+            start += 1
+        while start < stop and source[stop - 1].isspace():
+            stop -= 1
+        negated = source[start:start + 3].lower() == "not" and source[start + 3:start + 4].isspace()
+        if negated:
+            start += 3
+            while start < stop and source[start].isspace():
+                start += 1
+        operator = None
+        results = []
+        while True:
+            term = SUPPORTS_TERM.match(source, start, stop)
+            if not term or term.end() - 1 not in ends:
+                raise ValueError
+            end = ends[term.end() - 1]
+            inner = source[term.end():end].strip()
+            if term[1]:
+                result = term[1].lower() == "selector" and len(selectors(inner, strict=True)) == 1
+            elif decl := SUPPORTS_DECL.match(inner):
+                result = supports_declaration(decl[1], inner[decl.end():])
+            else:
+                result = condition(term.end(), end)
+            results.append(result)
+            if end + 1 == stop:
+                break
+            join = SUPPORTS_OPERATOR.match(source, end + 1, stop)
+            if negated or not join or (operator and operator != join[1].lower()):
+                raise ValueError
+            operator = join[1].lower()
+            start = join.end()
+        if negated:
+            return not results[0]
+        return any(results) if operator == "or" else all(results)
+
+    try:
+        return condition(0, len(source))
+    except ValueError:
+        return False
+
+
 class Stylesheet:
     def __init__(self, width=0):
         self.width = width
-        self.last_computed = None
+        self.last_computed = [None, None]
         self.rules = []
         self.ready = False
 
-    def add(self, source, depth=0):
+    def add(self, source, depth=0, conditional=False):
         for selector, block in css_parts(source, stylesheet=True):
             if block is None:
                 continue
             if selector.startswith("@"):
-                if (depth < MEDIA_DEPTH and (media := MEDIA_RULE.match(selector))
+                if depth >= MEDIA_DEPTH:
+                    continue
+                if ((media := MEDIA_RULE.match(selector))
                         and media_matches(selector[media.end():], self.width)):
-                    self.add(block, depth + 1)
+                    self.add(block, depth + 1, conditional)
+                elif (supports := SUPPORTS_RULE.match(selector)) and supports_matches(selector[supports.end():]):
+                    self.add(block, depth + 1, True)
                 continue
             if values := declarations(block):
                 for specificity, chain in selectors(selector):
-                    self.rules.append((specificity, chain, values))
+                    self.rules.append((specificity, chain, values, conditional))
                     self.ready = False
 
     def compile(self):
@@ -1186,13 +1288,14 @@ class Stylesheet:
         self.structural = False
         self.tests = {}
         self.last_tests = {}
-        self.last_computed = None
+        self.last_computed = [None, None]
         self.properties = {}
         self.values = {}
         masks = {}
         frequency = Counter()
         pos = 0
-        for _, chain, values in sorted(self.rules, key=lambda rule: rule[0]):
+        self.conditional = 0
+        for _, chain, values, conditional in sorted(self.rules, key=lambda rule: rule[0]):
             for relation, parts in chain:
                 bit = 1 << pos
                 if relation is None:
@@ -1209,6 +1312,8 @@ class Stylesheet:
                     frequency.update(parts)
                 masks[parts] = masks.get(parts, 0) | bit
                 pos += 1
+            if conditional:
+                self.conditional |= bit
             self.values[pos] = values
             for name in values:
                 self.properties[name] = self.properties.get(name, 0) | bit
@@ -1308,24 +1413,36 @@ class Stylesheet:
         return self.compute(matched, attributes, parent, state)
 
     def compute(self, matched, attributes, parent, state):
-        inline = attributes.get("style")
-        # 同じ規則が連続する兄弟・子孫では、展開済みの値を共有する。
-        if not inline and self.last_computed:
-            bits, inherited, variables, props = self.last_computed
-            if bits == matched and (parent.variables is inherited or parent.variables is variables):
-                state.variables = variables
-                return props.copy(), state
+        inline = declarations(attributes["style"]) if attributes.get("style") else {}
+        props, state.variables = self.cascade(matched, inline, parent.variables)
+        # 条件付き規則が変数経由で非表示指定を覆う場合も、元の非表示を守る。
+        ordinary = matched & ~self.conditional if matched else 0
+        if ordinary != matched or parent.variables is not parent.baseline:
+            base, state.baseline = self.cascade(ordinary, inline, parent.baseline, baseline=True)
+            if base.get("display", "none" if "hidden" in attributes else "inline") == "none":
+                props["display"] = "none"
+        else:
+            base, state.baseline = props, state.variables
+        state.visible = base.get("visibility", parent.visible)
+        if not state.visible:
+            props["visibility"] = False
+        return props, state
+
+    def cascade(self, matched, inline, variables, *, baseline=False):
+        if not inline and self.last_computed[baseline]:
+            bits, inherited, computed, props = self.last_computed[baseline]
+            if bits == matched and (variables is inherited or variables is computed):
+                return props.copy(), computed
         props = {}
         if matched:
             for name, mask in self.properties.items():
                 if winners := matched & mask:
                     props[name] = self.values[winners.bit_length()][name]
-        if inline:
-            props.update(declarations(inline))
-        state.variables = computed_properties(props, parent.variables)
+        props.update(inline)
+        computed = computed_properties(props, variables)
         if not inline:
-            self.last_computed = matched, parent.variables, state.variables, props.copy()
-        return props, state
+            self.last_computed[baseline] = matched, variables, computed, props.copy()
+        return props, computed
 
     def resolve(self, tag, attributes, parent, states=None, *, push=False):
         props, state = self.match(tag, attributes, states[-1] if states else SelectorState())
@@ -1657,6 +1774,7 @@ class Document(PageParser):
                 state = self.selector_states[-1]
                 probe = SelectorState(state.children, state.descendants)
                 probe.variables = state.variables
+                probe.baseline, probe.visible = state.baseline, state.visible
                 probe.adjacent, probe.siblings = state.adjacent, state.siblings
                 # 仮照合は集計に含めず、再生時も本照合の位置を進めない。
                 if state.seen is not None:

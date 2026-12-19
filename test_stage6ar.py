@@ -57,7 +57,7 @@ class MediaTests(unittest.TestCase):
     def test_cascade_and_recovery(self):
         css = b'''@import "https://example.com/a.css";
             @font-face{p{display:none}} @keyframes a{to{display:none}}
-            @supports (display:block){p{display:none}}
+            @container (width:480px){p{display:none}}
             @media (width:1px{p{display:none}}
             @media print{@media screen{p{display:none}}}
             p{color:red} #c{color:green}
