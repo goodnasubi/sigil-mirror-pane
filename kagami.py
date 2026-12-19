@@ -367,15 +367,17 @@ NAMED_COLORS = {
 
 
 def unclosed_variables(source):
-    # 閉じ忘れた var( や数式は宣言・規則の区切りを覆い隠さない。
+    # 閉じ忘れた attr(・var( や数式は宣言・規則の区切りを覆い隠さない。
     stack = []
-    if VAR_OPEN.search(source) or MATH_OPEN.search(source):
+    if VAR_OPEN.search(source) or MATH_OPEN.search(source) or ATTR_OPEN.search(source):
         for token in VALUE_TOKEN.finditer(source):
             if token[0] == "(" or token[0].lower() == "var(":
                 stack.append(token)
             elif token[0] == ")" and stack:
                 stack.pop()
     openings = {match.end() - 1 for match in MATH_OPEN.finditer(source)} if stack else set()
+    if stack:
+        openings.update(match.end() - 1 for match in ATTR_OPEN.finditer(source))
     broken = set()
     for token in stack:
         if token[0] != "(" or token.start() in openings or broken:
@@ -402,6 +404,7 @@ def css_parts(source, *, stylesheet=False):
     ends = []
     quote = None
     escaped = False
+    declaration = 0
     for i, char in enumerate(source):
         if escaped:
             escaped = False
@@ -411,7 +414,9 @@ def css_parts(source, *, stylesheet=False):
             if char == quote:
                 quote = None
         elif char in "'\"":
-            quote = char
+            # content の閉じ忘れで後続の宣言や規則まで文字列にしない。
+            if not (CONTENT_START.match(source, declaration) and not CONTENT_TOKEN.match(source, i)):
+                quote = char
         elif char in "([{" and i not in broken:
             if stylesheet and char == "{":
                 # 条件や論理疑似クラスの閉じ忘れを規則の境界で回復する。
@@ -427,8 +432,12 @@ def css_parts(source, *, stylesheet=False):
                     continue
             if not ends and char == "{":
                 opening = i
+            if char == "{":
+                declaration = i + 1
             ends.append({"(": ")", "[": "]", "{": "}"}[char])
         elif ends:
+            if char == ";":
+                declaration = i + 1
             if char == ends[-1]:
                 ends.pop()
                 if not ends and char == "}":
@@ -438,7 +447,7 @@ def css_parts(source, *, stylesheet=False):
                     start = i + 1
         elif char == ";":
             yield source[start:i].strip(), None
-            start = i + 1
+            start = declaration = i + 1
     if not ends and not quote:
         yield source[start:].strip(), None
 
@@ -748,6 +757,7 @@ class Box:
 
 MAX_VAR_DEPTH = 32
 MAX_VAR_LENGTH = 4096
+ATTR_OPEN = re.compile(r"(?<![\w-])attr\(", re.I)
 VAR_OPEN = re.compile(r"(?<![\w-])var\(", re.I)
 VALUE_TOKEN = re.compile(r"""\\.|"[^"\\]*(?:\\.[^"\\]*)*"|'[^'\\]*(?:\\.[^'\\]*)*'|(?<![\w-])var\(|[(),]""", re.I)
 Pending = namedtuple("Pending", "name parts")
@@ -876,7 +886,7 @@ def computed_properties(props, inherited):
         # 省略形は一度だけ解釈し、勝った辺・成分に限って反映する。
         if pending.name not in resolved:
             result = expand(pending.parts, variables)
-            resolved[pending.name] = (parse_value(pending.name, result[0].strip().lower())
+            resolved[pending.name] = (parse_value(pending.name, result[0].strip())
                                       if result else {})
         parsed = resolved[pending.name]
         if key in parsed:
@@ -915,7 +925,7 @@ def declarations(source):
                 else:
                     result[name] = pending
             else:
-                result.update(parse_value(name, value.lower()))
+                result.update(parse_value(name, value))
         except ValueError:
             continue
     return result
@@ -947,6 +957,9 @@ def composite(ink, paper, background, alpha):
 
 
 def parse_value(name, value):
+    if name == "content":
+        return parse_content(value)
+    value = value.lower()
     result = {}
     if MATH_OPEN.match(value) and not BOX_PROPERTY.fullmatch(name):
         scalar = name == "opacity"
@@ -1074,6 +1087,38 @@ def css_decode(token):
         return chr(code)
 
     return ESCAPED.sub(decode, token)
+
+
+CONTENT_START = re.compile(r"\s*content\s*:", re.I)
+CONTENT_TOKEN = re.compile(
+    rf'"((?:[^"\\\r\n\f]|{ESCAPE}|\\(?:\r\n|[\r\n\f]))*+)"'
+    rf"|'((?:[^'\\\r\n\f]|{ESCAPE}|\\(?:\r\n|[\r\n\f]))*+)'"
+    rf"|(?i:attr)\(\s*({IDENT})\s*\)")
+
+
+def parse_content(value):
+    if value.lower() in ("none", "normal"):
+        return {"content": ()}
+    parts = []
+    pos = 0
+    try:
+        while pos < len(value):
+            if value[pos].isspace():
+                pos += 1
+                continue
+            token = CONTENT_TOKEN.match(value, pos)
+            if not token:
+                return {}
+            double, single, attr = token.groups()
+            if attr:
+                parts.append((None, css_decode(attr).lower()))
+            else:
+                raw = double if double is not None else single
+                parts.append((css_decode(re.sub(r"\\(?:\r\n|[\r\n\f])", "", raw)), None))
+            pos = token.end()
+    except ValueError:
+        return {}
+    return {"content": parts} if parts else {}
 
 
 def attribute_matches(actual, op, expected):
@@ -1220,7 +1265,7 @@ def logical_selector(source, opening, name, depth, budget, strict):
             if strict or name == "not":
                 raise InvalidRule
             continue
-        specificity, chain = parsed[0]
+        specificity, chain, _ = parsed[0]
         choices.add(chain[0][1])
         if name != "where":
             maximum = max(maximum, specificity)
@@ -1244,6 +1289,7 @@ def selector_list(source, depth, budget, strict):
     relation = None
     ids = qualifiers = tags = pos = 0
     while True:
+        pseudo = None
         parts = set()
         if match := TYPE_SELECTOR.match(source, pos):
             if match[0] == "*":
@@ -1253,8 +1299,18 @@ def selector_list(source, depth, budget, strict):
                 tags += 1
             pos = match.end()
         while True:
-            if match := PSEUDO.match(source, pos):
+            double = source.startswith("::", pos)
+            if match := PSEUDO.match(source, pos + double):
                 name = css_decode(match[1]).translate(ASCII_LOWER)
+                if not depth and name in ("before", "after"):
+                    pseudo = name
+                    tags += 1
+                    pos = match.end()
+                    if not parts:
+                        parts.add(("*",))
+                    break
+                if double:
+                    return []
                 if name in ("not", "is", "where") and source.startswith("(", match.end()):
                     part, score, pos = logical_selector(source, match.end(), name, depth, budget, strict)
                     ids += score[0]
@@ -1292,16 +1348,18 @@ def selector_list(source, depth, budget, strict):
             return []
         chain.append((relation, frozenset(parts)))
         if pos == len(source):
-            return result + [((ids, qualifiers, tags), chain)]
+            return result + [((ids, qualifiers, tags), chain, pseudo)]
         separator = SELECTOR_SEPARATOR.match(source, pos)
         if not separator:
             return []
         pos = separator.end()
         relation = separator[1] or " "
         if relation == " " and pos == len(source):
-            return result + [((ids, qualifiers, tags), chain)]
+            return result + [((ids, qualifiers, tags), chain, pseudo)]
+        if pseudo and relation != ",":
+            return []
         if relation == ",":
-            result.append(((ids, qualifiers, tags), chain))
+            result.append(((ids, qualifiers, tags), chain, pseudo))
             chain = []
             relation = None
             ids = qualifiers = tags = 0
@@ -1309,9 +1367,10 @@ def selector_list(source, depth, budget, strict):
 
 class SelectorState:
     __slots__ = ("children", "descendants", "adjacent", "siblings", "node", "seen", "variables",
-                 "baseline", "visible")
+                 "baseline", "visible", "generated")
 
     def __init__(self, children=0, descendants=0):
+        self.generated = None
         self.variables = {}
         self.baseline = self.variables
         self.visible = True
@@ -1371,7 +1430,7 @@ def media_matches(source, width):
 
 SUPPORTS_RULE = re.compile(r"@supports(?=\s|\(|$)", re.I | re.ASCII)
 VARIABLE_PROPERTIES = set(WIDTH_KEYS) | set("""
-display visibility font-weight font-style text-transform opacity text-indent
+content display visibility font-weight font-style text-transform opacity text-indent
 letter-spacing word-spacing text-align text-decoration line-height font-size
 color background-color font-family
 """.split())
@@ -1492,8 +1551,8 @@ class Stylesheet:
                     self.add(block, depth + 1, True)
                 continue
             if values := declarations(block):
-                for specificity, chain in selectors(selector):
-                    self.rules.append((specificity, chain, values, conditional))
+                for specificity, chain, pseudo in selectors(selector):
+                    self.rules.append((specificity, chain, values, conditional, pseudo))
                     self.ready = False
 
     def compile(self):
@@ -1511,7 +1570,8 @@ class Stylesheet:
         frequency = Counter()
         pos = 0
         self.conditional = 0
-        for _, chain, values, conditional in sorted(self.rules, key=lambda rule: rule[0]):
+        self.pseudos = {"before": 0, "after": 0}
+        for _, chain, values, conditional, pseudo in sorted(self.rules, key=lambda rule: rule[0]):
             for relation, parts in chain:
                 bit = 1 << pos
                 if relation is None:
@@ -1528,6 +1588,8 @@ class Stylesheet:
                     frequency.update(parts)
                 masks[parts] = masks.get(parts, 0) | bit
                 pos += 1
+            if pseudo:
+                self.pseudos[pseudo] |= bit
             if conditional:
                 self.conditional |= bit
             self.values[pos] = values
@@ -1626,7 +1688,13 @@ class Stylesheet:
         state.node = node
         if node is not None and parent.seen is not None:
             state.seen = Counter()
-        return self.compute(matched, attributes, parent, state)
+        # 疑似要素は兄弟履歴に加えず、対象の継承値が決まってから計算する。
+        generated = matched & (self.pseudos["before"] | self.pseudos["after"])
+        if (generated and "hidden" not in attributes and tag not in MEDIA
+                and tag not in ("br", "hr", "img", "input", "textarea", "select", "meter", "progress")
+                and (tag in TAGS or tag in ("html", "body"))):
+            state.generated = generated, attributes
+        return self.compute(matched ^ generated, attributes, parent, state)
 
     def compute(self, matched, attributes, parent, state):
         inline = declarations(attributes["style"]) if attributes.get("style") else {}
@@ -1664,6 +1732,10 @@ class Stylesheet:
         props, state = self.match(tag, attributes, states[-1] if states else SelectorState())
         if push:
             states.append(state)
+        return self.style(tag, attributes, parent, props)
+
+    @staticmethod
+    def style(tag, attributes, parent, props):
         if tag == "mark":
             props.setdefault("background-color", "#ffff00")
         elif tag in ("code", "pre", "kbd", "samp", "var"):
@@ -1865,6 +1937,9 @@ class Document(PageParser):
         self.started_roots = set()
         self.https = https
         super().__init__()
+        # UTF-8 は1文字最大4バイト。空の attr() の繰り返しも制限する。
+        self.generated_left = MAX_BYTES // 4
+        self.content_tokens_left = MAX_BYTES
         self.blocks = []
         self.css = css or Stylesheet()
         self.collected = Stylesheet(width) if css is None else None
@@ -2154,6 +2229,8 @@ class Document(PageParser):
                 if style.displayed:
                     self.tables[-1].current_row.append(cell)
                 self.enter_container(cell.blocks)
+            if self.selector_states[-1].generated:
+                self.generate("before")
         # wbr は全セル境界で折り返せるため、文字も強制改行も追加しない。
         elif tag == "br":
             self.add_text(None)
@@ -2281,6 +2358,9 @@ class Document(PageParser):
         # 文末まで閉じられなかった引用・ルビ・選択欄・注記も、内側から順に閉じる。
         while self.positions["q"] or self.positions["rt"] or self.selections or self.notes:
             self.pop_element()
+        if any(state.generated for state in self.selector_states):
+            while self.stack:
+                self.pop_element()
 
     def same_time(self, start, value):
         # 長さが一致する場合だけ比較し、深い入れ子で本文を何度も走査しない。
@@ -2292,7 +2372,44 @@ class Document(PageParser):
             start += 1
         return end - start == len(value) and value == "".join(text[start:end])
 
+    def generate(self, pseudo):
+        state = self.selector_states[-1]
+        parent = self.stack[-1][1]
+        if not state.generated or not parent.displayed or not parent.visible or not self.generated_left:
+            return
+        matched, attrs = state.generated
+        bits = matched & self.css.pseudos[pseudo]
+        if not bits:
+            return
+        props, _ = self.css.compute(bits, {}, state, SelectorState())
+        if not props.get("content") or props.get("display") == "none" or not props.get("visibility", True):
+            return
+        remaining = min(MAX_VAR_LENGTH, self.generated_left)
+        parts = []
+        for literal, name in props["content"]:
+            if not self.content_tokens_left:
+                break
+            self.content_tokens_left -= 1
+            value = literal if name is None else attrs.get(name) or ""
+            parts.append(value[:remaining])
+            remaining -= len(parts[-1])
+            if not remaining:
+                break
+        text = "".join(parts)
+        if not text:
+            return
+        self.generated_left -= len(text)
+        block = props.get("display") == "block"
+        style = self.css.style("div" if block else "span", {}, parent, props)
+        if block:
+            self.current = None
+        self.add_text(text, generated=style)
+        if block:
+            self.current = None
+
     def pop_element(self):
+        if self.selector_states[-1].generated:
+            self.generate("after")
         if self.stack[-1][0] == "q":
             self.add_text("」")
         elif self.stack[-1][0] == "rt":
@@ -2420,12 +2537,14 @@ class Document(PageParser):
         blocks.append((depth, quote,
                        len(self.positions["figure"]) - figures, self.sections[-1], block))
 
-    def add_text(self, data, note=False):
+    def add_text(self, data, note=False, *, generated=None):
         _, style, pre = self.stack[-1] if self.stack else ("br", DEFAULT_STYLE, False)
         if self.stack and self.stack[-1][0] == "details" and not self.details[-1].opened:
             return
         if self.svg_text:
             style = self.svg_style
+        if generated is not None:
+            style = generated
         if not style.displayed or self.templates or self.positions["rp"]:
             return
         if self.current is None:
