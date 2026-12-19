@@ -529,7 +529,7 @@ def box_declaration(result, match, words):
 Edge = namedtuple("Edge", "margin padding width style color")
 
 
-def box_edges(props, color):
+def box_edges(props, color, parent, opacity):
     if not any(isinstance(key, tuple) for key in props):
         return None
     edges = []
@@ -537,8 +537,12 @@ def box_edges(props, color):
         style = props.get(("style", side), "none")
         width = props.get(("width", side), 3) if style != "none" else 0
         ink = props.get(("color", side), "currentcolor")
+        if ink == "currentcolor":
+            ink = color
+        elif ink != "transparent":
+            ink = composite(ink, parent.paper, parent.background, opacity)
         edges.append(Edge(props.get(("margin", side), 0), props.get(("padding", side), 0),
-                          width, style, color if ink == "currentcolor" else ink))
+                          width, style, ink))
     return tuple(edges) if any(e.margin or e.padding or e.width for e in edges) else None
 
 
@@ -1344,7 +1348,7 @@ class Stylesheet:
         paper = background or parent.paper
         if background:
             background = composite(background, parent.paper, parent.background, opacity)
-        edges = box_edges(props, color)
+        edges = box_edges(props, color, parent, opacity)
         if edges and not visible:
             # 子が visible に戻っても、親の枠は幅だけを残す。
             edges = tuple(edge._replace(color="transparent") for edge in edges)
@@ -1384,7 +1388,7 @@ class Disclosure:
         self.summary = None
 
 
-Effects = namedtuple("Effects", "bold italic strike underline note align leading decoration family inline letter word")
+Effects = namedtuple("Effects", "bold italic strike underline note align leading decoration family inline letter word code_background")
 
 
 class TableEvents:
@@ -2075,7 +2079,9 @@ class Document(PageParser):
 
     def add_block(self, block):
         blocks, quotes, figures = self.containers[-1]
-        blocks.append((len(self.positions["blockquote"]) - quotes,
+        depth = len(self.positions["blockquote"]) - quotes
+        quote = self.stack[self.last("blockquote")][1] if depth else None
+        blocks.append((depth, quote,
                        len(self.positions["figure"]) - figures, self.sections[-1], block))
 
     def add_text(self, data, note=False):
@@ -2118,8 +2124,11 @@ class Document(PageParser):
         code = fixed or bool(pos["var"])
         # コードの等幅書体は文字ごとの code で描画し、本文との境界で行を分けない。
         family = None if code and style.family == "monospace" else style.family
+        code_background = None
+        if code and not style.background and style.opacity != 1:
+            code_background = composite("#e8eef5", style.paper, style.background, style.opacity)
         effects = Effects(weight, italic, strike, underline, note, style.align, style.leading,
-                          lines is not None, family, style.inline, style.letter, style.word)
+                          lines is not None, family, style.inline, style.letter, style.word, code_background)
         identifiers = ()
         if not note and style.visible and data and (pre or not data.isspace()):
             identifiers = [identifier for _, identifier in self.pending_ids]
@@ -2148,9 +2157,6 @@ class Document(PageParser):
             # 色なしのセルは幅と行高だけを持ち、描画単位には含めない。
             color = style.color if style.visible else None
             px, background = style.size, style.background
-            if code and style.opacity == 0 and not background:
-                # 等幅書体がない場合の代替背景にも同じ透明度を適用する。
-                background = "#ffffff"
             size = px * self.zoom // 100 if px else default
             if style.reduced:
                 size = max(8 * self.zoom // 100, size * 3 // 4)
@@ -2211,7 +2217,7 @@ class Document(PageParser):
                 if first < len(out):
                     box.paint(out[first], x, top, width, y - top)
 
-        for depth, figures, section, block in blocks:
+        for depth, quote, figures, section, block in blocks:
             unit = 16 * scale
             reserve = unit
             if isinstance(block, (Rule, Table, Disclosure)):
@@ -2290,9 +2296,11 @@ class Document(PageParser):
                 continue
             previous = section
             if depth:
-                # 文字列を増やさず、先頭の描画単位に線の座標だけを載せる。
-                out[first_run].setdefault("quotes", []).append(
-                    (quote_left, top, y, min(margin, unit // 8) or 1))
+                # 内側の文字の透明度ではなく、引用自体の透明度を使う。
+                line = (quote_left, top, y, min(margin, unit // 8) or 1)
+                if quote.opacity != 1:
+                    line += (composite("#657589", quote.paper, quote.background, quote.opacity),)
+                out[first_run].setdefault("quotes", []).append(line)
         close_boxes(0)
         return y
 
@@ -2397,7 +2405,7 @@ class Document(PageParser):
     def measure(self, blocks):
         # セルの内容の自然な幅（折り返さない最長行の幅を標準セル単位に切り上げる）。
         best = 0
-        for depth, figures, _, block in blocks:
+        for depth, _, figures, _, block in blocks:
             if isinstance(block, Rule):
                 width = 1
             elif isinstance(block, Table):
@@ -2545,6 +2553,8 @@ def runs(tag, line, x, y, above, bold=False, stretch=0, fragments=(), height=0, 
         # 書体だけの境目では検索対象の文字列を分割しない。
         if any(codes):
             row["code"] = codes
+            if effects.code_background:
+                row["code_background"] = effects.code_background
         if background:
             row["background"] = background
         if effects.note:

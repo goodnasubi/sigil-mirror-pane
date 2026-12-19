@@ -64,6 +64,20 @@ class LayoutTests(unittest.TestCase):
         self.assertEqual(paragraph("opacity:.5", '<span style="opacity:.5">A</span>')[0]["color"],
                          "#bfbfbf")
 
+    def test_border_opacity(self):
+        for html in ('<p style="border:2px solid red;opacity:0">abc</p>',
+                     '<div style="opacity:0"><p style="border:2px solid red">abc</p></div>',
+                     '<span style="border:2px solid red;opacity:0">abc</span>'):
+            with self.subTest(html=html):
+                row, = layout(html.encode(), 160)
+                self.assertEqual(row["text"], "abc")
+                self.assertEqual(row["borders"][0][-1],
+                                 [[i, 2, "solid", "#ffffff"] for i in range(4)])
+        row, = paragraph("opacity:.5;color:red;border:2px solid red;"
+                         "border-top-color:currentcolor;border-left-color:transparent", "abc")
+        self.assertEqual(row["borders"][0][-1],
+                         [[i, 2, "solid", "#ff8080"] for i in range(3)])
+
     def test_cascade(self):
         page = b'''<style>div{--w:3em;--case:uppercase}
             #x{width:var(--w);text-transform:var(--case)}
@@ -97,6 +111,20 @@ class LayoutTests(unittest.TestCase):
 
 class ViewerTests(unittest.TestCase):
     setUp = test_stage6h.FragmentTests.setUp
+
+    def test_decoration_opacity(self):
+        v = self.view
+        v.directory, v.fragment, v.code_family = [], "", None
+        v.data = (b'<blockquote style="opacity:.5"><code>x</code></blockquote>'
+                  b'<div style="opacity:0"><blockquote><code>y</code></blockquote></div>'
+                  b'<blockquote><span style="opacity:0">z</span></blockquote>')
+        v.reflow()
+        fills = [(call.kwargs["tags"][-1], call.kwargs["fill"])
+                 for call in v.canvas.create_rectangle.call_args_list
+                 if call.kwargs.get("tags", (None,))[-1] in ("quote", "background")]
+        self.assertEqual(fills, [("quote", "#b2bac4"), ("background", "#f4f6fa"),
+                                 ("quote", "#ffffff"), ("background", "#ffffff"),
+                                 ("quote", "#657589")])
 
     def test_transformed_text(self):
         v = self.view

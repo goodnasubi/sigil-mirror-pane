@@ -1410,9 +1410,10 @@ class Viewer:
                     dash = {"dotted": (width, width), "dashed": (3 * width, 2 * width)}
                     canvas.create_line(*coords, width=width, fill=color,
                                        dash=dash.get(style), tags=("paper", "border"))
-            for left, top, bottom, thickness in row.get("quotes", ()):
+            for left, top, bottom, thickness, *colors in row.get("quotes", ()):
                 canvas.create_rectangle(left, top, left + thickness, bottom,
-                                        fill="#657589", outline="", tags=("paper", "quote"))
+                                        fill=colors[0] if colors else "#657589",
+                                        outline="", tags=("paper", "quote"))
             if row.get("background"):
                 x, y, size = row["x"], draw_y(row), row["size"]
                 count = len(row.get("decoration", row["text"]))
@@ -1425,7 +1426,8 @@ class Viewer:
                     if code:
                         x, y = row["x"] + i * row.get("advance", size), draw_y(row)
                         canvas.create_rectangle(x, y, x + size, y + size * 5 // 4,
-                                                fill="#e8eef5", outline="", tags=("paper", "background"))
+                                                fill=row.get("code_background", "#e8eef5"),
+                                                outline="", tags=("paper", "background"))
         items = {}
         for row in self.rows:
             items[id(row)] = []
