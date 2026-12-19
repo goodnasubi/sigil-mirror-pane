@@ -867,6 +867,12 @@ class Viewer:
         self.canvas_links.clear()
         self.link_boxes = {}
         canvas.create_rectangle(0, 0, self.width, height, fill="white", outline="", tags="paper")
+        # 検索の一致は paper の直上、文字・下線・選択枠の下に置く。
+        for row in self.rows:
+            if "background" in row:
+                x, y, size = row["x"], row["y"], row["size"]
+                canvas.create_rectangle(x, y, x + len(row["text"]) * size, y + size * 5 // 4,
+                                        fill=row["background"], outline="", tags=("paper", "background"))
         for row in self.rows:
             size = row["size"]
             for i, char in enumerate(row["text"]):

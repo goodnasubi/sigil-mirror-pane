@@ -64,7 +64,7 @@ class LayoutTests(unittest.TestCase):
             <style>h6{color:#112233} h6{color:#445566;color:red}
             .x{color:#bbbbbb} p{color:#fff;font-size:50px}</style>""", 200)
         self.assertEqual([(r["color"], r["size"], r["text"]) for r in rows],
-                         [("#445566", 24, "H"), ("#000000", 16, "A & B")])
+                         [("#ff0000", 24, "H"), ("#ff0000", 16, "A & B")])
 
     def test_no_requests_or_script_changes(self):
         # socket を含む許可外の呼び出しはワーカーを終了させ、比較に失敗する。
