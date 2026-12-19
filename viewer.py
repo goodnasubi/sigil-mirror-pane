@@ -173,6 +173,7 @@ class Document:
     layout_width: int | None = None
     error_reason: str | None = None
     rows: list = field(default_factory=list)
+    toggled: set = field(default_factory=set)
     links: list = field(default_factory=list)
     controls: list = field(default_factory=list)
     anchors: dict = field(default_factory=dict)
@@ -182,7 +183,8 @@ class Document:
 
 def layout_document(doc, width, zoom):
     doc.rows = layout(doc.data, width, zoom, links=doc.links, controls=doc.controls,
-                      anchors=doc.anchors, headings=doc.headings, metadata=doc.metadata)
+                      anchors=doc.anchors, headings=doc.headings, metadata=doc.metadata,
+                      toggled=doc.toggled)
     doc.layout_width = width
     doc.error_reason = None
 
@@ -309,7 +311,7 @@ class Viewer:
         self.canvas.pack(fill="both", expand=True)
         scroll.configure(command=self.canvas.yview)
         for key in ("Prior", "Next", "Home", "End", "Up", "Down", "Tab",
-                    "Shift-Tab", "ISO_Left_Tab", "Return", "KP_Enter"):
+                    "Shift-Tab", "ISO_Left_Tab", "Return", "KP_Enter", "space"):
             self.canvas.bind(f"<{key}>", self.body_key)
         self.canvas.bind("<Escape>", self.escape_body)
         for key in ("Left", "Right", "Up", "Down"):
@@ -720,6 +722,7 @@ class Viewer:
             self.root_fd = None
 
     def load(self, path):
+        self.toggled = set()
         self.reset_page()
         self.fragment = ""
         self.selected = path
@@ -922,6 +925,7 @@ class Viewer:
         self.canvas.yview_moveto(y / max(1, self.height))
 
     def init_history(self):
+        self.toggled = set()
         self.history = new_history()
         self.future = []
 
@@ -978,6 +982,7 @@ class Viewer:
         if mark and self.url and target == self.url and not reload:
             self.jump(mark + name, remember=True)
             return
+        self.toggled = set()
         self.reset_page()
         if self.url is not None and not reload:
             self.remember()
@@ -1019,6 +1024,7 @@ class Viewer:
             return
         if self.data is not None and index == len(self.history):
             return
+        self.toggled = set()
         self.reset_page()
         self.history.clear()
         self.history.extend(entries[:index])
@@ -1037,9 +1043,12 @@ class Viewer:
             if not self.canvas_links:
                 return  # リンクがなければ通常のフォーカス移動
             self.select_link(-1 if key == "ISO_Left_Tab" or event.state & 1 else 1)
-        elif key in ("Return", "KP_Enter"):
+        elif key in ("Return", "KP_Enter", "space"):
             if self.selected_link is not None:
-                self.activate_link(self.selected_link)
+                if self.selected_link < 0:
+                    self.toggle_detail(self.selected_link)
+                elif key != "space":
+                    self.activate_link(self.selected_link)
         else:
             page = self.canvas.winfo_height()
             top = self.canvas.canvasy(0)
@@ -1054,13 +1063,17 @@ class Viewer:
         self.canvas.yview_moveto(max(0, min(limit, y)) / max(1, self.height))
 
     def select_link(self, direction):
-        # 配置順と文書順が異なる表でも、表示されたリンクを文書順にたどる。
-        order = sorted(self.link_boxes)
+        # 表などで描画順が異なっても、開閉操作をリンクの文書順に挟む。
+        order = sorted(self.link_boxes, key=lambda i: (self.detail_order[i], 0, -i)
+                       if i < 0 else (i, 1, 0))
         if self.selected_link is None:
             index = 0 if direction > 0 else -1
         else:
             index = order.index(self.selected_link) + direction
         self.selected_link = order[index % len(order)]
+        self.focus_target()
+
+    def focus_target(self, *, scroll=True):
         canvas = self.canvas
         canvas.delete("link_focus")
         boxes = self.link_boxes[self.selected_link]
@@ -1069,7 +1082,7 @@ class Viewer:
                                     state="disabled", tags="link_focus")
         _, y, _, bottom = boxes[0]
         top = canvas.canvasy(0)
-        if y < top or bottom > top + canvas.winfo_height():
+        if scroll and (y < top or bottom > top + canvas.winfo_height()):
             self.scroll_to(y)
         self.show_target()
 
@@ -1135,7 +1148,7 @@ class Viewer:
         index = self.hovered_link if self.hovered_link is not None else self.selected_link
         self.copy_target = None
         text = ""
-        if index is not None:
+        if index is not None and index >= 0:
             self.copy_target, allowed = self.link_target(self.links[index])
             text = "" if allowed else "開けません: "
             text += "".join(c if c.isprintable() else " " for c in self.copy_target)
@@ -1173,12 +1186,13 @@ class Viewer:
     def press_body(self, event):
         self.canvas.focus_set()
         self.clear_selection()
-        if self.selection and self.selection.cells:
+        if self.selection:
             self.pressing = True
             self.press_point = (event.x, event.y)
             self.dragged = False
-            self.selection.move(self.canvas, self.selection.position(
-                event.x, self.canvas.canvasy(event.y)))
+            if self.selection.cells:
+                self.selection.move(self.canvas, self.selection.position(
+                    event.x, self.canvas.canvasy(event.y)))
 
     def drag_body(self, event):
         self.hover_link(event)
@@ -1187,6 +1201,8 @@ class Viewer:
             if not self.dragged and max(abs(x - event.x), abs(y - event.y)) < 3:
                 return
             self.dragged = True
+            if not self.selection.cells:
+                return
             pos = self.selection.position(event.x, self.canvas.canvasy(event.y))
             if pos != self.selection.cursor:
                 self.selection.move(self.canvas, pos)
@@ -1218,10 +1234,21 @@ class Viewer:
         if not current or current[0] not in self.canvas_links:
             return
         index = self.canvas_links[current[0]]
-        if getattr(event, "state", 0) & 4:
+        if index < 0:
+            self.toggle_detail(index)
+        elif getattr(event, "state", 0) & 4:
             self.link_tab(index)
         else:
             self.activate_link(index)
+
+    def toggle_detail(self, target):
+        top = self.canvas.canvasy(0)
+        self.toggled.symmetric_difference_update({-target - 1})
+        self.reflow()
+        if target in self.link_boxes:
+            self.scroll_to(top)
+            self.selected_link = target
+            self.focus_target(scroll=False)
 
     def activate_link(self, index):
         href = self.links[index]
@@ -1239,6 +1266,7 @@ class Viewer:
         if mark and not path:
             self.jump(mark + name, remember=True)
             return
+        self.toggled = set()
         self.reset_page()
         try:
             self.data, self.directory = read_link(self.root_fd, directory, href)
@@ -1338,15 +1366,17 @@ class Viewer:
         canvas.delete("all")
         self.canvas_links.clear()
         self.link_boxes = {}
+        self.detail_order = {}
         canvas.create_rectangle(0, 0, self.width, height, fill="white", outline="", tags="paper")
         # 検索の一致は paper の直上、文字・下線・選択枠の下に置く。
         for row in self.rows:
             for left, top, bottom, thickness in row.get("quotes", ()):
                 canvas.create_rectangle(left, top, left + thickness, bottom,
                                         fill="#657589", outline="", tags=("paper", "quote"))
-            if "background" in row:
+            if row.get("background"):
                 x, y, size = row["x"], row["y"], row["size"]
-                canvas.create_rectangle(x, y, x + len(row["text"]) * size, y + size * 5 // 4,
+                width = len(row.get("decoration", row["text"])) * size
+                canvas.create_rectangle(x, y, x + width, y + size * 5 // 4,
                                         fill=row["background"], outline="", tags=("paper", "background"))
             elif "code" in row and not self.code_family:
                 size = row["size"]
@@ -1359,7 +1389,12 @@ class Viewer:
         for row in self.rows:
             items[id(row)] = []
             size = row["size"]
-            for i, char in enumerate(row["text"]):
+            # リンク番号は非負。開閉操作には文書内の details 番号を負に写す。
+            detail = -1 - row["detail"] if "detail" in row else None
+            if "preceding_links" in row:
+                self.detail_order[detail] = row["preceding_links"]
+            previous = None
+            for i, char in enumerate(row.get("decoration", row["text"])):
                 link = row["links"][i] if "links" in row else None
                 code = "code" in row and row["code"][i]
                 face = (self.code_family if code and self.code_family else HOST[2], -size)
@@ -1370,15 +1405,17 @@ class Viewer:
                 item = canvas.create_text(row["x"] + i * size, row["y"], anchor="nw",
                                           text=char, fill=row["color"], font=face)
                 items[id(row)].append(item)
-                if link is not None:
-                    self.canvas_links[item] = link
+                target = link if link is not None else detail
+                if target is not None:
+                    self.canvas_links[item] = target
                     # 折り返しをまたぐリンクは行ごとに枠を分ける。
-                    boxes = self.link_boxes.setdefault(link, [])
+                    boxes = self.link_boxes.setdefault(target, [])
                     x, y = row["x"] + i * size, row["y"]
-                    if i and row["links"][i - 1] == link:
+                    if previous == target:
                         boxes[-1][2] = x + size
                     else:
                         boxes.append([x, y, x + size, y + size * 5 // 4])
+                previous = target
         self.selection = BodySelection(self.rows, items)
 
 
