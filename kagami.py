@@ -1253,9 +1253,10 @@ def pseudo_selector(source, name, pos):
 class Structure:
     """表の再生後の要素を親ごと・タグごとに記録。本文の空白も残す。"""
 
-    __slots__ = ("by_tag", "count", "index", "text")
+    __slots__ = ("by_tag", "count", "index", "text", "relative", "following")
 
     def __init__(self, index=0):
+        self.relative = self.following = 0
         self.by_tag = {}
         self.count = 0
         self.text = False
@@ -1328,8 +1329,11 @@ def logical_arguments(source, opening):
     return args, end + 1
 
 
-def logical_selector(source, opening, name, depth, budget, strict):
+def logical_selector(source, opening, name, depth, budget, strict, inside_has):
     if depth >= MAX_LOGICAL_DEPTH:
+        raise InvalidRule
+    relative = name == "has"
+    if relative and inside_has:
         raise InvalidRule
     args, end = logical_arguments(source, opening)
     budget[0] -= len(args)
@@ -1339,19 +1343,28 @@ def logical_selector(source, opening, name, depth, budget, strict):
     maximum = (0, 0, 0)
     for arg in args:
         try:
-            parsed = selector_list(arg, depth + 1, budget, strict)
+            relation = " "
+            if relative and arg.startswith((">", "+", "~")):
+                relation, arg = arg[0], arg[1:].lstrip()
+            parsed = selector_list(arg, depth + 1, budget, strict, inside_has or relative)
         except ValueError:
             parsed = []
-        if len(parsed) != 1 or len(parsed[0][1]) != 1:
-            if strict or name == "not":
+        if len(parsed) != 1 or (not relative and len(parsed[0][1]) != 1):
+            if strict or name in ("not", "has"):
                 raise InvalidRule
             continue
         specificity, chain, _ = parsed[0]
-        choices.add(chain[0][1])
+        if relative:
+            chain[0] = relation, chain[0][1]
+            choices.add(tuple(chain))
+        else:
+            choices.add(chain[0][1])
         if name != "where":
             maximum = max(maximum, specificity)
     if not choices:
         raise InvalidRule
+    if relative:
+        return ("has", frozenset(choices)), maximum, end
     return ("logical", name == "not", frozenset(choices)), maximum, end
 
 
@@ -1363,7 +1376,7 @@ def selectors(source, *, strict=False):
         return []
 
 
-def selector_list(source, depth, budget, strict):
+def selector_list(source, depth, budget, strict, inside_has=False):
     # 属性値内の空白・カンマ・> は区切らない。不正な一覧は規則ごと捨てる。
     result = []
     chain = []
@@ -1383,6 +1396,8 @@ def selector_list(source, depth, budget, strict):
             double = source.startswith("::", pos)
             if match := PSEUDO.match(source, pos + double):
                 name = css_decode(match[1]).translate(ASCII_LOWER)
+                if inside_has and (double or name in ("before", "after", "first-line", "first-letter")):
+                    raise InvalidRule
                 if not depth and name in ("before", "after"):
                     pseudo = name
                     tags += 1
@@ -1392,8 +1407,9 @@ def selector_list(source, depth, budget, strict):
                     break
                 if double:
                     return []
-                if name in ("not", "is", "where") and source.startswith("(", match.end()):
-                    part, score, pos = logical_selector(source, match.end(), name, depth, budget, strict)
+                if name in ("not", "is", "where", "has") and source.startswith("(", match.end()):
+                    part, score, pos = logical_selector(
+                        source, match.end(), name, depth, budget, strict, inside_has)
                     ids += score[0]
                     qualifiers += score[1]
                     tags += score[2]
@@ -1686,8 +1702,18 @@ class Stylesheet:
         self.last_inputs = None
         self.index = {}
 
+        self.relative = {}
+        self.records = []
+        self.by_source = {}
+
         def register(parts):
             for part in parts:
+                if part[0] == "has" and part not in self.relative:
+                    self.structural = True
+                    self.relative[part] = part[1]
+                    for chain in part[1]:
+                        for _, compound in chain:
+                            register(compound)
                 if part[0] == "logical" and part not in self.logical:
                     for choice in part[2]:
                         register(choice)
@@ -1704,7 +1730,51 @@ class Stylesheet:
             register(parts)
             key = min(parts, key=frequency.get)
             self.index.setdefault(key, []).append((parts, mask))
+        if self.relative:
+            self.compile_relative()
         self.ready = True
+
+    def compile_relative(self):
+        # 各列の先頭に起点用の1ビットを置く。末尾から右シフトして
+        # 直前の成分へ進む。異なる列の間には一致を伝えない。
+        self.anchors = {}
+        self.anchor_mask = 0
+        self.reverse_index = {}
+        self.ends = 0
+        self.edges = dict.fromkeys((" ", ">", "+", "~"), 0)
+        masks = {}
+        bit = 1
+        for part, chains in self.relative.items():
+            for chain in chains:
+                self.anchors[bit.bit_length()] = part
+                self.anchor_mask |= bit
+                for relation, parts in chain:
+                    self.edges[relation] |= bit
+                    bit <<= 1
+                    masks[parts] = masks.get(parts, 0) | bit
+                self.ends |= bit
+                bit <<= 1
+        frequency = Counter(part for parts in masks for part in parts)
+        for parts, mask in masks.items():
+            key = min(parts, key=frequency.get)
+            self.reverse_index.setdefault(key, []).append((parts, mask))
+
+    def resolve_relative(self):
+        # 親より子、兄より弟を先に処理。子孫と後続兄弟だけは累積し、
+        # 直後の兄弟の結果は要素ごとに置き換える。深さによる再帰は不要。
+        edges = self.edges
+        while self.records:
+            parent, tag, ordinal, facts = self.records.pop()
+            node = parent.facts(tag, ordinal, self.positions, facts)
+            self.add_logical(facts)
+            matched = self.match_mask(facts, self.reverse_index)
+            candidates = node.relative | parent.following
+            previous = (matched & (self.ends | candidates)) >> 1
+            parent.relative |= (previous & edges[">"]) | ((previous | node.relative) & edges[" "])
+            parent.following = ((previous & edges["+"]) |
+                                ((previous | parent.following) & edges["~"]))
+            node.relative = candidates & self.anchor_mask
+
 
     def attribute_facts(self, name, value):
         # 同じ属性値が続く場合は再利用。保持する値は属性名ごとに直近の一つ。
@@ -1727,7 +1797,28 @@ class Stylesheet:
         self.last_tests[name] = value, hits
         return hits
 
-    def match(self, tag, attributes, parent):
+    def add_logical(self, facts):
+        if self.logical:
+            # 引数に関係する成分が同じなら直前の結果を再利用する。
+            inputs = facts & self.logical_inputs
+            if inputs != self.last_inputs:
+                self.last_inputs = inputs
+                self.last_logical = inputs.copy()
+                for part, choices in self.logical.items():
+                    if any(choice <= self.last_logical for choice in choices) != part[1]:
+                        self.last_logical.add(part)
+            facts.update(self.last_logical)
+
+    @staticmethod
+    def match_mask(facts, index):
+        matched = 0
+        for key in facts:
+            for parts, mask in index.get(key, ()):
+                if parts <= facts:
+                    matched |= mask
+        return matched
+
+    def match(self, tag, attributes, parent, position=None):
         if not self.rules:
             return self.compute(0, attributes, parent, SelectorState())
         if not self.ready:
@@ -1740,27 +1831,30 @@ class Stylesheet:
             if name in self.tests:
                 facts.update(self.attribute_facts(name, value or ""))
         node = None
-        if parent.node is not None:
+        if parent.node is not None or parent.seen is not None:
             if parent.seen is None:
                 node = parent.node.append(tag)
+                if self.relative:
+                    ordinal = len(parent.node.by_tag[tag]) - 1
+                    self.records.append((parent.node, tag, ordinal, facts.copy()))
+                    if position is not None:
+                        self.by_source[position] = parent.node, ordinal
             else:
-                node = parent.node.facts(tag, parent.seen[tag], self.positions, facts)
+                # :has() で表の移動先が変わっても、元の開始タグに対応する
+                # 構造解析時の親と番号を使う。暗黙要素は従来どおり順に照合。
+                container, ordinal = parent.node, parent.seen[tag]
+                if self.relative and position is not None:
+                    container, ordinal = self.by_source.get(position, (None, 0))
+                if container is not None:
+                    node = container.facts(tag, ordinal, self.positions, facts)
                 parent.seen[tag] += 1
-        if self.logical:
-            # 引数に関係する成分が同じなら直前の結果を再利用する。
-            inputs = facts & self.logical_inputs
-            if inputs != self.last_inputs:
-                self.last_inputs = inputs
-                self.last_logical = inputs.copy()
-                for part, choices in self.logical.items():
-                    if any(choice <= self.last_logical for choice in choices) != part[1]:
-                        self.last_logical.add(part)
-            facts.update(self.last_logical)
-        matched = 0
-        for key in facts:
-            for parts, mask in self.index.get(key, ()):
-                if parts <= facts:
-                    matched |= mask
+                if node is not None and self.relative:
+                    bits = node.relative
+                    while bits:
+                        facts.add(self.anchors[bits.bit_length()])
+                        bits ^= 1 << (bits.bit_length() - 1)
+        self.add_logical(facts)
+        matched = self.match_mask(facts, self.index)
         # 親で成立した接頭部を1つ進める。子孫候補だけはさらに下へ引き継ぐ。
         matched &= (self.starts | parent.children | parent.descendants |
                     parent.adjacent | parent.siblings)
@@ -1771,7 +1865,7 @@ class Stylesheet:
         state = SelectorState(following & self.children,
                               parent.descendants | (following & self.descendants))
         state.node = node
-        if node is not None and parent.seen is not None:
+        if parent.seen is not None:
             state.seen = Counter()
         # 疑似要素は兄弟履歴に加えず、対象の継承値が決まってから計算する。
         generated = matched & (self.pseudos["before"] | self.pseudos["after"])
@@ -1819,8 +1913,8 @@ class Stylesheet:
             self.last_computed[baseline] = matched, variables, computed, props.copy()
         return props, computed
 
-    def resolve(self, tag, attributes, parent, states=None, *, push=False):
-        props, state = self.match(tag, attributes, states[-1] if states else SelectorState())
+    def resolve(self, tag, attributes, parent, states=None, *, push=False, position=None):
+        props, state = self.match(tag, attributes, states[-1] if states else SelectorState(), position)
         if push:
             states.append(state)
         return self.style(tag, attributes, parent, props)
@@ -1899,7 +1993,8 @@ Effects = namedtuple("Effects", "bold italic strike underline note align leading
 class TableEvents:
     """表前へ移す本文と表構造を分け、HTML に戻さずに解析イベントを再生する。"""
 
-    def __init__(self, attrs, css, style, state):
+    def __init__(self, attrs, css, style, state, position):
+        self.position = position
         self.attrs = attrs
         self.css = css
         self.styles = [style]
@@ -1926,7 +2021,7 @@ class TableEvents:
             self.wrappers.clear()
         if tag == "col":
             if start:
-                self.css.match(tag, dict(value[0]), self.states[-1])
+                self.css.match(tag, dict(value[0]), self.states[-1], value[2])
             return
         if start:
             stops = GROUPS if tag == "tr" else GROUPS + ("tr",) if tag in CELLS else ()
@@ -1943,11 +2038,11 @@ class TableEvents:
             # 再生時と同じ暗黙の行と caption を兄弟セレクターの履歴に残す。
             if tag in CELLS and (not self.parts or self.parts[-1] != "tr"):
                 self.push_part("tr", {})
-            self.push_part(tag, dict(value[0]))
+            self.push_part(tag, dict(value[0]), value[2])
 
-    def push_part(self, tag, attrs):
+    def push_part(self, tag, attrs, position=None):
         self.parts.append(tag)
-        style = self.css.resolve(tag, attrs, self.styles[-1], self.states, push=True)
+        style = self.css.resolve(tag, attrs, self.styles[-1], self.states, push=True, position=position)
         self.styles.append(style)
 
     def append(self, event, tag, value=None):
@@ -2049,6 +2144,7 @@ class Document(PageParser):
         self.targets = []
         self.pending_ids = []
         self.anchors = {}
+        self.anchor_mask = 0
         self.anchor_order = []
         self.headings = []
         self.seen_ids = set()
@@ -2085,9 +2181,9 @@ class Document(PageParser):
         self.control = None
 
     def handle_starttag(self, tag, attrs):
-        self.start_element(tag, attrs, self.get_starttag_text())
+        self.start_element(tag, attrs, self.get_starttag_text(), self.getpos())
 
-    def start_element(self, tag, attrs, source, *, replay=False):
+    def start_element(self, tag, attrs, source, position=None, *, replay=False):
         # 暗黙生成と明示開始のどちらでも一度だけ積む。後続タグは表の構造にも数えない。
         if self.roots and tag in self.roots:
             if self.templates or self.embedded or self.in_title or tag in self.started_roots:
@@ -2095,7 +2191,7 @@ class Document(PageParser):
             self.started_roots.add(tag)
             attrs = self.roots[tag].items()
         if self.buffered_table:
-            if not self.buffered_table.append("start", tag, (attrs, source)):
+            if not self.buffered_table.append("start", tag, (attrs, source, position)):
                 return
             self.flush_table(True)
         if self.https:
@@ -2130,7 +2226,7 @@ class Document(PageParser):
             if self.before_body and tag != "html":
                 if self.head_state is None:
                     if not self.stack and not self.https:
-                        self.handle_starttag("html", [])
+                        self.start_element("html", [], None)
                     attrs_head = dict(attrs) if tag == "head" else {}
                     _, self.head_state = self.css.match("head", attrs_head, self.selector_states[-1])
                 # 明示的な head の外の template は、本文先頭でも兄弟に数える。
@@ -2139,10 +2235,10 @@ class Document(PageParser):
                 elif tag not in HEAD_CONTENT or (tag == "template" and not self.in_head):
                     self.before_body = False
                     if tag not in ("body", "frameset") and not self.https:
-                        self.handle_starttag("body", [])
+                        self.start_element("body", [], None)
             if tag in UNSTACKED and tag != "head":
                 parent_state = self.head_state if self.before_body else self.selector_states[-1]
-                _, child_state = self.css.match(tag, dict(attrs), parent_state)
+                _, child_state = self.css.match(tag, dict(attrs), parent_state, position)
                 if tag in ("style", "script", "title"):
                     self.raw_state = child_state
         if tag == "template":
@@ -2174,11 +2270,11 @@ class Document(PageParser):
                     probe.seen = Counter(table=state.seen["table"])
                 parent = self.stack[-1][1] if self.stack else DEFAULT_STYLE
                 states = [probe]
-                visibility = self.css.resolve(tag, dict(attrs), parent, states, push=True)
+                visibility = self.css.resolve(tag, dict(attrs), parent, states, push=True, position=position)
                 closed_details = (self.stack and self.stack[-1][0] == "details"
                                   and not self.details[-1].opened)
                 if visibility.displayed and visibility.visible and not closed_details:
-                    self.buffered_table = TableEvents(attrs, self.css, visibility, states[-1])
+                    self.buffered_table = TableEvents(attrs, self.css, visibility, states[-1], position)
                     return
             if tag in TABLE_TAGS and not self.open_table_part(tag):
                 return
@@ -2198,7 +2294,7 @@ class Document(PageParser):
                 previous = max(ITEMS, key=self.last)
                 self.close_element(previous)
             elif tag == "img" and not (alt := dict(attrs).get("alt")):
-                self.css.match(tag, dict(attrs), self.selector_states[-1])
+                self.css.match(tag, dict(attrs), self.selector_states[-1], position)
                 return
             parent = self.stack[-1][1] if self.stack else DEFAULT_STYLE
             if self.stack and self.stack[-1][0] == "frameset" and tag not in ("frameset", "noframes"):
@@ -2212,7 +2308,7 @@ class Document(PageParser):
                     summary = detail
                 elif not detail.opened:
                     parent = parent._replace(displayed=False)
-            style = self.css.resolve(tag, attributes, parent, self.selector_states, push=True)
+            style = self.css.resolve(tag, attributes, parent, self.selector_states, push=True, position=position)
             if tag == "details":
                 index = self.detail_count
                 self.detail_count += 1
@@ -2375,7 +2471,7 @@ class Document(PageParser):
         self.before_depth -= 1
         while len(self.stack) > level:
             self.pop_element()
-        self.start_element("table", table.attrs, None, replay=True)
+        self.start_element("table", table.attrs, None, table.position, replay=True)
         self.replay_events(table.inside)
         if closed:
             self.handle_endtag("table")
@@ -2451,7 +2547,7 @@ class Document(PageParser):
         while self.stack[-1][0] not in stops:
             self.pop_element()
         if tag in CELLS and self.stack[-1][0] != "tr":
-            self.handle_starttag("tr", [])
+            self.start_element("tr", [], None)
         return True
 
     def close(self):
@@ -2594,7 +2690,7 @@ class Document(PageParser):
             return
         if (self.before_body and not self.https and not self.in_title and not self.raw
                 and not self.templates and data.strip(" \t\n\r\f")):
-            self.handle_starttag("body", [])
+            self.start_element("body", [], None)
         state = self.selector_states[-1]
         if (self.in_title or self.raw) and self.raw_state and not self.embedded:
             state = self.raw_state
@@ -3271,6 +3367,8 @@ def main():
                 doc.toggled = set(json.loads(sys.argv[5]))
                 doc.feed(source)
                 doc.close()
+                if css.relative:
+                    css.resolve_relative()
                 doc = Document(css=css, roots=roots)
                 doc.selector_states[0].node = tree
                 doc.selector_states[0].seen = Counter()
