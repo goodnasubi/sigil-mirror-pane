@@ -147,7 +147,9 @@ INLINE = ("small", "sub", "sup", "mark", "time", "abbr", "cite", "q",
           "kbd", "samp", "var", "ins", "del", "s", "u")
 INLINE += ("ruby", "rt", "rp", "bdi", "bdo", "data", "meter", "progress")
 FORM_INLINE = ("label", "input", "select", "option", "optgroup", "textarea", "button", "datalist", "output")
-INLINE += FORM_INLINE
+MEDIA_VOID = ("embed", "source", "track", "area")
+MEDIA = MEDIA_VOID + ("audio", "video", "iframe", "canvas", "svg", "object", "picture", "map")
+INLINE += FORM_INLINE + MEDIA
 BLOCKS = HEADINGS + ("p", "div", "ul", "ol", "li", "blockquote", "pre") + TABLE_TAGS + BODY_TAGS
 BLOCKS += SECTIONS + ("hr", "form", "fieldset", "legend")
 TAGS = BLOCKS + INLINE + ("img", "span", "strong", "em", "code")
@@ -337,6 +339,9 @@ class Document(HTMLParser):
         self.current = None
         self.raw = None
         self.templates = 0
+        self.embedded = None
+        self.embedded_depth = 0
+        self.svg_text = None
         self.counter = self.button = self.wasm = False
         self.control = None
 
@@ -361,6 +366,16 @@ class Document(HTMLParser):
                       or (name == "data" and tag == "object")
                       or (name == "href" and tag not in ("a", "area"))):
                     check_resource(value)
+        # 埋め込み内でも上の参照先検査と style の検査は省かない。
+        if self.embedded:
+            if tag == self.embedded:
+                self.embedded_depth += 1
+            elif tag in ("style", "script", "textarea"):
+                self.raw = tag
+            elif self.embedded == "svg" and tag in ("title", "desc") and not self.svg_text:
+                self.svg_text = tag
+                self.add_text(f"[{tag}]")
+            return
         if tag == "template":
             self.templates += 1
         if not self.templates:
@@ -414,6 +429,17 @@ class Document(HTMLParser):
             if tag == "hr":
                 self.add_text("─")
                 self.pop_element()
+                return
+            if tag in MEDIA:
+                values = dict(reversed(attrs))
+                names = ("alt", "aria-label", "title", "label") if tag == "track" else ("alt", "aria-label", "title")
+                fields = [f"{name}={value}" for name in names if (value := (values.get(name) or "").strip())]
+                self.add_text("[" + " ".join([tag] + fields) + "]")
+                if tag in MEDIA_VOID:
+                    self.pop_element()
+                elif tag in ("iframe", "svg"):
+                    self.embedded = tag
+                    self.embedded_depth = 1
                 return
             if tag in FORM_INLINE:
                 self.show_form_part(tag, dict(reversed(attrs)))
@@ -486,6 +512,17 @@ class Document(HTMLParser):
                 self.add_text(label)
 
     def handle_endtag(self, tag):
+        if self.embedded:
+            if tag == self.raw:
+                self.raw = None
+            if tag == self.svg_text:
+                self.svg_text = None
+            if tag == self.embedded:
+                self.embedded_depth -= 1
+                if not self.embedded_depth:
+                    self.embedded = self.svg_text = None
+                    self.pop_element()
+            return
         if tag == "template" and self.templates:
             self.templates -= 1
         if tag == self.control:
@@ -592,6 +629,8 @@ class Document(HTMLParser):
         if self.raw == "style":
             if self.https:
                 check_resource(data, css=True)
+            if self.embedded:
+                return
             for rule in data.split("}")[:-1]:
                 selector, _, declarations = rule.partition("{")
                 tag = selector.strip().lower()
@@ -600,6 +639,9 @@ class Document(HTMLParser):
                         match = re.fullmatch(r"color\s*:\s*(#[0-9a-f]{6})", value.strip().lower())
                         if match:
                             self.colors[tag] = match[1]
+        elif self.embedded:
+            if self.svg_text and not self.raw:
+                self.add_text(data)
         elif self.raw is None and self.stack and not self.templates:
             if self.cdata_elem == "textarea":
                 data = unescape(data)
