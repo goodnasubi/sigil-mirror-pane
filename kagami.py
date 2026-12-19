@@ -365,7 +365,20 @@ NAMED_COLORS = {
 }
 
 
+def unclosed_variables(source):
+    # 閉じ忘れた var( だけは宣言・規則の区切りを覆い隠さない。
+    stack = []
+    if VAR_OPEN.search(source):
+        for token in VALUE_TOKEN.finditer(source):
+            if token[0] == "(" or token[0].lower() == "var(":
+                stack.append(token)
+            elif token[0] == ")" and stack:
+                stack.pop()
+    return {token.end() - 1 for token in stack if token[0] != "("}
+
+
 def css_parts(source):
+    broken = unclosed_variables(source)
     # 引用符・関数・入れ子の内部の区切りを、別の規則や宣言として扱わない。
     start = 0
     ends = []
@@ -381,7 +394,7 @@ def css_parts(source):
                 quote = None
         elif char in "'\"":
             quote = char
-        elif char in "([{":
+        elif char in "([{" and i not in broken:
             if not ends and char == "{":
                 opening = i
             ends.append({"(": ")", "[": "]", "{": "}"}[char])
@@ -530,59 +543,229 @@ class Box:
                 (x + left, y + top, x + width - right, y + height - bottom, self.lines))
 
 
+MAX_VAR_DEPTH = 32
+MAX_VAR_LENGTH = 4096
+VAR_OPEN = re.compile(r"(?<![\w-])var\(", re.I)
+VALUE_TOKEN = re.compile(r"""\\.|"[^"\\]*(?:\\.[^"\\]*)*"|'[^'\\]*(?:\\.[^'\\]*)*'|(?<![\w-])var\(|[(),]""", re.I)
+Pending = namedtuple("Pending", "name parts")
+
+
+def custom_name(name):
+    if name.startswith("--") and len(name) > 2 and re.fullmatch(IDENT, name):
+        return css_decode(name)
+    raise ValueError
+
+
+def variable_parts(value):
+    # 文字列はそのまま残し、var の最初の直下のカンマだけで分ける。
+    parts = []
+    stack = []
+    start = 0
+    for token in VALUE_TOKEN.finditer(value):
+        word = token[0].lower()
+        if word == "var(":
+            parts.append(value[start:token.start()])
+            stack.append((parts, token.end(), None))
+            parts = []
+            start = token.end()
+        elif word == "(":
+            stack.append(None)
+        elif word == "," and stack and stack[-1] and stack[-1][2] is None:
+            outer, pos, _ = stack[-1]
+            stack[-1] = outer, pos, custom_name(value[pos:token.start()].strip())
+            start = token.end()
+        elif word == ")":
+            if not stack:
+                raise ValueError
+            frame = stack.pop()
+            if frame:
+                outer, pos, name = frame
+                if name is None:
+                    name = custom_name(value[pos:token.start()].strip())
+                    fallback = None
+                else:
+                    parts.append(value[start:token.start()])
+                    fallback = parts
+                parts = outer
+                parts.append((name, fallback))
+                start = token.end()
+    if stack:
+        raise ValueError
+    parts.append(value[start:])
+    return parts
+
+
+def references(parts):
+    pending = [parts]
+    while pending:
+        for part in pending.pop():
+            if isinstance(part, tuple):
+                name, fallback = part
+                yield name
+                if fallback:
+                    pending.append(fallback)
+
+
+def expand(parts, variables, remaining=MAX_VAR_DEPTH):
+    output = []
+    length = depth = 0
+    for part in parts:
+        if isinstance(part, tuple):
+            name, fallback = part
+            if not remaining:
+                return None
+            result = variables.get(name)
+            if result is None and fallback is not None:
+                result = expand(fallback, variables, remaining - 1)
+            if result is None:
+                return None
+            part, used = result
+            depth = max(depth, used + 1)
+            if depth > remaining:
+                return None
+        length += len(part)
+        if length > MAX_VAR_LENGTH:
+            return None
+        output.append(part)
+    return "".join(output), depth
+
+
+def compute_variables(local, inherited):
+    # 定義した要素で一度だけ評価する。長い依存列でも Python の再帰を使わない。
+    values = inherited.copy()
+    active = {}
+    cyclic = set()
+    done = set()
+    for name in local:
+        if name in done:
+            continue
+        stack = [(name, references(local[name]))]
+        active[name] = 0
+        while stack:
+            key, dependencies = stack[-1]
+            for dep in dependencies:
+                if dep not in local or dep in done:
+                    continue
+                if dep in active:
+                    # 未使用のフォールバックを通る循環も無効。
+                    for member, _ in stack[active[dep]:]:
+                        cyclic.add(member)
+                    continue
+                active[dep] = len(stack)
+                stack.append((dep, references(local[dep])))
+                break
+            else:
+                values[key] = None if key in cyclic else expand(local[key], values)
+                done.add(key)
+                stack.pop()
+                del active[key]
+    return values
+
+
+def computed_properties(props, inherited):
+    local = {key: props.pop(key) for key in list(props)
+             if isinstance(key, str) and key.startswith("--")}
+    variables = compute_variables(local, inherited) if local else inherited
+    resolved = {}
+    for key, pending in list(props.items()):
+        if not isinstance(pending, Pending):
+            continue
+        # 省略形は一度だけ解釈し、勝った辺・成分に限って反映する。
+        if pending.name not in resolved:
+            result = expand(pending.parts, variables)
+            resolved[pending.name] = (parse_value(pending.name, result[0].strip().lower())
+                                      if result else {})
+        parsed = resolved[pending.name]
+        if key in parsed:
+            props[key] = parsed[key]
+        else:
+            del props[key]
+    return variables
+
+
 def declarations(source):
     result = {}
     for part, block in css_parts(source):
         if block is not None:
             continue
-        name, _, value = part.lower().partition(":")
+        name, colon, value = part.partition(":")
+        if not colon:
+            continue
         name, value = name.strip(), value.strip()
-        if name == "display" and valid_display(value):
-            result[name] = value
-        elif name == "visibility" and value in ("visible", "hidden", "collapse"):
-            result[name] = value == "visible"
-        elif name == "font-weight":
-            if value in ("normal", "bold"):
-                result[name] = value == "bold"
-            elif re.fullmatch(r"[1-9]00", value):
-                result[name] = int(value) >= 600
-        elif name == "font-style" and value in ("normal", "italic"):
-            result[name] = value == "italic"
-        elif name == "text-align" and value in ("left", "center", "right", "justify"):
-            result[name] = value
-        elif name == "text-decoration":
-            lines = frozenset(value.split())
-            if value == "none":
-                result[name] = frozenset()
-            elif lines and lines <= {"underline", "line-through"}:
-                result[name] = lines
-        elif name == "line-height":
-            if value == "normal":
-                result[name] = None
-            elif match := re.fullmatch(r"([0-9]*\.[0-9]+|[0-9]+)(px|%)?", value):
-                number, unit = match.groups()
-                amount = float(number)
-                if amount > 0:
-                    if unit == "%":
-                        amount /= 100
-                    result[name] = (min(amount, 192 if unit == "px" else 4), unit == "px")
-        elif name == "font-size":
-            if re.fullmatch(r"[0-9]+px", value):
-                digits = value[:-2].lstrip("0")
-                if 1 <= len(digits) <= 2 and 8 <= int(digits) <= 48:
-                    result[name] = int(digits)
-        elif name in ("color", "background-color"):
-            if name == "background-color" and value == "transparent":
-                result[name] = None
-            elif color := css_color(value):
-                result[name] = color
-        elif name == "font-family":
-            for family in value.split(","):
-                if family.strip() in ("monospace", "serif", "sans-serif"):
-                    result[name] = family.strip()
-                    break
-        elif match := BOX_PROPERTY.fullmatch(name):
-            box_declaration(result, match, value.split())
+        try:
+            if name.startswith("--"):
+                result[custom_name(name)] = variable_parts(value)
+                continue
+            name = name.lower()
+            if VAR_OPEN.search(value):
+                pending = Pending(name, variable_parts(value))
+                if match := BOX_PROPERTY.fullmatch(name):
+                    kind, side, component = match.groups()
+                    if kind != "border" and component:
+                        continue
+                    kinds = (component or kind,)
+                    if kind == "border" and not component:
+                        kinds = ("style", "width", "color")
+                    for edge in (side,) if side else SIDES:
+                        for field in kinds:
+                            result[field, edge] = pending
+                else:
+                    result[name] = pending
+            else:
+                result.update(parse_value(name, value.lower()))
+        except ValueError:
+            continue
+    return result
+
+
+def parse_value(name, value):
+    result = {}
+    if name == "display" and valid_display(value):
+        result[name] = value
+    elif name == "visibility" and value in ("visible", "hidden", "collapse"):
+        result[name] = value == "visible"
+    elif name == "font-weight":
+        if value in ("normal", "bold"):
+            result[name] = value == "bold"
+        elif re.fullmatch(r"[1-9]00", value):
+            result[name] = int(value) >= 600
+    elif name == "font-style" and value in ("normal", "italic"):
+        result[name] = value == "italic"
+    elif name == "text-align" and value in ("left", "center", "right", "justify"):
+        result[name] = value
+    elif name == "text-decoration":
+        lines = frozenset(value.split())
+        if value == "none":
+            result[name] = frozenset()
+        elif lines and lines <= {"underline", "line-through"}:
+            result[name] = lines
+    elif name == "line-height":
+        if value == "normal":
+            result[name] = None
+        elif match := re.fullmatch(r"([0-9]*\.[0-9]+|[0-9]+)(px|%)?", value):
+            number, unit = match.groups()
+            amount = float(number)
+            if amount > 0:
+                if unit == "%":
+                    amount /= 100
+                result[name] = (min(amount, 192 if unit == "px" else 4), unit == "px")
+    elif name == "font-size":
+        if re.fullmatch(r"[0-9]+px", value):
+            digits = value[:-2].lstrip("0")
+            if 1 <= len(digits) <= 2 and 8 <= int(digits) <= 48:
+                result[name] = int(digits)
+    elif name in ("color", "background-color"):
+        if name == "background-color" and value == "transparent":
+            result[name] = None
+        elif color := css_color(value):
+            result[name] = color
+    elif name == "font-family":
+        for family in value.split(","):
+            if family.strip() in ("monospace", "serif", "sans-serif"):
+                result[name] = family.strip()
+                break
+    elif match := BOX_PROPERTY.fullmatch(name):
+        box_declaration(result, match, value.split())
     return result
 
 
@@ -776,9 +959,10 @@ def selector_list(source):
 
 
 class SelectorState:
-    __slots__ = ("children", "descendants", "adjacent", "siblings", "node", "seen")
+    __slots__ = ("children", "descendants", "adjacent", "siblings", "node", "seen", "variables")
 
     def __init__(self, children=0, descendants=0):
+        self.variables = {}
         self.node = self.seen = None
         self.children = children
         self.descendants = descendants
@@ -787,6 +971,7 @@ class SelectorState:
 
 class Stylesheet:
     def __init__(self):
+        self.last_computed = None
         self.rules = []
         self.ready = False
 
@@ -805,6 +990,7 @@ class Stylesheet:
         self.structural = False
         self.tests = {}
         self.last_tests = {}
+        self.last_computed = None
         self.properties = {}
         self.values = {}
         masks = {}
@@ -866,7 +1052,7 @@ class Stylesheet:
 
     def match(self, tag, attributes, parent):
         if not self.rules:
-            return {}, SelectorState()
+            return self.compute(0, attributes, parent, SelectorState())
         if not self.ready:
             self.compile()
         facts = {("*",), ("tag", tag), ("#", attributes.get("id"))}
@@ -900,19 +1086,32 @@ class Stylesheet:
         state.node = node
         if node is not None and parent.seen is not None:
             state.seen = Counter()
+        return self.compute(matched, attributes, parent, state)
+
+    def compute(self, matched, attributes, parent, state):
+        inline = attributes.get("style")
+        # 同じ規則が連続する兄弟・子孫では、展開済みの値を共有する。
+        if not inline and self.last_computed:
+            bits, inherited, variables, props = self.last_computed
+            if bits == matched and (parent.variables is inherited or parent.variables is variables):
+                state.variables = variables
+                return props.copy(), state
         props = {}
-        for name, mask in self.properties.items():
-            if winners := matched & mask:
-                props[name] = self.values[winners.bit_length()][name]
+        if matched:
+            for name, mask in self.properties.items():
+                if winners := matched & mask:
+                    props[name] = self.values[winners.bit_length()][name]
+        if inline:
+            props.update(declarations(inline))
+        state.variables = computed_properties(props, parent.variables)
+        if not inline:
+            self.last_computed = matched, parent.variables, state.variables, props.copy()
         return props, state
 
     def resolve(self, tag, attributes, parent, states=None, *, push=False):
         props, state = self.match(tag, attributes, states[-1] if states else SelectorState())
         if push:
             states.append(state)
-        inline = attributes.get("style")
-        if inline:
-            props.update(declarations(inline))
         if tag == "mark":
             props.setdefault("background-color", "#ffff00")
         elif tag in ("code", "pre", "kbd", "samp", "var"):
@@ -1224,6 +1423,7 @@ class Document(PageParser):
                 # 元の表が非表示なら移動で本文を復活させない。仮照合は兄弟履歴を進めない。
                 state = self.selector_states[-1]
                 probe = SelectorState(state.children, state.descendants)
+                probe.variables = state.variables
                 probe.adjacent, probe.siblings = state.adjacent, state.siblings
                 # 仮照合は集計に含めず、再生時も本照合の位置を進めない。
                 if state.seen is not None:
