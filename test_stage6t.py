@@ -85,7 +85,7 @@ class HiddenTests(unittest.TestCase):
     def test_unsupported(self):
         page = b"""<style>#a,p:hover{display:none} div~p{display:none}
             p++p{display:none} @media print{p{display:none}} p,[id!=x]{visibility:hidden}
-            p{display:none!important;opacity:0;position:absolute;clip:auto}</style>
+            p{display:none!importan;opacity:0;position:absolute;clip:auto}</style>
             <div><p id="a">A</p><p>B</p></div><template><p>X</p></template>
             <script>Y</script>"""
         self.assertEqual(document_text(layout(page, 320)), "A\nB")

@@ -924,8 +924,39 @@ def computed_properties(props, inherited):
     return variables
 
 
+IMPORTANT = re.compile(r"![ \t\r\n\f]*important", re.I | re.ASCII)
+
+
+def priority(value):
+    if "!" in value:
+        quote = None
+        escaped = False
+        for i, char in enumerate(value):
+            if escaped:
+                escaped = False
+            elif char == "\\":
+                escaped = True
+            elif quote:
+                if char == quote:
+                    quote = None
+            elif char in "'\"":
+                quote = char
+            elif char == "!":
+                if not IMPORTANT.fullmatch(value, i) or not value[:i].strip():
+                    raise ValueError
+                return value[:i].rstrip(), True
+    return value, False
+
+
+class Declarations(dict):
+    def __init__(self):
+        super().__init__()
+        self.important = set()
+
+
 def declarations(source):
-    result = {}
+    normal = Declarations()
+    important = {}
     for part, block in css_parts(source):
         if block is not None:
             continue
@@ -934,6 +965,8 @@ def declarations(source):
             continue
         name, value = name.strip(), value.strip()
         try:
+            value, marked = priority(value)
+            result = important if marked else normal
             if name.startswith("--"):
                 result[custom_name(name)] = variable_parts(value)
                 continue
@@ -956,7 +989,9 @@ def declarations(source):
                 result.update(parse_value(name, value))
         except ValueError:
             continue
-    return result
+    normal.update(important)
+    normal.important.update(important)
+    return normal
 
 
 LENGTH = re.compile(r"([+-]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+))(px|em|rem|%)?")
@@ -1486,6 +1521,7 @@ SUPPORTS_DECL = re.compile(rf"({IDENT})\s*:\s*")
 
 
 def supports_declaration(name, value):
+    value, _ = priority(value.strip())
     if not value or ";" in value:
         raise ValueError
     if name.startswith("--"):
@@ -1611,6 +1647,7 @@ class Stylesheet:
         self.last_tests = {}
         self.last_computed = [None, None]
         self.properties = {}
+        self.important = {}
         self.values = {}
         masks = {}
         frequency = Counter()
@@ -1639,6 +1676,8 @@ class Stylesheet:
             if conditional:
                 self.conditional |= bit
             self.values[pos] = values
+            for name in values.important:
+                self.important[name] = self.important.get(name, 0) | bit
             for name in values:
                 self.properties[name] = self.properties.get(name, 0) | bit
         # 内側から順に評価し、結果を通常の成分と同じ照合用集合に加える。
@@ -1764,12 +1803,17 @@ class Stylesheet:
             bits, inherited, computed, props = self.last_computed[baseline]
             if bits == matched and (variables is inherited or variables is computed):
                 return props.copy(), computed
-        props = {}
+        props = dict(inline)
         if matched:
             for name, mask in self.properties.items():
-                if winners := matched & mask:
+                # 重要度を先に比較し、同じならインライン、詳細度、出現順の順。
+                winners = matched & self.important.get(name, 0)
+                if name in inline and (not winners or name in inline.important):
+                    continue
+                if not winners:
+                    winners = matched & mask
+                if winners:
                     props[name] = self.values[winners.bit_length()][name]
-        props.update(inline)
         computed = computed_properties(props, variables)
         if not inline:
             self.last_computed[baseline] = matched, variables, computed, props.copy()

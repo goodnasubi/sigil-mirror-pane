@@ -83,7 +83,7 @@ class LayoutTests(unittest.TestCase):
             #x{width:var(--w);text-transform:var(--case)}
             @media(min-width:150px){p{width:2px}#x{letter-spacing:1px}}
             </style><div><p id=x style="text-transform:lowercase;text-transform:bad;
-            width:16px!important;letter-spacing:normal">AbCd'''
+            width:16px!importan;letter-spacing:normal">AbCd'''
         self.assertEqual(document_text(layout(page, 160)), "abc\nd")
         self.assertEqual(document_text(paragraph("text-transform:capitalize",
                          "heLLo wo<span>rld</span> test", 400)), "HeLLo World Test")
