@@ -170,6 +170,8 @@ class Document:
     local_link: tuple | None = None
     history: deque = field(default_factory=new_history)
     future: list = field(default_factory=list)
+    layout_width: int | None = None
+    error_reason: str | None = None
     rows: list = field(default_factory=list)
     links: list = field(default_factory=list)
     controls: list = field(default_factory=list)
@@ -181,6 +183,8 @@ class Document:
 def layout_document(doc, width, zoom):
     doc.rows = layout(doc.data, width, zoom, links=doc.links, controls=doc.controls,
                       anchors=doc.anchors, headings=doc.headings, metadata=doc.metadata)
+    doc.layout_width = width
+    doc.error_reason = None
 
 
 @dataclass
@@ -384,7 +388,7 @@ class Viewer:
         if self.tabs is None:
             return
         if self.data is None:
-            label = "新しいタブ"
+            label = "エラー" if self.error_reason else "新しいタブ"
         else:
             label = self.metadata.get("title", "").strip() or self.url or self.local_name()
         self.tabs[self.current].label = " ".join(label.split())[:80]
@@ -444,10 +448,19 @@ class Viewer:
             self.link_boxes = {}
             self.selection = None
             self.canvas.configure(scrollregion=(0, 0, 0, 0))
+            if self.error_reason:
+                self.message.configure(text=self.error_reason)
+                self.message.pack(before=self.canvas, fill="x")
             self.refresh_tabs()
             self.entry.focus_set()
         else:
-            self.display_layout()
+            if self.layout_width != self.width:
+                self.reflow()
+                if self.data is None:
+                    self.entry.focus_set()
+                    return
+            else:
+                self.display_layout()
             self.root.update_idletasks()
             self.canvas.yview_moveto(tab.position)
             self.canvas.focus_set()
@@ -1250,6 +1263,7 @@ class Viewer:
         self.links.clear()
         self.canvas_links.clear()
         self.data = None
+        self.error_reason = reason
         self.metadata = {}
         self.headings = []
         self.end_find()

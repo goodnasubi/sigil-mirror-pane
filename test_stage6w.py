@@ -65,6 +65,61 @@ class TabTests(unittest.TestCase):
                 layout.assert_not_called()
                 fetch.assert_not_called()
 
+    def test_hidden_resize(self):
+        v = self.view
+        with patch("viewer.fetch", return_value=(URL, b"<p>" + b"abcdef " * 200 + b"</p>")) as fetch:
+            v.navigate(URL)
+            self.root.update()
+            old_rows = len(v.rows)
+            self.canvas.yview_moveto(0.35)
+            position = self.canvas.yview()[0]
+            self.assertGreater(position, 0)
+            self.key("t")
+            self.root.geometry("320x400")
+            self.root.update()
+            self.key("Tab")
+            self.assertGreater(len(v.rows), old_rows)
+            self.assertLessEqual(max(r["x"] + len(r["text"]) * r["size"] for r in v.rows),
+                                 self.canvas.winfo_width())
+            self.assertAlmostEqual(self.canvas.yview()[0], position, delta=0.002)
+            with patch("viewer.layout") as layout:
+                self.key("Tab")
+                self.key("Tab")
+                layout.assert_not_called()
+            fetch.assert_called_once_with(URL)
+
+    def test_hidden_resize_failure(self):
+        v = self.view
+        with patch("viewer.fetch", return_value=(URL, PAGE)):
+            v.navigate(URL)
+        self.key("t")
+        self.root.geometry("320x400")
+        self.root.update()
+        with patch("viewer.layout", side_effect=ViewerError("配置失敗")):
+            v.switch_tab(0)
+        self.assertIsNone(v.data)
+        self.assertEqual(v.message["text"], "配置失敗")
+        self.key("Tab")
+        self.assertEqual(v.current, 1)
+        self.assertFalse(v.message.winfo_ismapped())
+
+    def test_failed_tab(self):
+        v = self.view
+        with patch("viewer.fetch", side_effect=ViewerError("取得失敗")):
+            v.navigate(URL)
+        self.key("t")
+        self.key("Tab")
+        self.assertEqual(v.address.get(), URL)
+        self.assertTrue(v.message.winfo_ismapped())
+        self.assertEqual(v.message["text"], "取得失敗")
+        self.assertEqual(v.tab_buttons[0]["text"], "● エラー")
+        with patch("viewer.fetch", return_value=(URL, PAGE)):
+            v.navigate(URL)
+        self.key("Tab")
+        self.key("Tab")
+        self.assertFalse(v.message.winfo_ismapped())
+        self.assertEqual(v.tab_buttons[0]["text"], "● First")
+
     def test_link(self):
         v = self.view
         with patch("viewer.fetch", return_value=(URL, PAGE)) as fetch:
