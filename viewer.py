@@ -851,10 +851,8 @@ class Viewer:
             origin = self.url or "ローカル文書"
             self.webmcp_page = webmcp.Page(origin, self.data)
             self.webmcp_panel.pack(before=self.canvas, fill="x")
-        height = 0
-        if self.rows:
-            # 表のセルは列ごとに並べるため、最後の行が最も下とは限らない。
-            height = max(row["y"] + row["size"] * 5 // 4 for row in self.rows)
+        # 末尾の visibility:hidden も配置上の高さに含める。
+        height = self.metadata["height"]
         self.height = height
         self.canvas.configure(scrollregion=(0, 0, self.width, height))
         self.canvas.yview_moveto(0)

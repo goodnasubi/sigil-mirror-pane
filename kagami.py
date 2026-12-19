@@ -1,6 +1,7 @@
 """Kagami 段2a。閲覧器からは layout を呼び、文書は隔離後にだけ解釈する。"""
 
 import codecs
+from collections import namedtuple
 from email.message import Message
 import json
 import math
@@ -117,11 +118,11 @@ def _process(document, width, zoom, links, check_https, controls=None, charset="
         checked.codec = codec
         checked.legacy = codec != "utf-8"
         return checked
-    rows, targets, detected, positions, outline, title, codec, size = json.loads(worker.stdout)
+    rows, targets, detected, positions, outline, title, codec, size, height = json.loads(worker.stdout)
     if metadata is not None:
         if isinstance(document, CheckedDocument):
             codec = document.codec
-        metadata.update(title=title, codec=codec, size=size)
+        metadata.update(title=title, codec=codec, size=size, height=height)
     if headings is not None:
         headings[:] = outline
     if anchors is not None:
@@ -171,12 +172,14 @@ class Table:
         self.style = style
         self.caption = []
         self.rows = []
+        self.current_row = None
         self.group = None
         self.group_id = 0
 
 
 class Cell:
-    def __init__(self, header, span, rowspan):
+    def __init__(self, header, span, rowspan, visible):
+        self.visible = visible
         self.header = header
         self.span = span
         self.rowspan = rowspan
@@ -393,6 +396,36 @@ def css_parts(source):
         yield source[start:].strip(), None
 
 
+DISPLAY = set("""
+none contents block inline run-in flow flow-root table flex grid ruby list-item
+inline-block inline-table inline-flex inline-grid table-row-group table-header-group
+table-footer-group table-row table-cell table-column-group table-column table-caption
+ruby-base ruby-text ruby-base-container ruby-text-container
+""".split())
+# 外側・内側の二語指定（inline flex など）と list-item の組み合わせ。
+DISPLAY_OUTSIDE = {"block", "inline", "run-in"}
+DISPLAY_INSIDE = {"flow", "flow-root", "table", "flex", "grid", "ruby"}
+
+
+def valid_display(value):
+    if value in DISPLAY:
+        return True
+    words = value.split()
+    if len(words) not in (2, 3) or len(set(words)) != len(words):
+        return False
+    parts = set(words)
+    if "list-item" in parts:
+        parts.remove("list-item")
+        if not parts <= DISPLAY_OUTSIDE | {"flow", "flow-root"}:
+            return False
+    return (parts <= DISPLAY_OUTSIDE | DISPLAY_INSIDE
+            and len(parts & DISPLAY_OUTSIDE) <= 1 and len(parts & DISPLAY_INSIDE) <= 1)
+
+
+Style = namedtuple("Style", "color size background displayed visible")
+DEFAULT_STYLE = Style("#000000", None, None, True, True)
+
+
 def declarations(source):
     result = {}
     for part, block in css_parts(source):
@@ -400,7 +433,11 @@ def declarations(source):
             continue
         name, _, value = part.lower().partition(":")
         name, value = name.strip(), value.strip()
-        if name == "font-size":
+        if name == "display" and valid_display(value):
+            result[name] = value
+        elif name == "visibility" and value in ("visible", "hidden", "collapse"):
+            result[name] = value == "visible"
+        elif name == "font-size":
             if re.fullmatch(r"[0-9]+px", value):
                 digits = value[:-2].lstrip("0")
                 if 1 <= len(digits) <= 2 and 8 <= int(digits) <= 48:
@@ -444,7 +481,9 @@ class Stylesheet:
                     for name, value in values.items():
                         rule[name] = self.order, value
 
-    def resolve(self, tag, classes, inline, parent):
+    def resolve(self, tag, attributes, parent):
+        classes = (attributes.get("class") or "").split()
+        inline = attributes.get("style")
         # 同じ詳細度では class 属性内の順序によらず、文書中の後の規則を使う。
         props = {k: v for k, (_, v) in self.rules.get((tag, ""), {}).items()}
         for prefix in ("", tag):
@@ -456,30 +495,33 @@ class Stylesheet:
                         props[name] = pair[1]
         if inline:
             props.update(declarations(inline))
-        color, size, backdrop = parent
+        display = props.get("display", "none" if "hidden" in attributes else "inline")
         # 透明なセルには親の背景が透ける。背景自体は継承しない。
-        return (props.get("color", color), props.get("font-size", size),
-                props.get("background-color") or backdrop)
+        return Style(props.get("color", parent.color), props.get("font-size", parent.size),
+                     props.get("background-color") or parent.background,
+                     parent.displayed and display != "none", props.get("visibility", parent.visible))
 
 
 class Document(HTMLParser):
     CDATA_CONTENT_ELEMENTS = ("script", "style", "textarea")
 
-    def __init__(self, https=False):
+    def __init__(self, https=False, css=None):
         self.https = https
         super().__init__()
         self.blocks = []
-        self.css = Stylesheet()
+        self.css = css or Stylesheet()
+        self.collect_css = css is None
+        self.content_tags = []
         self.targets = []
         self.pending_ids = []
         self.anchors = {}
         self.headings = []
         self.seen_ids = set()
         self.link = None
+        self.link_stack = []
         self.stack = []
         self.text_blocks = []
         self.positions = {tag: [] for tag in TAGS}
-        self.styles = []
         self.lists = []
         self.selections = []
         self.disabled_groups = []
@@ -527,6 +569,7 @@ class Document(HTMLParser):
                 self.raw = tag
             elif self.embedded == "svg" and tag in ("title", "desc") and not self.svg_text:
                 self.svg_text = tag
+                self.svg_style = self.css.resolve(tag, dict(attrs), self.stack[-1][1])
                 self.add_text(f"[{tag}]")
             return
         if tag == "title" and not self.title_seen and not self.templates and not self.raw:
@@ -537,17 +580,17 @@ class Document(HTMLParser):
             if tag == "script" and self.get_starttag_text() == P2_SCRIPT:
                 self.wasm = True
             element = (tag, dict(attrs).get("id"))
-            if identifier := element[1]:
-                if identifier not in self.seen_ids:
-                    self.seen_ids.add(identifier)
-                    self.pending_ids.append(identifier)
             if element == ("button", "add"):
                 self.button = True
                 self.control = tag
             elif element == ("span", "count"):
                 self.counter = True
                 self.control = tag
-        if tag in TAGS and not self.templates:
+        # 表示対象外のラッパーも、子孫の表示判定にだけ使う。
+        wrapper = not self.https and tag not in (
+            "head", "title", "script", "style", "template", "base", "link", "meta",
+            "col", "param", "wbr", "basefont", "bgsound", "frame", "keygen")
+        if (tag in TAGS or wrapper) and not self.templates:
             if tag in TABLE_TAGS and not self.open_table_part(tag):
                 return
             if tag in BLOCKS:
@@ -567,24 +610,35 @@ class Document(HTMLParser):
                 self.close_element(previous)
             elif tag == "img" and not (alt := dict(attrs).get("alt")):
                 return
-            parent = self.stack[-1][1] if self.stack else None
-            style = len(self.styles)
+            parent = self.stack[-1][1] if self.stack else DEFAULT_STYLE
             attributes = dict(attrs)
-            classes = (attributes.get("class") or "").split()
-            self.styles.append((tag, parent, classes, attributes.get("style")))
+            style = self.css.resolve(tag, attributes, parent)
+            if tag not in TAGS:
+                style = parent._replace(displayed=style.displayed, visible=style.visible)
+            if style.displayed and (identifier := attributes.get("id")):
+                if identifier not in self.seen_ids:
+                    self.seen_ids.add(identifier)
+                    self.pending_ids.append((len(self.stack), identifier))
+            if tag in TAGS:
+                self.content_tags.append(tag)
             if tag == "a":
-                href = attributes.get("href")
+                self.link_stack.append(self.link)
+                href = attributes.get("href") if style.displayed else None
                 self.link = len(self.targets) if href else None
                 if href:
                     self.targets.append(href)
             pre = tag in ("pre", "textarea") or bool(self.stack and self.stack[-1][2])
-            self.positions[tag].append(len(self.stack))
+            self.positions.setdefault(tag, []).append(len(self.stack))
             self.stack.append((tag, style, pre))
+            if tag == "br":
+                self.add_text(None)
+                self.pop_element()
+                return
             if tag == "img":
                 self.add_text(alt)
                 self.pop_element()
                 return
-            if tag in BLOCKS:
+            if tag in BLOCKS and style.displayed:
                 self.current = None
                 if tag not in TABLE_PARTS:
                     self.text_blocks.append(tag)
@@ -618,27 +672,31 @@ class Document(HTMLParser):
                 self.lists.append(0 if tag == "ol" else None)
             elif tag == "li" and self.lists:
                 marker = "・"
-                if self.lists[-1] is not None:
+                if style.displayed and self.lists[-1] is not None:
                     self.lists[-1] += 1
                     marker = f"{self.lists[-1]}. "
                 self.add_text(marker)
             elif tag == "table":
                 table = Table(style)
-                self.containers[-1].append(table)
+                if style.displayed:
+                    self.containers[-1].append(table)
                 self.tables.append(table)
             elif tag == "caption":
                 self.containers.append(self.tables[-1].caption)
-            elif tag in GROUPS:
+            elif tag in GROUPS and style.displayed:
                 self.tables[-1].group_id += 1
                 self.tables[-1].group = tag
             elif tag == "tr":
                 table = self.tables[-1]
-                table.rows.append((table.group, table.group_id, []))
+                table.current_row = []
+                if style.displayed:
+                    table.rows.append((table.group, table.group_id, table.current_row))
             elif tag in CELLS:
                 values = dict(attrs)
                 cell = Cell(tag == "th", colspan(values.get("colspan")),
-                            colspan(values.get("rowspan")))
-                self.tables[-1].rows[-1][2].append(cell)
+                            colspan(values.get("rowspan")), style.visible)
+                if style.displayed:
+                    self.tables[-1].current_row.append(cell)
                 self.containers.append(cell.blocks)
         # wbr は全セル境界で折り返せるため、文字も強制改行も追加しない。
         elif tag == "br":
@@ -655,7 +713,7 @@ class Document(HTMLParser):
             self.add_text("[" + (attrs.get("label") or tag) + "]")
         elif tag == "option":
             in_select = self.last("select") > self.last("datalist")
-            if in_select and not self.positions["rp"]:
+            if in_select and not self.positions["rp"] and self.stack[-1][1].displayed:
                 self.add_text("[ ]")
                 group = self.last("optgroup") > self.last("select")
                 disabled = "disabled" in attrs or (group and self.disabled_groups[-1])
@@ -692,7 +750,7 @@ class Document(HTMLParser):
         if tag in TABLE_TAGS and self.ignored and not self.templates:
             if tag == "table":
                 self.ignored -= 1
-        elif tag in TAGS and not self.templates:
+        elif tag in self.positions and not self.templates:
             self.close_element(tag)
         elif tag == self.raw:
             self.raw = None
@@ -739,11 +797,17 @@ class Document(HTMLParser):
             self.add_text("」")
         elif self.stack[-1][0] == "rt":
             self.add_text("）")
-        closed, _, _ = self.stack.pop()
+        closed, style, _ = self.stack.pop()
+        # 表示文字を持たずに閉じた要素の id だけを失効させる。
+        if self.pending_ids and self.pending_ids[-1][0] == len(self.stack):
+            _, identifier = self.pending_ids.pop()
+            self.seen_ids.discard(identifier)
+        if closed in TAGS:
+            self.content_tags.pop()
         self.positions[closed].pop()
         if closed == "a":
-            self.link = None
-        if closed in BLOCKS:
+            self.link = self.link_stack.pop()
+        if closed in BLOCKS and style.displayed:
             if closed not in TABLE_PARTS:
                 self.text_blocks.pop()
             self.current = None
@@ -757,7 +821,7 @@ class Document(HTMLParser):
             self.lists.pop()
         elif closed in CELLS or closed == "caption":
             self.containers.pop()
-        elif closed in GROUPS:
+        elif closed in GROUPS and style.displayed:
             self.tables[-1].group_id += 1
             self.tables[-1].group = None
         elif closed == "table":
@@ -796,11 +860,12 @@ class Document(HTMLParser):
                 check_resource(data, css=True)
             if self.embedded:
                 return
-            self.css.add(data)
+            if self.collect_css and not self.templates:
+                self.css.add(data)
         elif self.embedded:
             if self.svg_text and not self.raw:
                 self.add_text(data)
-        elif self.raw is None and self.stack and not self.templates:
+        elif self.raw is None and self.content_tags and not self.templates:
             if self.cdata_elem == "textarea":
                 data = unescape(data)
             if self.ignored and not data.isspace():
@@ -808,22 +873,24 @@ class Document(HTMLParser):
             self.add_text(data)
 
     def add_text(self, data):
-        if self.templates or self.positions["rp"]:
+        _, style, pre = self.stack[-1] if self.stack else ("br", DEFAULT_STYLE, False)
+        if self.svg_text:
+            style = self.svg_style
+        if not style.displayed or self.templates or self.positions["rp"]:
             return
         if self.current is None:
             # セルの外の表内の文字は、表の前後の本文として表の親に置く。
-            tag = self.stack[0][0] if self.stack else "br"
+            tag = self.content_tags[0] if self.content_tags else "br"
             if self.text_blocks:
                 tag = self.text_blocks[-1]
             self.current = []
             label = max(self.last(name) for name in ("summary", "figcaption", "dt"))
             indent = len(self.positions["dd"])
             self.containers[-1].append((tag, self.current, label > self.last("dd"), indent))
-        _, style, pre = self.stack[-1] if self.stack else ("br", None, False)
         emphasis = bool(self.positions["mark"] or self.positions["kbd"])
         identifiers = ()
-        if data and (pre or not data.isspace()):
-            identifiers = self.pending_ids
+        if style.visible and data and (pre or not data.isspace()):
+            identifiers = [identifier for _, identifier in self.pending_ids]
             self.pending_ids = []
         self.current.append((data, self.link, self.control, style, pre, emphasis, identifiers))
 
@@ -838,7 +905,9 @@ class Document(HTMLParser):
                 pre = True
             if pre:
                 data = data.replace("\r\n", "\n").replace("\r", "\n")
-            color, px, background = self.resolved[style] if style is not None else ("#000000", None, None)
+            # 色なしのセルは幅と行高だけを持ち、描画単位には含めない。
+            color = style.color if style.visible else None
+            px, background = style.size, style.background
             size = px * self.zoom // 100 if px else default
             for char in data:
                 if pre and char == "\n":
@@ -860,14 +929,16 @@ class Document(HTMLParser):
                 yield previous
 
     def lines(self, width, zoom):
-        # 後置の style も反映し、親から順に解決する。
-        self.resolved = []
-        for name, parent, classes, inline in self.styles:
-            inherited = self.resolved[parent] if parent is not None else ("#000000", None, None)
-            self.resolved.append(self.css.resolve(name, classes, inline, inherited))
         self.zoom = zoom
         out = []
-        self.place(self.blocks, 0, width, 0, out, False)
+        self.height = self.place(self.blocks, 0, width, 0, out, False)
+        used = {i for row in out for i in row.get("links", ()) if i is not None}
+        if len(used) != len(self.targets):
+            indices = {old: new for new, old in enumerate(sorted(used))}
+            self.targets = [self.targets[i] for i in indices]
+            for row in out:
+                if "links" in row:
+                    row["links"] = [indices.get(i) for i in row["links"]]
         return out
 
     def place(self, blocks, x, width, y, out, bold):
@@ -966,14 +1037,14 @@ class Document(HTMLParser):
         starts = []
         for column, w in enumerate(natural):
             starts.append(starts[-1] + natural[column - 1] + 1 if starts else 0)
-        color = self.resolved[table.style][0]
+        color = table.style.color
         for cells in rows:
             bottom = y
             edges = []
             for cell, column, span in cells:
                 left = starts[column]
                 right = starts[column + span - 1] + natural[column + span - 1]
-                if column:
+                if column and cell.visible:
                     edges.append(x + (left - 1) * size)
                 bottom = max(bottom, self.place(cell.blocks, x + left * size,
                                                 (right - left) * size, y, out,
@@ -1004,7 +1075,8 @@ def runs(tag, line, x, y, bold=False):
             row["bold"] = True
         if any(link is not None for link in links):
             row["links"] = links
-        yield row
+        if color is not None:
+            yield row
         start = end
 
 
@@ -1052,6 +1124,11 @@ def main():
         if size > MAX_BYTES:
             return 8
         legacy = codec != "utf-8"
+        # 後置規則も表・段落を組み立てる前に確定。参照先検査やスクリプト収集とは独立。
+        if not check_https and "<style" in source.lower():
+            doc.feed(source)
+            doc.close()
+            doc = Document(css=doc.css)
         doc.feed(source)
         doc.close()
         controls = ["counter"] if doc.counter and doc.button else []
@@ -1061,7 +1138,7 @@ def main():
             controls = ["legacy"]
         output = (codec, source) if check_https else (
             doc.lines(width, zoom), doc.targets, controls, doc.anchors, doc.headings,
-            "".join(doc.title_parts), codec, size)
+            "".join(doc.title_parts), codec, size, doc.height)
         sys.stdout.buffer.write(json.dumps(output).encode())
         return 0
     except MixedContent:
