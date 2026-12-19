@@ -126,4 +126,5 @@ class BodyTests(unittest.TestCase):
         self.view.message.configure(text="")
         self.canvas.event_generate("<Motion>", x=8, y=8)
         self.canvas.event_generate("<Button-1>", x=8, y=8)
+        self.canvas.event_generate("<ButtonRelease-1>", x=8, y=8)
         self.assertEqual(self.view.message["text"], reason)

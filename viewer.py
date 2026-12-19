@@ -5,8 +5,10 @@ import json
 import os
 import socket
 import stat
-from collections import deque
+from bisect import bisect_right
+from collections import deque, namedtuple
 from contextlib import ExitStack
+from itertools import groupby
 from pathlib import Path
 import tkinter as tk
 from tkinter import filedialog, font, ttk
@@ -61,19 +63,96 @@ def read_link(root_fd, directory, href):
         return os.read(fd, MAX_BYTES + 1), parts
 
 
-def document_text(rows):
+def display_lines(rows):
     # 表のセルと罫線も描画位置順に戻し、同じ行の装飾の境目はつなぐ。
-    parts = []
-    last_y = None
-    for row in sorted(rows, key=lambda r: (r["y"], r["x"])):
-        if last_y is not None and last_y != row["y"]:
-            parts.append("\n")
-        parts.append(row["text"])
-        last_y = row["y"]
-    return "".join(parts)
+    ordered = sorted((r for r in rows if r["text"]), key=lambda r: (r["y"], r["x"]))
+    for y, line in groupby(ordered, key=lambda r: r["y"]):
+        runs = list(line)
+        yield y, runs, "".join(r["text"] for r in runs)
+
+
+def document_text(rows):
+    return "\n".join(text for _, _, text in display_lines(rows))
+
+
+Cell = namedtuple("Cell", "x y size item color")
+
+
+class BodySelection:
+    """全体コピーと同じ文字位置を使う。各行末は改行または文書末の位置。"""
+
+    def __init__(self, rows, items):
+        self.cells = []
+        self.lines = []
+        self.tops = []
+        self.marks = {}
+        self.anchor = self.cursor = None
+        text = []
+        for y, line, line_text in display_lines(rows):
+            self.lines.append(len(self.cells))
+            self.tops.append(y)
+            text.append(line_text)
+            for row in line:
+                size = row["size"]
+                for i, item in enumerate(items[id(row)]):
+                    x = row["x"] + i * size
+                    self.cells.append(Cell(x, y, size, item, row["color"]))
+            last = self.cells[-1]
+            self.cells.append(Cell(last.x + last.size, y, last.size, None, None))
+        self.text = "\n".join(text)
+
+    def position(self, x, y):
+        line = max(0, bisect_right(self.tops, y) - 1)
+        start = self.lines[line]
+        stop = self.lines[line + 1] if line + 1 < len(self.lines) else len(self.cells)
+        return min(range(start, stop), key=lambda i: abs(self.cells[i].x - x))
+
+    def step(self, key):
+        if key in ("Left", "Right"):
+            delta = 1 if key == "Right" else -1
+            return max(0, min(len(self.text), self.cursor + delta))
+        line = bisect_right(self.lines, self.cursor) - 1
+        line += 1 if key == "Down" else -1
+        if not 0 <= line < len(self.lines):
+            return len(self.text) if line > 0 else 0
+        return self.position(self.cells[self.cursor].x, self.tops[line])
+
+    def selected(self):
+        if self.anchor is None:
+            return ""
+        start, stop = sorted((self.anchor, self.cursor))
+        return self.text[start:stop]
+
+    def move(self, canvas, pos):
+        # ドラッグ中は前回から変化した文字だけを反転する。
+        if self.anchor is None:
+            self.anchor = self.cursor = pos
+        start, stop = sorted((self.cursor, pos))
+        for i in range(start, stop):
+            x, y, size, item, color = self.cells[i]
+            if item is None:
+                continue
+            if i in self.marks:
+                canvas.delete(self.marks.pop(i))
+                canvas.itemconfigure(item, fill=color)
+            else:
+                mark = canvas.create_rectangle(
+                    x, y, x + size, y + size * 5 // 4, fill="#184c93",
+                    outline="", state="disabled", tags="selection")
+                canvas.tag_lower(mark, item)
+                canvas.itemconfigure(item, fill="white")
+                self.marks[i] = mark
+        self.cursor = pos
+        canvas.delete("caret")
+        for i, color in ((self.anchor, "#db6900"), (pos, "#007668")):
+            cell = self.cells[i]
+            canvas.create_line(cell.x, cell.y, cell.x, cell.y + cell.size * 5 // 4,
+                               fill=color, width=2, state="disabled", tags="caret")
 
 
 class Viewer:
+    selection = None
+    pressing = False
     find_query = None
     selected_link = None
     copy_target = None
@@ -177,11 +256,15 @@ class Viewer:
         for key in ("Prior", "Next", "Home", "End", "Up", "Down", "Tab",
                     "Shift-Tab", "ISO_Left_Tab", "Return", "KP_Enter"):
             self.canvas.bind(f"<{key}>", self.body_key)
-        self.canvas.bind("<Escape>", lambda e: self.entry.focus_set())
+        self.canvas.bind("<Escape>", self.escape_body)
+        for key in ("Left", "Right", "Up", "Down"):
+            self.canvas.bind(f"<Shift-{key}>", self.extend_selection)
         self.canvas.bind("<Motion>", self.hover_link)
         self.canvas.bind("<Leave>", self.hover_link)
-        self.canvas.bind("<Control-c>", self.copy_link)
-        self.canvas.bind("<Button-1>", self.click)
+        self.canvas.bind("<Control-c>", self.copy_body)
+        self.canvas.bind("<Button-1>", self.press_body)
+        self.canvas.bind("<B1-Motion>", self.drag_body)
+        self.canvas.bind("<ButtonRelease-1>", self.release_body)
         self.canvas.bind("<Configure>", self.resize)
         self.canvas.bind("<Button-4>", lambda e: self.canvas.yview_scroll(-60, "units"))
         self.canvas.bind("<Button-5>", lambda e: self.canvas.yview_scroll(60, "units"))
@@ -361,6 +444,7 @@ class Viewer:
         self.webmcp_status.configure(text="拒否しました。操作は呼び出していません")
 
     def reset_page(self):
+        self.clear_selection()
         self.copy_status.pack_forget()
         self.clear_wasm()
         self.reset_webmcp()
@@ -653,6 +737,7 @@ class Viewer:
         self.update_history_buttons()
 
     def jump(self, fragment, *, remember=False):
+        self.clear_selection()
         try:
             identifier = unquote(fragment[1:], errors="strict")
         except UnicodeDecodeError:
@@ -794,7 +879,7 @@ class Viewer:
             x, y = self.pointer
             y = self.canvas.canvasy(y)
             for item in reversed(self.canvas.find_overlapping(x, y, x, y)):
-                if "link_focus" not in self.canvas.gettags(item):
+                if not {"link_focus", "caret", "selection"}.intersection(self.canvas.gettags(item)):
                     index = self.canvas_links.get(item)
                     break
         if self.hovered_link != index:
@@ -857,10 +942,64 @@ class Viewer:
                 text = text[:lo] + "…"
         self.link_status.configure(text=text)
 
-    def copy_link(self, event):
-        if self.copy_target is not None:
+    def copy_body(self, event):
+        text = self.selection.selected() if self.selection else ""
+        if text or self.copy_target is not None:
             self.copy_status.pack(side="bottom", before=self.canvas, fill="x")
-            self.copy_text(self.copy_target)
+            self.copy_text(text or self.copy_target)
+        return "break"
+
+    def clear_selection(self):
+        self.pressing = False
+        if self.selection and self.selection.anchor is not None:
+            self.selection.move(self.canvas, self.selection.anchor)
+            self.selection.anchor = self.selection.cursor = None
+            self.canvas.delete("caret")
+
+    def escape_body(self, event):
+        self.clear_selection()
+        self.entry.focus_set()
+
+    def press_body(self, event):
+        self.canvas.focus_set()
+        self.clear_selection()
+        if self.selection and self.selection.cells:
+            self.pressing = True
+            self.press_point = (event.x, event.y)
+            self.dragged = False
+            self.selection.move(self.canvas, self.selection.position(
+                event.x, self.canvas.canvasy(event.y)))
+
+    def drag_body(self, event):
+        self.hover_link(event)
+        if self.pressing:
+            x, y = self.press_point
+            if not self.dragged and max(abs(x - event.x), abs(y - event.y)) < 3:
+                return
+            self.dragged = True
+            pos = self.selection.position(event.x, self.canvas.canvasy(event.y))
+            if pos != self.selection.cursor:
+                self.selection.move(self.canvas, pos)
+
+    def release_body(self, event):
+        if self.pressing:
+            self.drag_body(event)
+            self.pressing = False
+            if not self.dragged:
+                self.click(event)
+
+    def extend_selection(self, event):
+        sel = self.selection
+        if not sel or not sel.cells:
+            return
+        top = self.canvas.canvasy(0)
+        if sel.anchor is None:
+            sel.move(self.canvas, sel.position(0, top))
+        sel.move(self.canvas, sel.step(event.keysym))
+        cell = sel.cells[sel.cursor]
+        bottom = cell.y + cell.size * 5 // 4
+        if cell.y < top or bottom > top + self.canvas.winfo_height():
+            self.scroll_to(cell.y)
         return "break"
 
     def click(self, event):
@@ -916,6 +1055,7 @@ class Viewer:
         self.headings = []
         self.end_find()
         self.rows = []
+        self.selection = None
         self.clear_link_selection()
         self.canvas.delete("all")
         self.link_boxes = {}
@@ -934,6 +1074,7 @@ class Viewer:
             self.reflow()
 
     def reflow(self):
+        self.clear_selection()
         if self.data is None or not self.width:
             return
         try:
@@ -986,7 +1127,9 @@ class Viewer:
                 x, y, size = row["x"], row["y"], row["size"]
                 canvas.create_rectangle(x, y, x + len(row["text"]) * size, y + size * 5 // 4,
                                         fill=row["background"], outline="", tags=("paper", "background"))
+        items = {}
         for row in self.rows:
+            items[id(row)] = []
             size = row["size"]
             for i, char in enumerate(row["text"]):
                 link = row["links"][i] if "links" in row else None
@@ -997,6 +1140,7 @@ class Viewer:
                     face += ("underline",)
                 item = canvas.create_text(row["x"] + i * size, row["y"], anchor="nw",
                                           text=char, fill=row["color"], font=face)
+                items[id(row)].append(item)
                 if link is not None:
                     self.canvas_links[item] = link
                     # 折り返しをまたぐリンクは行ごとに枠を分ける。
@@ -1006,6 +1150,7 @@ class Viewer:
                         boxes[-1][2] = x + size
                     else:
                         boxes.append([x, y, x + size, y + size * 5 // 4])
+        self.selection = BodySelection(self.rows, items)
 
 
 if __name__ == "__main__":
