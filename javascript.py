@@ -38,6 +38,10 @@ class Page:
             payload.extend(source)
         self._input = bytes(payload)
 
+    @property
+    def allowed(self):
+        return self._allowed
+
     def reload(self):
         self._allowed = False
         self.value = 0
