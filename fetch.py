@@ -63,17 +63,20 @@ def gunzip(data, limit):
             return body
 
 
+def check_public_ip(ip):
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
+        ip = ip.ipv4_mapped
+    if (not ip.is_global or ip.is_loopback or ip.is_link_local
+            or ip.is_multicast or ip.is_unspecified or ip.is_reserved
+            or (isinstance(ip, ipaddress.IPv6Address) and ip.is_site_local)):
+        raise Rejected("内部IPなど公開先以外への接続を遮断しました")
+
+
 def public_connect(address, timeout, source_address):
     # 全候補を接続前に検査し、再解決せずに同じ sockaddr に接続する。
     answers = socket.getaddrinfo(*address, type=socket.SOCK_STREAM)
     for _, _, _, _, target in answers:
-        ip = ipaddress.ip_address(target[0])
-        if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
-            ip = ip.ipv4_mapped
-        if (not ip.is_global or ip.is_loopback or ip.is_link_local
-                or ip.is_multicast or ip.is_unspecified or ip.is_reserved
-                or (isinstance(ip, ipaddress.IPv6Address) and ip.is_site_local)):
-            raise Rejected("内部IPなど公開先以外への接続を遮断しました")
+        check_public_ip(ipaddress.ip_address(target[0]))
 
     error = OSError("接続先がありません")
     for family, kind, proto, _, target in answers:

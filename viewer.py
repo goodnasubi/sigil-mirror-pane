@@ -1,7 +1,9 @@
 """Kagami 段5b。文書の解釈と配置は kagami.layout に委ねる。"""
 
+import ipaddress
 import json
 import os
+import socket
 import stat
 from collections import deque
 from contextlib import ExitStack
@@ -12,19 +14,28 @@ from urllib.parse import unquote, urljoin
 
 import wasm
 import webmcp
-from fetch import REDIRECTS, SECONDS as FETCH_SECONDS, fetch
+from fetch import Rejected, check_public_ip, validate, REDIRECTS, SECONDS as FETCH_SECONDS, fetch
 from javascript import Page
 from kagami import DISABLED, HOST, MAX_BYTES, SECONDS as LAYOUT_SECONDS, ViewerError, layout
 
 
-def read_link(root_fd, directory, href):
-    """最初に選択したフォルダを起点に、記号リンクをたどらずに読む。"""
+def local_parts(href):
     path = href.strip().split("#", 1)[0].split("?", 1)[0]
     *folders, name = path.split("/")
     if (path.startswith("/") or name in ("", ".", "..")
             or ":" in path or "\\" in path or "\0" in path):
         raise ViewerError("対象外のリンクです")
+    return folders, name
 
+
+def https_target(url, href):
+    path, mark, name = href.strip().partition("#")
+    return urljoin(url, path) + mark + name
+
+
+def read_link(root_fd, directory, href):
+    """最初に選択したフォルダを起点に、記号リンクをたどらずに読む。"""
+    folders, name = local_parts(href)
     parts = []
     descriptors = [root_fd]
     with ExitStack() as stack:
@@ -65,6 +76,9 @@ def document_text(rows):
 class Viewer:
     find_query = None
     selected_link = None
+    copy_target = None
+    hovered_link = None
+    link_status = None
 
     def __init__(self, root):
         self.root = root
@@ -144,16 +158,29 @@ class Viewer:
         self.matches = None
         self.find_query.trace_add("write", self.clear_matches)
         self.message = ttk.Label(root, foreground="#992222", padding=6)
+        self.status_font = font.nametofont("TkDefaultFont", root=root)
+        self.link_status = ttk.Label(root, width=1, font=self.status_font)
+        self.link_status.pack(side="bottom", fill="x")
+        self.pointer = None
         scroll = ttk.Scrollbar(root)
         scroll.pack(side="right", fill="y")
         self.canvas = tk.Canvas(root, bg="#f4f4f4", highlightthickness=0, bd=0,
-                                yscrollcommand=scroll.set, yscrollincrement=1, takefocus=True)
+                                yscrollincrement=1, takefocus=True)
+
+        def scrolled(first, last):
+            scroll.set(first, last)
+            self.update_hover()
+
+        self.canvas.configure(yscrollcommand=scrolled)
         self.canvas.pack(fill="both", expand=True)
         scroll.configure(command=self.canvas.yview)
         for key in ("Prior", "Next", "Home", "End", "Up", "Down", "Tab",
                     "Shift-Tab", "ISO_Left_Tab", "Return", "KP_Enter"):
             self.canvas.bind(f"<{key}>", self.body_key)
         self.canvas.bind("<Escape>", lambda e: self.entry.focus_set())
+        self.canvas.bind("<Motion>", self.hover_link)
+        self.canvas.bind("<Leave>", self.hover_link)
+        self.canvas.bind("<Control-c>", self.copy_link)
         self.canvas.bind("<Button-1>", self.click)
         self.canvas.bind("<Configure>", self.resize)
         self.canvas.bind("<Button-4>", lambda e: self.canvas.yview_scroll(-60, "units"))
@@ -541,11 +568,14 @@ class Viewer:
         return "break"
 
     def copy_document(self, event=None):
-        self.copy_status.pack(before=self.canvas, fill="x")
+        self.copy_status.pack(side="top", before=self.canvas, fill="x")
         text = document_text(self.rows)
         if not text:
             self.copy_status.configure(text="本文がありません")
             return
+        self.copy_text(text)
+
+    def copy_text(self, text):
         try:
             self.root.clipboard_clear()
             self.root.clipboard_append(text)
@@ -639,7 +669,7 @@ class Viewer:
                 if self.data is None:
                     return
         self.end_find()
-        self.selected_link = None
+        self.clear_link_selection()
         self.canvas.delete("link_focus")
         self.fragment = fragment
         if self.url:
@@ -664,7 +694,7 @@ class Viewer:
         self.fragment = ""
         self.close_folder()
         self.url = self.data = None
-        self.selected_link = None
+        self.clear_link_selection()
         self.canvas.delete("all")
         self.link_boxes = {}
         self.canvas_links.clear()
@@ -746,6 +776,92 @@ class Viewer:
         top = canvas.canvasy(0)
         if y < top or bottom > top + canvas.winfo_height():
             self.scroll_to(y)
+        self.show_target()
+
+    def clear_link_selection(self):
+        self.pointer = None
+        self.selected_link = self.hovered_link = None
+        self.show_target()
+
+    def hover_link(self, event):
+        self.pointer = None if event.type == tk.EventType.Leave else (event.x, event.y)
+        self.update_hover()
+
+    def update_hover(self):
+        # スクロールだけでは Tk の current が更新されない。
+        index = None
+        if self.pointer is not None:
+            x, y = self.pointer
+            y = self.canvas.canvasy(y)
+            for item in reversed(self.canvas.find_overlapping(x, y, x, y)):
+                if "link_focus" not in self.canvas.gettags(item):
+                    index = self.canvas_links.get(item)
+                    break
+        if self.hovered_link != index:
+            self.hovered_link = index
+            self.show_target()
+
+    def link_target(self, href):
+        # 名前解決・ファイル参照を伴わない検査だけを行う。
+        try:
+            if self.url is not None:
+                target = https_target(self.url, href)
+                host = validate(target.partition("#")[0]).hostname
+                if ":" in host:
+                    check_public_ip(ipaddress.IPv6Address(host))
+                else:
+                    # 名前解決せず、取得時に IPv4 と解釈される整数・16進・8進・省略形も調べる。
+                    try:
+                        packed = socket.inet_aton(host.removesuffix("."))
+                    except OSError:
+                        pass  # ホスト名の接続先は取得時に検査する。
+                    else:
+                        check_public_ip(ipaddress.IPv4Address(packed))
+                return target, True
+            path, mark, fragment = href.strip().partition("#")
+            if mark and not path:
+                filename = (Path(self.selected).name if self.selected else
+                            self.local_link[1].strip().split("#")[0].split("?")[0])
+                return filename + mark + fragment, True
+            folders, name = local_parts(path)
+            depth = len(self.directory)
+            for part in folders:
+                if part not in ("", "."):
+                    depth += -1 if part == ".." else 1
+                    if depth < 0:
+                        return href, False
+            return path.partition("?")[0] + mark + fragment, True
+        except (Rejected, ValueError, ViewerError):
+            return href, False
+
+    def show_target(self):
+        if self.link_status is None:
+            return
+        index = self.hovered_link if self.hovered_link is not None else self.selected_link
+        self.copy_target = None
+        text = ""
+        if index is not None:
+            self.copy_target, allowed = self.link_target(self.links[index])
+            text = "" if allowed else "開けません: "
+            text += "".join(c if c.isprintable() else " " for c in self.copy_target)
+            width = self.link_status.winfo_width() - 4
+            measure = self.status_font.measure
+            if measure(text) > width:
+                lo, hi = 0, len(text)
+                while lo < hi:
+                    mid = (lo + hi + 1) // 2
+                    if measure(text[:mid] + "…") <= width:
+                        lo = mid
+                    else:
+                        hi = mid - 1
+                text = text[:lo] + "…"
+        self.link_status.configure(text=text)
+
+    def copy_link(self, event):
+        if self.copy_target is not None:
+            self.copy_status.pack(side="bottom", before=self.canvas, fill="x")
+            self.copy_text(self.copy_target)
+        return "break"
 
     def click(self, event):
         self.canvas.focus_set()
@@ -758,8 +874,7 @@ class Viewer:
         href = self.links[index]
         if self.url is not None:
             try:
-                path, mark, name = href.strip().partition("#")
-                target = urljoin(self.url, path) + mark + name
+                target = https_target(self.url, href)
             except ValueError:
                 target = href
             self.navigate(target)
@@ -801,7 +916,7 @@ class Viewer:
         self.headings = []
         self.end_find()
         self.rows = []
-        self.selected_link = None
+        self.clear_link_selection()
         self.canvas.delete("all")
         self.link_boxes = {}
         self.canvas.configure(scrollregion=(0, 0, 0, 0))
@@ -860,7 +975,7 @@ class Viewer:
 
     def draw(self, height):
         canvas = self.canvas
-        self.selected_link = None
+        self.clear_link_selection()
         canvas.delete("all")
         self.canvas_links.clear()
         self.link_boxes = {}
