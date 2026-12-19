@@ -23,6 +23,29 @@ class TreeTests(unittest.TestCase):
             for k in (1, 2):
                 self.assertEqual(document_text(layout(page, 480*k, 100*k)), expected)
 
+    def test_wrapper_boundary(self):
+        for tag in (b'div', b'p', b'li', b'a'):
+            page = (b'<table><' + tag + b'>A<tr><td>B</td></tr>'
+                    b'<table><tr><td>C</td></tr></table>')
+            with self.subTest(tag=tag):
+                self.assertEqual(document_text(layout(page, 480)), "A\nB\nC")
+        page = (b'<table><tr><div>A<table><tr><td>Y</td></tr></table>'
+                b'</div><td>B</td></tr></table>')
+        self.assertEqual(document_text(layout(page, 480)), "A\nY\nB")
+
+    def test_hidden_siblings(self):
+        cases = [
+            (b'<style>caption+tbody{display:none}</style>'
+             b'<table><caption>K</caption><tbody>X<tr><td>B</td></tr></tbody></table>', "K"),
+            (b'<style>caption~thead{display:none}</style>'
+             b'<table><caption>K</caption><thead>X<tr><td>B</td></tr></thead></table>', "K"),
+            (b'<style>tr+tr{display:none}</style>'
+             b'<table><td>A</td><tr>X<td>B</td></tr></table>', "A"),
+        ]
+        for page, expected in cases:
+            with self.subTest(page=page):
+                self.assertEqual(document_text(layout(page, 480)), expected)
+
     def test_parts(self):
         for tag in (b"thead", b"tbody", b"tfoot", b"tr", b"colgroup"):
             part = b'<' + tag + b'>B<div>D</div>E</div></' + tag + b'>'

@@ -881,6 +881,9 @@ class TableEvents:
 
     def structure(self, start, tag, value):
         # 終了タグ省略は open_table_part と同じ境界で扱う。
+        if start:
+            # 新しい表構造より前に開いた要素は、次の表を包まない。
+            self.wrappers.clear()
         if tag == "col":
             if start:
                 self.css.match(tag, dict(value[0]), self.states[-1])
@@ -897,11 +900,15 @@ class TableEvents:
         del self.styles[len(self.parts) + 1:]
         del self.states[len(self.parts) + 1:]
         if start:
-            self.parts.append(tag)
-            if tag not in CELLS + ("caption",):
-                style = self.css.resolve(tag, dict(value[0]), self.styles[-1],
-                                         self.states, push=True)
-                self.styles.append(style)
+            # 再生時と同じ暗黙の行と caption を兄弟セレクターの履歴に残す。
+            if tag in CELLS and (not self.parts or self.parts[-1] != "tr"):
+                self.push_part("tr", {})
+            self.push_part(tag, dict(value[0]))
+
+    def push_part(self, tag, attrs):
+        self.parts.append(tag)
+        style = self.css.resolve(tag, attrs, self.styles[-1], self.states, push=True)
+        self.styles.append(style)
 
     def append(self, event, tag, value=None):
         start = event == "start"
