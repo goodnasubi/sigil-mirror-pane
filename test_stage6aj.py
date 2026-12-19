@@ -23,8 +23,8 @@ class TreeTests(unittest.TestCase):
     def test_head_children(self):
         # 描画されない style に対する照合結果を直接確認する。
         class Sheet(Stylesheet):
-            def match(self, tag, attributes, parent):
-                props, state = super().match(tag, attributes, parent)
+            def match(self, tag, attributes, parent, position=None):
+                props, state = super().match(tag, attributes, parent, position)
                 if tag == "style":
                     self.result = props
                 return props, state
