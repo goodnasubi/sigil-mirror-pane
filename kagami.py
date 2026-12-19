@@ -636,6 +636,7 @@ class Stylesheet:
         color = props.get("color", parent.color)
         boxes, inline = parent.boxes, parent.inline
         visible = props.get("visibility", parent.visible)
+        background = props.get("background-color") if visible else None
         edges = box_edges(props, color)
         if edges and not visible:
             # 子が visible に戻っても、親の枠は幅だけを残す。
@@ -648,7 +649,7 @@ class Stylesheet:
         elif edges:
             inline = edges
         return Style(color, props.get("font-size", parent.size),
-                     props.get("background-color") or parent.background,
+                     background or parent.background,
                      parent.displayed and display != "none", visible,
                      reduced, script, props.get("font-weight", parent.weight),
                      props.get("font-style", parent.italic), props.get("text-align", parent.align),
@@ -678,6 +679,9 @@ class Document(HTMLParser):
         self.blocks = []
         self.css = css or Stylesheet()
         self.collect_css = css is None
+        # html 開始タグを省略した文書にも要素名規則の書体を適用する。
+        self.root_style = DEFAULT_STYLE._replace(
+            family=self.css.resolve("html", {}, DEFAULT_STYLE).family)
         self.content_tags = []
         self.targets = []
         self.pending_ids = []
@@ -784,7 +788,7 @@ class Document(HTMLParser):
                 self.close_element(previous)
             elif tag == "img" and not (alt := dict(attrs).get("alt")):
                 return
-            parent = self.stack[-1][1] if self.stack else DEFAULT_STYLE
+            parent = self.stack[-1][1] if self.stack else self.root_style
             attributes = dict(attrs)
             # 閉じた本文も解析し、入れ子の番号・参照先検査・CSS収集を保つ。
             summary = None
@@ -810,9 +814,9 @@ class Document(HTMLParser):
                 if style.displayed and style.visible:
                     self.summaries[len(self.stack)] = summary
             if tag not in TAGS:
-                # 本文の総称書体は body を描画要素に加えずに引き継ぐ。
+                # 本文の総称書体は html・body を描画要素に加えずに引き継ぐ。
                 style = parent._replace(displayed=style.displayed, visible=style.visible,
-                                        family=style.family if tag == "body" else parent.family)
+                                        family=style.family if tag in ("html", "body") else parent.family)
             if style.displayed and (identifier := attributes.get("id")):
                 if identifier not in self.seen_ids:
                     self.seen_ids.add(identifier)
@@ -1115,7 +1119,7 @@ class Document(HTMLParser):
                        len(self.positions["figure"]) - figures, self.sections[-1], block))
 
     def add_text(self, data, note=False):
-        _, style, pre = self.stack[-1] if self.stack else ("br", DEFAULT_STYLE, False)
+        _, style, pre = self.stack[-1] if self.stack else ("br", self.root_style, False)
         if self.stack and self.stack[-1][0] == "details" and not self.details[-1].opened:
             return
         if self.svg_text:
