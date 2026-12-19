@@ -13,13 +13,14 @@ class SelectorTests(unittest.TestCase):
     colors = test_stage6ah.SelectorTests.colors
 
     def test_universal_and_priority(self):
+        # 段6aj 以降、F の div にも暗黙の body があり * > * が一致する。
         self.colors(b"""<style>
             #a{color:red} main > *.x.x{color:blue}
             .x{color:red} *.x{color:blue} .x{color:red}
             p{color:blue} *{color:green} * > *{color:red}
             </style><main><p id=a class=x>A</p><p class=x>B</p>
             <p id=a class=x style="color:green">C</p><p>D</p><div>E</div></main>
-            <div>F</div>""", [RED, BLUE, "#008000", BLUE, RED, "#008000"])
+            <div>F</div>""", [RED, BLUE, "#008000", BLUE, RED, RED])
         self.colors(b'<style>*.x{color:red}.x{color:blue}</style><p class=x>A</p>', [BLUE])
 
     def test_escape(self):
