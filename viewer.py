@@ -66,10 +66,15 @@ def read_link(root_fd, directory, href):
 
 def display_lines(rows):
     # 表のセルと罫線も描画位置順に戻し、同じ行の装飾の境目はつなぐ。
-    ordered = sorted((r for r in rows if r["text"]), key=lambda r: (r["y"], r["x"]))
-    for y, line in groupby(ordered, key=lambda r: r["y"]):
-        runs = list(line)
-        yield y, runs, "".join(r["text"] for r in runs)
+    ordered = sorted((r for r in rows if r["text"]), key=lambda r: r["y"])
+    for y, rows_at_y in groupby(ordered, key=lambda r: r["y"]):
+        # 表の罫線はセルの後に届く。同じ高さではコピー行の初出順を保つ。
+        lines = {}
+        for row in rows_at_y:
+            lines.setdefault(tuple(row.get("copy_line", ())), []).append(row)
+        for runs in lines.values():
+            runs.sort(key=lambda r: r["x"])
+            yield y, runs, "".join(r["text"] for r in runs)
 
 
 def draw_y(row):
@@ -945,6 +950,8 @@ class Viewer:
         spans = self.matches[self.match_index]
         self.canvas.delete("match")
         for row, start, end in spans:
+            if row.get("clipped"):
+                continue
             size = row["size"]
             x, y = row["x"], draw_y(row)
             highlight = self.canvas.create_rectangle(
@@ -1400,6 +1407,9 @@ class Viewer:
         canvas.create_rectangle(0, 0, self.width, height, fill="white", outline="", tags="paper")
         # 検索の一致は paper の直上、文字・下線・選択枠の下に置く。
         for row in self.rows:
+            for left, top, right, bottom, color in row.get("fills", ()):
+                canvas.create_rectangle(left, top, right, bottom, fill=color,
+                                        outline="", tags=("paper", "background"))
             for left, top, right, bottom, lines in row.get("borders", ()):
                 for side, width, style, color in lines:
                     half = width / 2
@@ -1414,6 +1424,8 @@ class Viewer:
                 canvas.create_rectangle(left, top, left + thickness, bottom,
                                         fill=colors[0] if colors else "#657589",
                                         outline="", tags=("paper", "quote"))
+            if row.get("clipped"):
+                continue
             if row.get("background"):
                 x, y, size = row["x"], draw_y(row), row["size"]
                 count = len(row.get("decoration", row["text"]))
@@ -1430,6 +1442,9 @@ class Viewer:
                                                 outline="", tags=("paper", "background"))
         items = {}
         for row in self.rows:
+            if row.get("clipped"):
+                items[id(row)] = [None] * len(row["text"])
+                continue
             items[id(row)] = []
             size = row["size"]
             if "rule" in row:

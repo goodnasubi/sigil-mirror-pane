@@ -480,8 +480,8 @@ def valid_display(value):
 
 Rule = namedtuple("Rule", "style identifiers")
 Style = namedtuple("Style", "color size background displayed visible reduced script weight italic align decoration leading family boxes inline lang "
-                   "indent letter word transform opacity ink paper container",
-                   defaults=(None, None, 0, 0, "none", 1, "#000000", "#ffffff", 0))
+                   "indent letter word transform opacity ink paper container definite",
+                   defaults=(None, None, 0, 0, "none", 1, "#000000", "#ffffff", 0, None))
 DEFAULT_STYLE = Style("#000000", None, None, True, True, False, 0, None, None, "left", None, None, None, (), None)
 
 
@@ -726,6 +726,34 @@ def box_edges(props, color, parent, opacity):
     return tuple(edges) if any(e.margin or e.padding or e.width for e in edges) else None
 
 
+def clip_rows(rows, first, bottom):
+    # Tk の文字は一字単位。収まらない文字もコピー用の行順とリンクを保つ。
+    for i in range(first, len(rows)):
+        row = rows[i]
+        if row["y"] + row.get("dy", 0) + row["size"] * 5 // 4 > bottom:
+            row["clipped"] = True
+            if row["y"] >= bottom:
+                row.setdefault("copy_line", (first, row["y"]))
+            row["y"] = min(bottom, row["y"])
+        if "fills" in row:
+            row["fills"] = [(x, y, right, min(end, bottom), color)
+                            for x, y, right, end, color in row["fills"] if y < bottom]
+        if "borders" in row:
+            borders = []
+            for x, y, right, end, lines in row["borders"]:
+                if y >= bottom:
+                    continue
+                if end > bottom:
+                    # 子の下枠を切り捨て境界へ移動させない。
+                    lines = [(side, min(w, bottom - y) if side == 0 else w, style, color)
+                             for side, w, style, color in lines if side != 2]
+                borders.append((x, y, right, min(end, bottom), lines))
+            row["borders"] = borders
+        if "quotes" in row:
+            row["quotes"] = [(x, y, min(end, bottom), *rest)
+                             for x, y, end, *rest in row["quotes"] if y < bottom]
+
+
 class Box:
     def __init__(self, edges, width, reserve, scale):
         # 可能なら本文二文字分を確保し、左右の装飾を比例縮小する。
@@ -933,6 +961,10 @@ def declarations(source):
 
 LENGTH = re.compile(r"([+-]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+))(px|em|rem|%)?")
 WIDTH_KEYS = ("width", "min-width", "max-width")
+HEIGHT_KEYS = ("height", "min-height", "max-height")
+SIZE_KEYS = WIDTH_KEYS + HEIGHT_KEYS
+BoxStart = namedtuple("BoxStart", "style")
+Frame = namedtuple("Frame", "edges widths heights clip background")
 EMPTY_EDGES = (Edge(0, 0, 0, "none", "transparent"),) * 4
 
 
@@ -943,6 +975,18 @@ def pixels(length, containing, scale, fallback=0):
         return round(max(-1638400, min(1638400, relative_px(length, containing / scale))) * scale)
     number, percent = length
     return round(number * containing / 100 if percent else number * scale)
+
+
+def height_px(value, basis):
+    if value is None:
+        return None
+    if isinstance(value, Relative) or value[1]:
+        if basis is None:
+            return None
+        number = relative_px(value, basis) if isinstance(value, Relative) else value[0] * basis / 100
+    else:
+        number = value[0]
+    return max(0, min(16384, number))
 
 
 def composite(ink, paper, background, alpha):
@@ -973,7 +1017,7 @@ def parse_value(name, value):
                 return {name: None}
             if length is False:
                 return result
-            if name in WIDTH_KEYS or name in ("font-size", "text-indent"):
+            if name in SIZE_KEYS or name in ("font-size", "text-indent"):
                 return {name: None}
             if name in ("letter-spacing", "word-spacing") and "%" not in value:
                 return {name: None}
@@ -988,13 +1032,15 @@ def parse_value(name, value):
             elif number > 0:
                 result[name] = min(number, 192 if length else 4), length
         elif length:
-            if name in WIDTH_KEYS or name == "text-indent":
+            if name in SIZE_KEYS or name == "text-indent":
                 result[name] = Relative(value) if "%" in value else (max(-1638400, min(1638400, number)), False)
             elif name in ("letter-spacing", "word-spacing") and "%" not in value:
                 result[name] = max(-1638400, min(1638400, number))
             elif name == "font-size":
                 result[name] = Relative(value) if "%" in value else round(max(8, min(48, number)))
     elif name == "display" and valid_display(value):
+        result[name] = value
+    elif name == "overflow" and value in ("visible", "hidden", "clip", "auto", "scroll"):
         result[name] = value
     elif name == "visibility" and value in ("visible", "hidden", "collapse"):
         result[name] = value == "visible"
@@ -1010,15 +1056,15 @@ def parse_value(name, value):
     elif name == "opacity":
         if (match := LENGTH.fullmatch(value)) and match[2] in (None, "%"):
             result[name] = min(1, max(0, float(match[1]) / (100 if match[2] else 1)))
-    elif name in WIDTH_KEYS or name in ("text-indent", "letter-spacing", "word-spacing"):
+    elif name in SIZE_KEYS or name in ("text-indent", "letter-spacing", "word-spacing"):
         spacing = name.endswith("-spacing")
         if spacing and value == "normal":
             result[name] = 0
-        elif name in WIDTH_KEYS and value == ("none" if name == "max-width" else "auto"):
+        elif name in SIZE_KEYS and value == ("none" if name.startswith("max-") else "auto"):
             result[name] = None
         elif match := LENGTH.fullmatch(value):
             number, unit = float(match[1]), match[2]
-            if (not unit and number) or (spacing and unit == "%") or (name in WIDTH_KEYS and number < 0):
+            if (not unit and number) or (spacing and unit == "%") or (name in SIZE_KEYS and number < 0):
                 return result
             if unit in ("em", "rem"):
                 number *= 16
@@ -1429,8 +1475,8 @@ def media_matches(source, width):
 
 
 SUPPORTS_RULE = re.compile(r"@supports(?=\s|\(|$)", re.I | re.ASCII)
-VARIABLE_PROPERTIES = set(WIDTH_KEYS) | set("""
-content display visibility font-weight font-style text-transform opacity text-indent
+VARIABLE_PROPERTIES = set(SIZE_KEYS) | set("""
+content display overflow visibility font-weight font-style text-transform opacity text-indent
 letter-spacing word-spacing text-align text-decoration line-height font-size
 color background-color font-family
 """.split())
@@ -1761,6 +1807,7 @@ class Stylesheet:
             # 子が visible に戻っても、親の枠は幅だけを残す。
             edges = tuple(edge._replace(color="transparent") for edge in edges)
         indent, container = parent.indent, parent.container
+        definite = parent.definite
         if tag in BLOCKS or tag in ("html", "body"):
             container = len(boxes)
             if tag in ("html", "body"):
@@ -1769,8 +1816,14 @@ class Stylesheet:
             inline = None
             # 深い入れ子でも各ブロックで走査する枠数は一定以下。
             limits = tuple(props.get(key) for key in WIDTH_KEYS)
-            if (edges or any(limits)) and len(boxes) < 8:
-                boxes += ((edges or EMPTY_EDGES, limits),)
+            heights = tuple(height_px(props.get(key), parent.definite) for key in HEIGHT_KEYS)
+            definite, low, high = heights
+            if definite is not None:
+                definite = max(low or 0, min(definite, high if high is not None else definite))
+            sized = any(v is not None for v in heights)
+            if (edges or any(limits) or sized) and len(boxes) < 8:
+                clip = sized and props.get("overflow") in ("hidden", "clip")
+                boxes += (Frame(edges or EMPTY_EDGES, limits, heights, clip, background if sized else None),)
         elif edges:
             inline = edges
         return Style(color, props.get("font-size", parent.size),
@@ -1784,7 +1837,7 @@ class Stylesheet:
                      attributes.get("lang", parent.lang), indent,
                      props.get("letter-spacing", parent.letter),
                      props.get("word-spacing", parent.word),
-                     props.get("text-transform", parent.transform), opacity, ink, paper, container)
+                     props.get("text-transform", parent.transform), opacity, ink, paper, container, definite)
 
 
 class Disclosure:
@@ -1952,6 +2005,7 @@ class Document(PageParser):
         self.targets = []
         self.pending_ids = []
         self.anchors = {}
+        self.anchor_order = []
         self.headings = []
         self.seen_ids = set()
         self.link = None
@@ -2167,6 +2221,10 @@ class Document(PageParser):
                     self.text_blocks.append(tag)
                 if tag in SECTIONS:
                     self.sections.append(object())
+                # 本文のないブロックでも高さと背景を確保する。
+                if (tag not in TABLE_TAGS and tag != "hr" and len(style.boxes) > style.container
+                        and any(v is not None for v in style.boxes[-1].heights)):
+                    self.add_block(BoxStart(style))
             if summary is not None and summary.summary.displayed and summary.summary.visible:
                 self.add_text("")  # 空の summary にも印を置く
             if tag == "hr":
@@ -2668,15 +2726,39 @@ class Document(PageParser):
         def close_boxes(count):
             nonlocal y
             while len(active) > count:
-                _, box, x, top, width, first = active.pop()
-                y += box.inset[2]
+                frame, box, x, top, width, first = active.pop()
+                start = top + box.inset[0]
+                natural = y - start
+                preferred, low, high = frame.heights
+                height = natural if preferred is None else round(preferred * scale)
+                if high is not None:
+                    height = min(height, round(high * scale))
+                height = max(height, round((low or 0) * scale))
+                if height < natural and frame.clip:
+                    bottom = start + height
+                    clip_rows(out, first, bottom)
+                    for key in self.anchor_order[box.first_anchor:]:
+                        self.anchors[key] = min(self.anchors[key], bottom)
+                    for i in range(box.first_heading, len(self.headings)):
+                        tag, title, pos = self.headings[i]
+                        self.headings[i] = tag, title, min(pos, bottom)
+                elif not frame.clip:
+                    height = max(height, natural)
+                y = start + height + box.inset[2]
+                if (first == len(out) and y > top + box.margin[0] + box.margin[2]
+                        and (frame.background or box.lines) and any(v is not None for v in frame.heights)):
+                    out.append(dict(tag="div", text="", x=x, y=top, size=unit, color="#000000"))
+                if frame.background and first < len(out):
+                    t, r, b, l = box.margin
+                    out[first].setdefault("fills", []).insert(
+                        0, (x + l, top + t, x + width - r, y - b, frame.background))
                 if first < len(out):
                     box.paint(out[first], x, top, width, y - top)
 
         for depth, quote, figures, section, block in blocks:
             unit = 16 * scale
             reserve = unit
-            if isinstance(block, (Rule, Table, Disclosure)):
+            if isinstance(block, (Rule, Table, Disclosure, BoxStart)):
                 if isinstance(block, Disclosure) and block.summary is not None:
                     continue
                 style = block.style
@@ -2701,8 +2783,11 @@ class Document(PageParser):
             containing = available
             for index, frame in enumerate(style.boxes):
                 if index >= common:
-                    edges, (preferred, minimum, maximum) = frame
-                    box = Box(edges, width, reserve, scale)
+                    preferred, minimum, maximum = frame.widths
+                    box = Box(frame.edges, width, reserve, scale)
+                    if frame.clip:
+                        box.first_anchor = len(self.anchor_order)
+                        box.first_heading = len(self.headings)
                     sides = box.inset[1] + box.inset[3]
                     target = min(pixels(preferred, width, scale, width),
                                  pixels(maximum, width, scale, width))
@@ -2718,6 +2803,9 @@ class Document(PageParser):
                 width = box.width - box.inset[1] - box.inset[3]
                 if index < style.container:
                     containing = width
+            if isinstance(block, BoxStart):
+                previous = section
+                continue
             margin = min((depth + figures) * unit, width // 3, max(0, width - unit))
             quote_left = x
             x, width = x + margin, width - margin
@@ -2725,7 +2813,9 @@ class Document(PageParser):
             if isinstance(block, Rule):
                 style = block.style
                 for _, identifier in block.identifiers:
-                    self.anchors.setdefault(identifier, y)
+                    if identifier not in self.anchors:
+                        self.anchor_order.append(identifier)
+                        self.anchors[identifier] = y
                 size = (style.size or 16) * self.zoom // 100
                 if style.visible:
                     out.append(dict(tag="hr", text="", rule=width, x=x, y=y, size=size,
@@ -2838,7 +2928,9 @@ class Document(PageParser):
             if cell[0] != "\n":
                 # 空白の圧縮と折り返しが済んだ最初の文字の行を記録する。
                 for identifier in pending:
-                    self.anchors.setdefault(identifier, y)
+                    if identifier not in self.anchors:
+                        self.anchor_order.append(identifier)
+                        self.anchors[identifier] = y
                 pending.clear()
                 if new:
                     fragments.append((len(line), box))
@@ -2865,7 +2957,7 @@ class Document(PageParser):
         # セルの内容の自然な幅（折り返さない最長行の幅を標準セル単位に切り上げる）。
         best = 0
         for depth, _, figures, _, block in blocks:
-            if isinstance(block, Rule):
+            if isinstance(block, (Rule, BoxStart)):
                 width = 1
             elif isinstance(block, Table):
                 width = max((sum(self.measure(cell.blocks) for cell in cells) + len(cells) - 1
@@ -2880,10 +2972,10 @@ class Document(PageParser):
                 for cell in self.cells(block[1], default):
                     count = 0 if cell[0] == "\n" else count + advance(cell, self.zoom // 100)
                     width = max(width, (count + unit - 1) // unit)
-            if not isinstance(block, (Rule, Table, Disclosure)):
+            if not isinstance(block, (Rule, Table, Disclosure, BoxStart)):
                 boxes = block[1][0][3].boxes
-                padding = sum(box_px(e.margin, 0) + box_px(e.padding, 0) + e.width for edges, _ in boxes
-                              for e in (edges[1], edges[3]))
+                padding = sum(box_px(e.margin, 0) + box_px(e.padding, 0) + e.width for frame in boxes
+                              for e in (frame.edges[1], frame.edges[3]))
                 width += (padding + 15) // 16
             best = max(best, width + depth + figures)
         return best
@@ -2938,7 +3030,9 @@ class Document(PageParser):
             first_run = len(out)
             heights = self.custom_heights
             edges = []
+            cell_starts = []
             for cell, column, span in cells:
+                cell_starts.append(len(out))
                 left = starts[column]
                 right = starts[column + span - 1] + natural[column + span - 1]
                 if column and cell.visible:
@@ -2957,6 +3051,26 @@ class Document(PageParser):
                                 run["dy"] = run.get("dy", 0) + first - y
                                 run["y"] = y
             # 行間に罫線だけの行を作ると、その分まで本文に混ざる。
+            if any("copy_line" in run for run in out[first_run:]):
+                # 同じ高さに重なる行をセルごとに数え、他のセルと罫線にも同じ行番号を使う。
+                lines = {}
+                cell_starts.append(len(out))
+                for start, stop in zip(cell_starts, cell_starts[1:]):
+                    numbers = {}
+                    for run in out[start:stop]:
+                        pos = run["y"]
+                        at_y = numbers.setdefault(pos, {})
+                        key = tuple(run.get("copy_line", ()))
+                        number = at_y.setdefault(key, len(at_y))
+                        run["copy_line"] = (first_run, pos, number)
+                        lines[run["copy_line"]] = (lines.get(run["copy_line"], True)
+                                                   and run.get("clipped", False))
+                for key, clipped in lines.items():
+                    for edge in edges:
+                        out.append(dict(tag="table", text=SEPARATOR, x=edge, y=key[1],
+                                        size=size, color=color, copy_line=key, clipped=clipped))
+                y = bottom
+                continue
             if heights != self.custom_heights:
                 tops = sorted({row["y"] for row in out[first_run:]})
             else:
