@@ -55,7 +55,7 @@ class StyleTests(unittest.TestCase):
         rows = layout(b'''<link rel="stylesheet" href="https://example.invalid/a.css">
             <style>@import "x"; p {color:green}
             p::before {color:red} div~p {color:red}
-            p+p {color:red} p:hover {color:red} .x:first-child {color:red}
+            p+p {color:red} p:hover {color:red} .x:focus {color:red}
             @media all {p {color:red} @supports (a:b) {p {color:red}} p {color:red}}
             p {color:red !important;opacity:0;content:";color:red;";margin:2px}
             </style><div><p id="x" class="x y">ok</p></div>''', 100)

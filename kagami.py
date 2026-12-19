@@ -626,6 +626,84 @@ def attribute_matches(actual, op, expected):
     return expected in actual  # *=
 
 
+PSEUDO = re.compile(rf":({IDENT})")
+NTH = re.compile(r"([+-]?[0-9]*)n(?:[ \t\r\n\f]*([+-])[ \t\r\n\f]*([0-9]+))?", re.ASCII)
+
+
+def pseudo_selector(source, match):
+    name = css_decode(match[1]).translate(ASCII_LOWER)
+    pos = match.end()
+    if name in ("root", "empty"):
+        return (name,), pos
+    for suffix in ("-child", "-of-type"):
+        if name.endswith(suffix):
+            kind = name[:-len(suffix)]
+            break
+    else:
+        raise ValueError
+    if kind in ("first", "last", "only"):
+        return ("position", suffix, kind, 0, 1), pos
+    if kind not in ("nth", "nth-last") or not source.startswith("(", pos):
+        raise ValueError
+    end = source.index(")", pos)
+    expr = source[pos+1:end].strip(" \t\r\n\f").translate(ASCII_LOWER)
+    # エスケープはキーワードだけで復号し、数字や演算子には変換しない。
+    parity = css_decode(expr).translate(ASCII_LOWER) if "\\" in expr else expr
+    if parity in ("odd", "even"):
+        a, b = 2, int(parity == "odd")
+    elif re.fullmatch(r"[+-]?[0-9]+", expr):
+        a, b = 0, int(expr)
+    elif formula := NTH.fullmatch(expr):
+        coefficient, sign, offset = formula.groups()
+        a = int(coefficient + "1" if coefficient in ("", "+", "-") else coefficient)
+        b = int(sign + offset) if offset else 0
+    else:
+        raise ValueError
+    return ("position", suffix, kind, a, b), end + 1
+
+
+class Structure:
+    """表の再生後の要素を親ごと・タグごとに記録。本文の空白も残す。"""
+
+    __slots__ = ("by_tag", "count", "index", "text")
+
+    def __init__(self, index=0):
+        self.by_tag = {}
+        self.count = 0
+        self.text = False
+        self.index = index
+
+    def append(self, tag):
+        self.count += 1
+        child = Structure(self.count)
+        self.by_tag.setdefault(tag, []).append(child)
+        return child
+
+    def facts(self, tag, ordinal, tests, facts):
+        group = self.by_tag.get(tag, ())
+        if ordinal >= len(group):
+            return None
+        child = group[ordinal]
+        if tag == "html" and not self.index:
+            facts.add(("root",))
+        if not child.count and not child.text:
+            facts.add(("empty",))
+        for test in tests:
+            _, suffix, kind, a, b = test
+            if suffix == "-child":
+                index, total = child.index, self.count
+            else:
+                index, total = ordinal + 1, len(group)
+            if kind == "only" and total != 1:
+                continue
+            if kind in ("last", "nth-last"):
+                index = total + 1 - index
+            delta = index - b
+            if delta == 0 or (a and delta % a == 0 and delta // a >= 0):
+                facts.add(test)
+        return child
+
+
 def selectors(source):
     try:
         return selector_list(source)
@@ -649,7 +727,14 @@ def selector_list(source):
                 parts.add(("tag", css_decode(match[0]).lower()))
                 tags += 1
             pos = match.end()
-        while match := QUALIFIER.match(source, pos):
+        while True:
+            if match := PSEUDO.match(source, pos):
+                part, pos = pseudo_selector(source, match)
+                parts.add(part)
+                qualifiers += 1
+                continue
+            if not (match := QUALIFIER.match(source, pos)):
+                break
             prefix, name, attr, op, double, single, bare, flag = match.groups()
             if prefix:
                 parts.add((prefix, css_decode(name)))
@@ -691,9 +776,10 @@ def selector_list(source):
 
 
 class SelectorState:
-    __slots__ = ("children", "descendants", "adjacent", "siblings")
+    __slots__ = ("children", "descendants", "adjacent", "siblings", "node", "seen")
 
     def __init__(self, children=0, descendants=0):
+        self.node = self.seen = None
         self.children = children
         self.descendants = descendants
         self.adjacent = self.siblings = 0
@@ -715,6 +801,8 @@ class Stylesheet:
         # 複合セレクターごとに1ビット。詳細度の安定ソートで上位ビットほど優先。
         self.starts = self.children = self.descendants = 0
         self.adjacent = self.siblings = 0
+        self.positions = set()
+        self.structural = False
         self.tests = {}
         self.last_tests = {}
         self.properties = {}
@@ -745,6 +833,10 @@ class Stylesheet:
         self.index = {}
         for parts, mask in masks.items():
             for part in parts:
+                if part[0] in ("root", "empty", "position"):
+                    self.structural = True
+                    if part[0] == "position":
+                        self.positions.add(part)
                 if part[0] == "test":
                     self.tests.setdefault(part[1], set()).add(part)
             key = min(parts, key=frequency.get)
@@ -784,6 +876,13 @@ class Stylesheet:
             facts.add(("attr", name, value or ""))
             if name in self.tests:
                 facts.update(self.attribute_facts(name, value or ""))
+        node = None
+        if parent.node is not None:
+            if parent.seen is None:
+                node = parent.node.append(tag)
+            else:
+                node = parent.node.facts(tag, parent.seen[tag], self.positions, facts)
+                parent.seen[tag] += 1
         matched = 0
         for key in facts:
             for parts, mask in self.index.get(key, ()):
@@ -798,6 +897,9 @@ class Stylesheet:
         parent.siblings |= following & self.siblings
         state = SelectorState(following & self.children,
                               parent.descendants | (following & self.descendants))
+        state.node = node
+        if node is not None and parent.seen is not None:
+            state.seen = Counter()
         props = {}
         for name, mask in self.properties.items():
             if winners := matched & mask:
@@ -1000,8 +1102,9 @@ class Document(PageParser):
         self.css = css or Stylesheet()
         self.collected = Stylesheet() if css is None else None
         self.selector_states = [SelectorState()]
-        self.head_state = None
+        self.head_state = self.raw_state = None
         self.before_body = True
+        self.in_head = False
         self.content_tags = []
         self.targets = []
         self.pending_ids = []
@@ -1089,13 +1192,18 @@ class Document(PageParser):
                         self.handle_starttag("html", [])
                     attrs_head = dict(attrs) if tag == "head" else {}
                     _, self.head_state = self.css.match("head", attrs_head, self.selector_states[-1])
-                if tag not in HEAD_CONTENT and tag != "head":
+                # 明示的な head の外の template は、本文先頭でも兄弟に数える。
+                if tag == "head":
+                    self.in_head = True
+                elif tag not in HEAD_CONTENT or (tag == "template" and not self.in_head):
                     self.before_body = False
                     if tag not in ("body", "frameset") and not self.https:
                         self.handle_starttag("body", [])
             if tag in UNSTACKED and tag != "head":
                 parent_state = self.head_state if self.before_body else self.selector_states[-1]
-                self.css.match(tag, dict(attrs), parent_state)
+                _, child_state = self.css.match(tag, dict(attrs), parent_state)
+                if tag in ("style", "script", "title"):
+                    self.raw_state = child_state
         if tag == "template":
             self.templates += 1
         if not self.templates:
@@ -1117,6 +1225,10 @@ class Document(PageParser):
                 state = self.selector_states[-1]
                 probe = SelectorState(state.children, state.descendants)
                 probe.adjacent, probe.siblings = state.adjacent, state.siblings
+                # 仮照合は集計に含めず、再生時も本照合の位置を進めない。
+                if state.seen is not None:
+                    probe.node = state.node
+                    probe.seen = Counter(table=state.seen["table"])
                 parent = self.stack[-1][1] if self.stack else DEFAULT_STYLE
                 states = [probe]
                 visibility = self.css.resolve(tag, dict(attrs), parent, states, push=True)
@@ -1344,6 +1456,8 @@ class Document(PageParser):
                     self.embedded = self.svg_text = None
                     self.pop_element()
             return
+        if tag == "head" and not self.templates:
+            self.in_head = False
         if tag == "title":
             self.in_title = False
         if tag == "template" and self.templates:
@@ -1492,6 +1606,11 @@ class Document(PageParser):
         if (self.before_body and not self.https and not self.in_title and not self.raw
                 and not self.templates and data.strip(" \t\n\r\f")):
             self.handle_starttag("body", [])
+        state = self.selector_states[-1]
+        if (self.in_title or self.raw) and self.raw_state and not self.embedded:
+            state = self.raw_state
+        if data and state.node is not None and state.seen is None:
+            state.node.text = True
         if self.in_title and not self.raw and not self.embedded and not self.templates:
             if self.collect_title:
                 self.title_parts.append(data)
@@ -2047,7 +2166,19 @@ def main():
         if not check_https and "<style" in source.lower():
             doc.feed(source)
             doc.close()
-            doc = Document(css=doc.collected, roots=roots)
+            css = doc.collected
+            css.compile()
+            doc = Document(css=css, roots=roots)
+            if css.structural:
+                # 後続の兄弟と子の有無を、暗黙要素・表移動を含む同じ解析経路で確定。
+                tree = Structure()
+                doc.selector_states[0].node = tree
+                doc.toggled = set(json.loads(sys.argv[5]))
+                doc.feed(source)
+                doc.close()
+                doc = Document(css=css, roots=roots)
+                doc.selector_states[0].node = tree
+                doc.selector_states[0].seen = Counter()
         doc.toggled = set(json.loads(sys.argv[5]))
         doc.feed(source)
         doc.close()
