@@ -94,7 +94,7 @@ def find_matches(rows, query):
             while offset < stop:
                 row = rows[start]
                 limit = offset + len(row["text"])
-                if limit > pos:
+                if row["text"] and limit > pos:
                     spans.append((row, max(pos - offset, 0), min(stop, limit) - offset))
                 if limit >= stop:
                     break
@@ -1429,12 +1429,24 @@ class Viewer:
                 face = (self.code_family if code and self.code_family else HOST[2], -size)
                 if row.get("bold") or (code and not self.code_family and "background" in row):
                     face += ("bold",)
+                if row.get("italic"):
+                    face += ("italic",)
+                if row.get("strike"):
+                    face += ("overstrike",)
                 if link is not None:
                     face += ("underline",)
                 item = canvas.create_text(row["x"] + i * size, draw_y(row), anchor="nw",
                                           text=char, fill=row["color"], font=face)
                 items[id(row)].append(item)
                 target = link if link is not None else detail
+                if row.get("underline"):
+                    x = row["x"] + i * size
+                    thickness = max(1, size // 16)
+                    y = draw_y(row) + size * 5 // 4 - 2 * thickness
+                    line = canvas.create_line(x, y, x + size, y, fill=row["color"],
+                                              width=thickness, dash=(thickness, 2 * thickness))
+                    if target is not None:
+                        self.canvas_links[line] = target
                 if target is not None:
                     self.canvas_links[item] = target
                     # 折り返しをまたぐリンクは行ごとに枠を分ける。
