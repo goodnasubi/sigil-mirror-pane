@@ -423,8 +423,8 @@ def valid_display(value):
 
 
 Rule = namedtuple("Rule", "style identifiers")
-Style = namedtuple("Style", "color size background displayed visible reduced script")
-DEFAULT_STYLE = Style("#000000", None, None, True, True, False, 0)
+Style = namedtuple("Style", "color size background displayed visible reduced script weight italic align decoration leading")
+DEFAULT_STYLE = Style("#000000", None, None, True, True, False, 0, None, None, "left", None, None)
 
 
 def declarations(source):
@@ -438,6 +438,31 @@ def declarations(source):
             result[name] = value
         elif name == "visibility" and value in ("visible", "hidden", "collapse"):
             result[name] = value == "visible"
+        elif name == "font-weight":
+            if value in ("normal", "bold"):
+                result[name] = value == "bold"
+            elif re.fullmatch(r"[1-9]00", value):
+                result[name] = int(value) >= 600
+        elif name == "font-style" and value in ("normal", "italic"):
+            result[name] = value == "italic"
+        elif name == "text-align" and value in ("left", "center", "right", "justify"):
+            result[name] = value
+        elif name == "text-decoration":
+            lines = frozenset(value.split())
+            if value == "none":
+                result[name] = frozenset()
+            elif lines and lines <= {"underline", "line-through"}:
+                result[name] = lines
+        elif name == "line-height":
+            if value == "normal":
+                result[name] = None
+            elif match := re.fullmatch(r"([0-9]*\.[0-9]+|[0-9]+)(px|%)?", value):
+                number, unit = match.groups()
+                amount = float(number)
+                if amount > 0:
+                    if unit == "%":
+                        amount /= 100
+                    result[name] = (min(amount, 192 if unit == "px" else 4), unit == "px")
         elif name == "font-size":
             if re.fullmatch(r"[0-9]+px", value):
                 digits = value[:-2].lstrip("0")
@@ -505,7 +530,10 @@ class Stylesheet:
         return Style(props.get("color", parent.color), props.get("font-size", parent.size),
                      props.get("background-color") or parent.background,
                      parent.displayed and display != "none", props.get("visibility", parent.visible),
-                     reduced, script)
+                     reduced, script, props.get("font-weight", parent.weight),
+                     props.get("font-style", parent.italic), props.get("text-align", parent.align),
+                     props.get("text-decoration", parent.decoration),
+                     props.get("line-height", parent.leading))
 
 
 class Disclosure:
@@ -517,7 +545,7 @@ class Disclosure:
         self.summary = None
 
 
-Effects = namedtuple("Effects", "bold italic strike underline note")
+Effects = namedtuple("Effects", "bold italic strike underline note align leading decoration")
 
 
 class Document(HTMLParser):
@@ -987,8 +1015,18 @@ class Document(HTMLParser):
                         continue
                     char = " "
                 self.time_text.append(char)
-        effects = Effects(bool(pos["mark"] or pos["kbd"]), bool(pos["cite"] or pos["var"] or pos["figcaption"]),
-                          bool(pos["del"] or pos["s"]), bool(pos["ins"] or pos["u"]), note)
+        # 未指定と明示的な normal / none を区別し、固定装飾を解除できるようにする。
+        weight = style.weight
+        if weight is None and (pos["mark"] or pos["kbd"]):
+            weight = True
+        italic = style.italic
+        if italic is None:
+            italic = bool(pos["cite"] or pos["var"] or pos["figcaption"])
+        lines = style.decoration
+        strike = bool(pos["del"] or pos["s"]) if lines is None else "line-through" in lines
+        underline = bool(pos["ins"] or pos["u"]) if lines is None else "underline" in lines
+        effects = Effects(weight, italic, strike, underline, note, style.align, style.leading,
+                          lines is not None)
         identifiers = ()
         if not note and style.visible and data and (pre or not data.isspace()):
             identifiers = [identifier for _, identifier in self.pending_ids]
@@ -1040,6 +1078,7 @@ class Document(HTMLParser):
 
     def lines(self, width, zoom):
         self.marked = set()
+        self.custom_heights = 0
         self.zoom = zoom
         out = []
         self.height = self.place(self.blocks, 0, width, 0, out, False)
@@ -1092,6 +1131,16 @@ class Document(HTMLParser):
                     (left, top, y, min(margin, unit // 8) or 1))
         return y
 
+    def line_height(self, cell):
+        size = cell[-1]
+        leading = cell[4].leading
+        if leading is None:
+            return size * 5 // 4
+        self.custom_heights += 1
+        amount, pixels = leading
+        height = round(amount * (self.zoom / 100 if pixels else size))
+        return max(size, min(height, 4 * size))
+
     def place_text(self, block, x, width, y, out, bold):
         tag, parts, label, indent, summary = block
         first_run = len(out)
@@ -1112,10 +1161,20 @@ class Document(HTMLParser):
             below = marker_size * 5 // 4
         line = []
         pending = []
+
+        def emit(wrapped):
+            spare = max(0, width - offset - used)
+            align = line[0][4].align if line else "left"
+            dx = spare if align == "right" else spare // 2 if align == "center" else 0
+            if offset != indent_x and summary:
+                out[first_run]["x"] += dx
+            stretch = spare if wrapped and align == "justify" else 0
+            out.extend(runs(tag, line, x + offset + dx, y, above, bold or label, stretch))
+
         for cell in self.cells(parts, size, pending):
             if cell[0] == "\n" or (below and used + cell[-1] > width - offset):
-                out.extend(runs(tag, line, x + offset, y, above, bold or label))
-                y += above + (below or cell[-1] * 5 // 4)
+                emit(cell[0] != "\n")
+                y += above + (below or self.line_height(cell))
                 line = []
                 offset = indent_x
                 used = below = above = 0
@@ -1126,11 +1185,11 @@ class Document(HTMLParser):
                 pending.clear()
                 line.append(cell)
                 used += cell[-1]
-                shift, font_size = cell[-2:]
+                shift = cell[-2]
                 above = max(above, -shift)
-                below = max(below, shift + font_size * 5 // 4)
+                below = max(below, shift + self.line_height(cell))
         if line:
-            out.extend(runs(tag, line, x + offset, y, above, bold or label))
+            emit(False)
         y += above + below
         if summary:
             for row in out[first_run:]:
@@ -1209,6 +1268,8 @@ class Document(HTMLParser):
         color = table.style.color
         for cells in rows:
             bottom = y
+            first_run = len(out)
+            heights = self.custom_heights
             edges = []
             for cell, column, span in cells:
                 left = starts[column]
@@ -1218,7 +1279,12 @@ class Document(HTMLParser):
                 bottom = max(bottom, self.place(cell.blocks, x + left * size,
                                                 (right - left) * size, y, out,
                                                 bold or cell.header))
-            for line in range(y, bottom, step):
+            # 行間に罫線だけの行を作ると、その分まで本文に混ざる。
+            if heights != self.custom_heights:
+                tops = sorted({row["y"] for row in out[first_run:]})
+            else:
+                tops = range(y, bottom, step)
+            for line in tops:
                 for edge in edges:
                     out.append(dict(tag="table", text=SEPARATOR, x=edge, y=line,
                                     size=size, color=color))
@@ -1226,16 +1292,19 @@ class Document(HTMLParser):
         return y
 
 
-def runs(tag, line, x, y, above, bold=False):
+def runs(tag, line, x, y, above, bold=False, stretch=0):
     # 折り返し位置を決めてから、同じ行を書式ごとの描画単位に分ける。
+    # 両端揃えは折り返し行の字間だけを広げ、本文には空白を追加しない。
+    gaps = max(1, len(line) - 1)
     start = 0
     while start < len(line):
         color, effects, background, shift, size = line[start][3:]
         end = start + 1
-        while end < len(line) and line[end][3:] == line[start][3:]:
+        while (end < len(line) and line[end][3:] == line[start][3:]
+               and end * stretch // gaps == start * stretch // gaps):
             end += 1
         text, links, codes, *_ = zip(*line[start:end])
-        row = dict(tag=tag, text="".join(text), x=x, y=y,
+        row = dict(tag=tag, text="".join(text), x=x + start * stretch // gaps, y=y,
                    size=size, color=color)
         # y はコピー・選択用の行頭。描画位置だけを上下にずらす。
         if above + shift:
@@ -1256,7 +1325,11 @@ def runs(tag, line, x, y, above, bold=False):
             row["strike"] = True
         if effects.underline:
             row["underline"] = True
-        if bold or effects.bold:
+        if effects.decoration and any(link is not None for link in links):
+            row["link_decoration"] = False
+        if effects.bold is not None:
+            row["bold"] = effects.bold
+        elif bold:
             row["bold"] = True
         if any(link is not None for link in links):
             row["links"] = links
