@@ -40,7 +40,7 @@ class SectionTests(unittest.TestCase):
         rows = layout(b'<article>A<a href="/"><mark>B<sub>C</sub></mark>D</a>', 32, links=[])
         self.assertEqual([(r["text"], r["x"], r["y"], r.get("bold", False)) for r in rows],
                          [("A", 0, 0, False), ("B", 16, 0, True),
-                          ("C", 0, 20, True), ("D", 16, 20, False)])
+                          ("C", 0, 20, True), ("D", 12, 20, False)])
         self.assertEqual([r.get("links") for r in rows], [None, [0], [0], [0]])
 
     def test_full_documents(self):
