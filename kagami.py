@@ -67,15 +67,15 @@ def document_codec(data, charset):
         return CHARSETS.get(charset.strip().lower())
 
 
-def layout(document: bytes, width: int, zoom: int = 100, *, links=None, controls=None, anchors=None) -> list[dict]:
-    return _process(document, width, zoom, links, False, controls, anchors=anchors)
+def layout(document: bytes, width: int, zoom: int = 100, *, links=None, controls=None, anchors=None, headings=None) -> list[dict]:
+    return _process(document, width, zoom, links, False, controls, anchors=anchors, headings=headings)
 
 
 def check_https_document(document: bytes, charset="") -> bytes:
     return _process(document, 1, 100, None, True, charset=charset)
 
 
-def _process(document, width, zoom, links, check_https, controls=None, charset="", anchors=None):
+def _process(document, width, zoom, links, check_https, controls=None, charset="", anchors=None, headings=None):
     if len(document) > MAX_BYTES:
         raise ViewerError("入力が64 KiBを超えています")
     if not (type(width) is int and 1 <= width <= 16384
@@ -111,7 +111,9 @@ def _process(document, width, zoom, links, check_https, controls=None, charset="
         checked = CheckedDocument(body.encode())
         checked.legacy = legacy
         return checked
-    rows, targets, detected, positions = json.loads(worker.stdout)
+    rows, targets, detected, positions, outline = json.loads(worker.stdout)
+    if headings is not None:
+        headings[:] = outline
     if anchors is not None:
         anchors.clear()
         anchors.update(positions)
@@ -237,6 +239,7 @@ class Document(HTMLParser):
         self.targets = []
         self.pending_ids = []
         self.anchors = {}
+        self.headings = []
         self.seen_ids = set()
         self.link = None
         self.stack = []
@@ -535,6 +538,7 @@ class Document(HTMLParser):
                 y = self.place_table(block, x, width, y, out, bold)
                 continue
             tag, parts, label, indent = block
+            first_run = len(out)
             size = (24 if tag in HEADINGS else 16) * self.zoom // 100
             offset = min(indent, max(0, width // size - 1)) * size
             columns = max(1, (width - offset) // size)
@@ -554,6 +558,9 @@ class Document(HTMLParser):
             if line:
                 out.extend(runs(tag, line, x + offset, y, size, bold or label))
                 y += size * 5 // 4
+            if tag in HEADINGS and len(out) > first_run:
+                rows = out[first_run:]
+                self.headings.append((tag, "".join(row["text"] for row in rows), rows[0]["y"]))
         return y
 
     def measure(self, blocks):
@@ -712,7 +719,7 @@ def main():
         if legacy:
             controls = ["legacy"]
         output = (legacy, source) if check_https else (
-            doc.lines(width, zoom), doc.targets, controls, doc.anchors)
+            doc.lines(width, zoom), doc.targets, controls, doc.anchors, doc.headings)
         sys.stdout.buffer.write(json.dumps(output).encode())
         return 0
     except MixedContent:

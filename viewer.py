@@ -62,6 +62,8 @@ class Viewer:
         self.root_fd = None
         self.url = None
         self.anchors = {}
+        root.bind("<F6>", lambda event: self.show_list("見出し"))
+        root.bind("<F7>", lambda event: self.show_list("リンク"))
         self.fragment = ""
         self.history = deque(maxlen=32)
         self.links = []
@@ -399,6 +401,61 @@ class Viewer:
     def submit(self, event=None):
         self.navigate(self.address.get())
 
+    def list_entries(self, kind):
+        if not self.rows:
+            return []
+        if kind == "見出し":
+            return [(f"{tag}  {text}", y) for tag, text, y in self.headings]
+        # 同じ href でも別の a 要素は別項目。折り返しや色の境界では分けない。
+        labels = {}
+        positions = {}
+        for row in self.rows:
+            for char, index in zip(row["text"], row.get("links", ())):
+                if index is not None:
+                    positions.setdefault(index, row["y"])
+                    labels.setdefault(index, []).append(char)
+        return [("".join(chars) + " → " + self.links[index], positions[index])
+                for index, chars in labels.items()]
+
+    def show_list(self, kind):
+        rows = self.rows
+        entries = self.list_entries(kind)
+        dialog = tk.Toplevel(self.root)
+        dialog.title(kind + "一覧")
+        dialog.transient(self.root)
+        dialog.bind("<Escape>", lambda event: dialog.destroy())
+        if entries:
+            box = tk.Listbox(dialog, width=64, height=min(16, len(entries)),
+                             exportselection=False)
+            vertical = ttk.Scrollbar(dialog, command=box.yview)
+            horizontal = ttk.Scrollbar(dialog, orient="horizontal", command=box.xview)
+            box.configure(yscrollcommand=vertical.set, xscrollcommand=horizontal.set)
+            vertical.pack(side="right", fill="y")
+            horizontal.pack(side="bottom", fill="x")
+            box.pack(fill="both", expand=True)
+            for label, _ in entries:
+                box.insert("end", " ".join(label.split()))
+            box.selection_set(0)
+            box.focus_set()
+
+            def select(event=None):
+                selection = box.curselection()
+                if selection:
+                    dialog.destroy()
+                    # 背後の文書が再配置されたら古い座標を使わない。
+                    if self.rows is rows:
+                        self.end_find()
+                        self.canvas.yview_moveto(entries[selection[0]][1] / max(1, self.height))
+
+            box.bind("<Return>", select)
+            box.bind("<Double-Button-1>", select)
+            ttk.Button(dialog, text="移動", command=select).pack(side="left")
+        else:
+            ttk.Label(dialog, text=kind + "はありません", padding=12).pack()
+        ttk.Button(dialog, text="閉じる", command=dialog.destroy).pack(side="right")
+        dialog.grab_set()
+        return "break"
+
     def start_find(self, event=None):
         self.find_bar.pack(before=self.canvas, fill="x")
         self.find_entry.focus_set()
@@ -558,6 +615,7 @@ class Viewer:
         self.links.clear()
         self.canvas_links.clear()
         self.data = None
+        self.headings = []
         self.end_find()
         self.rows = []
         self.canvas.delete("all")
@@ -579,8 +637,9 @@ class Viewer:
         if self.data is None or not self.width:
             return
         try:
+            self.headings = []
             self.rows = layout(self.data, self.width, self.zoom.get(), links=self.links,
-                               controls=self.controls, anchors=self.anchors)
+                               controls=self.controls, anchors=self.anchors, headings=self.headings)
         except ViewerError as exc:
             self.error(str(exc), disable=str(exc) == DISABLED)
             return
