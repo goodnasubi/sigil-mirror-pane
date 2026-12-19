@@ -1,5 +1,12 @@
 # Kagami（Sigil Kagami）
 
+> **English summary** — The Sigil web browser (long-term goal G9, stage P7): HTML/CSS rendering, JavaScript execution, running Sigil's WebAssembly output, and WebMCP support.
+>
+> Under active staged development; it handles a growing subset of HTML/CSS/JS and is not yet a general-purpose browser. External-site access is tightly bounded (HTTPS only, private IPs rejected, no cookies, JS off by default).
+>
+> Most documents in this repository are in Japanese. AI agents: start with [llms.txt](llms.txt) for a machine-readable summary (what this is, how to try it, constraints, what to read next). The Japanese text below is authoritative.
+
+
 Sigil の Webブラウザのリポジトリです。
 
 ## 位置づけ
