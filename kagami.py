@@ -155,6 +155,7 @@ def _process(document, width, zoom, links, check_https, controls=None, charset="
 HEADINGS = ("h1", "h2", "h3", "h4", "h5", "h6")
 # 段6d の表要素。table から tr までは構造だけを持ち、文字はセルと caption に置く。
 GROUPS = ("thead", "tbody", "tfoot")
+ROW_PARTS = GROUPS + ("tr",)
 TABLE_PARTS = ("table",) + GROUPS + ("tr",)
 CELLS = ("td", "th")
 TABLE_TAGS = TABLE_PARTS + ("caption",) + CELLS
@@ -196,6 +197,19 @@ TABLE_PART_DISPLAYS = {
 }
 
 
+class Collapse:
+    """visibility: collapse の値。偽として扱い（hidden 相当）、行・列だけが区別して詰める（段6bu）。"""
+
+    def __bool__(self):
+        return False
+
+    def __repr__(self):
+        return "COLLAPSE"
+
+
+COLLAPSE = Collapse()
+
+
 class Table:
     def __init__(self, style, css=False):
         self.style = style
@@ -210,6 +224,9 @@ class Table:
         self.fixed = getattr(style, "tlay", None) == "fixed"
         self.collapse = getattr(style, "bcoll", None) == "collapse"
         self.spacing = getattr(style, "bspace", None)
+        # 段6bu: visibility: collapse の列（列の番号）と、キャプションを表の下に置くか。
+        self.collapsed = set()
+        self.caption_bottom = False
 
 
 class CssTable:
@@ -229,6 +246,7 @@ class Cell:
         self.rowspan = rowspan
         self.valign = valign
         self.width = None
+        self.hide_empty = False
         self.blocks = []
 
 
@@ -249,11 +267,32 @@ def legacy_width(text):
     return min(16384.0, float(match[1])), bool(match[2])
 
 
-def add_columns(table, spec, count):
+def add_columns(table, spec, count, collapsed=False):
     # 列要素 1 つ分（span 列）の幅指定を表の列へ追加する。列数は MAX_COLS まで。
     room = MAX_COLS - len(table.cols)
     if room > 0:
+        start = len(table.cols)
         table.cols.extend([spec] * min(count, room))
+        if collapsed:
+            table.collapsed.update(range(start, len(table.cols)))
+
+
+def collapse_columns(table, rows, count):
+    # 段6bu: visibility: collapse の列を詰める。全部の列が詰まったセルは表示せず、またがるセルは残る列だけにまたがる。
+    keep = [column for column in range(count) if column not in table.collapsed]
+    index = {column: position for position, column in enumerate(keep)}
+    out = []
+    for row in rows:
+        cells = []
+        for cell, column, span in row:
+            left = [index[c] for c in range(column, column + span) if c in index]
+            if left:
+                cells.append((cell, left[0], len(left)))
+        if cells or not row:
+            out.append(cells)
+    view = copy.copy(table)
+    view.cols = [spec for column, spec in enumerate(table.cols) if column not in table.collapsed]
+    return out, len(keep), view
 
 
 def table_grid(ordered, limit):
@@ -541,9 +580,9 @@ def valid_display(value):
 Rule = namedtuple("Rule", "style identifiers")
 Style = namedtuple("Style", "color size background displayed visible reduced script weight italic align decoration leading family boxes inline lang "
                    "indent letter word transform opacity ink paper container definite enlarged flexc valign table_role "
-                   "tlay bcoll bspace cwid",
+                   "tlay bcoll bspace cwid cside ecells",
                    defaults=(None, None, 0, 0, "none", 1, "#000000", "#ffffff", 0, None, False, False, None, None,
-                             None, None, None, None))
+                             None, None, None, None, None, None))
 DEFAULT_STYLE = Style("#000000", None, None, True, True, False, 0, None, None, "left", None, None, None, (), None)
 
 
@@ -2155,7 +2194,7 @@ def parse_value(name, value):
     elif name == "overflow" and value in ("visible", "hidden", "clip", "auto", "scroll"):
         result[name] = value
     elif name == "visibility" and value in ("visible", "hidden", "collapse"):
-        result[name] = value == "visible"
+        result[name] = COLLAPSE if value == "collapse" else value == "visible"
     elif name == "font-weight":
         if value in ("normal", "bold"):
             result[name] = value == "bold"
@@ -2244,6 +2283,10 @@ def parse_value(name, value):
     elif name == "table-layout" and value in ("auto", "fixed"):
         result[name] = value
     elif name == "border-collapse" and value in ("collapse", "separate"):
+        result[name] = value
+    elif name == "caption-side" and value in ("top", "bottom"):
+        result[name] = value
+    elif name == "empty-cells" and value in ("show", "hide"):
         result[name] = value
     elif name == "border-spacing":
         # 段6bt: 1 値（縦横共通）または 2 値（横 縦）。負の値・% は不可。単位は px・em・rem。
@@ -2746,7 +2789,7 @@ LAYER_TOP = 1 << 30
 VARIABLE_PROPERTIES = set(LENGTH_KEYS) | set("""
 content display overflow visibility font-weight font-style text-transform opacity text-indent
 letter-spacing word-spacing text-align text-decoration line-height font-size vertical-align
-table-layout border-collapse border-spacing
+table-layout border-collapse border-spacing caption-side empty-cells
 color background-color font-family container-type container-name container
 float clear position z-index
 flex-direction flex-wrap justify-content align-items align-self order flex-grow flex-shrink gap flex
@@ -3091,6 +3134,10 @@ def container_prop_value(key, tag, props, style, attributes):
         return style.bcoll or "separate"
     if key == "border-spacing":
         return style.bspace or (0.0, 0.0)
+    if key == "caption-side":
+        return style.cside or "top"
+    if key == "empty-cells":
+        return style.ecells or "show"
     if key == "container-type":
         return props.get("container-type", "normal")
     if key == "container-name":
@@ -3788,7 +3835,7 @@ class Stylesheet:
             base, state.baseline = props, state.variables
         state.visible = base.get("visibility", parent.visible)
         if not state.visible:
-            props["visibility"] = False
+            props["visibility"] = state.visible
         return props, state
 
     def important_winner(self, winners):
@@ -3932,6 +3979,10 @@ class Stylesheet:
             pos_val = props.get("position")
             if not (visible and (pos_val in ("absolute", "fixed") or props.get("float") in ("left", "right"))):
                 table_role = TABLE_PART_DISPLAYS[disp_val]
+        # 段6bu: 行・行グループに指定した visibility: collapse は、その行を詰める（親が collapse の表なら hidden 相当のまま）。
+        row_collapsed = (visible is COLLAPSE and parent.visible is not COLLAPSE
+                         and (table_role in ROW_PARTS or (table_role is None and tag in ROW_PARTS
+                                                          and disp_val is None)))
         is_table_cell = table_role == "td"
         is_table_caption = table_role == "caption"
         is_table_struct = table_role is not None and not is_table_cell and not is_table_caption
@@ -4085,7 +4136,7 @@ class Stylesheet:
             valign = va if va is not None else parent.valign
         return Style(color, props.get("font-size", parent.size),
                      background or parent.background,
-                     parent.displayed and display != "none", visible,
+                     parent.displayed and display != "none" and not row_collapsed, visible,
                      reduced, script, props.get("font-weight", parent.weight),
                      props.get("font-style", parent.italic), props.get("text-align", parent.align),
                      props.get("text-decoration", parent.decoration),
@@ -4097,7 +4148,8 @@ class Stylesheet:
                      props.get("text-transform", parent.transform), opacity, ink, paper, container, definite, enlarged,
                      flexc, valign, table_role, props.get("table-layout"),
                      props.get("border-collapse", parent.bcoll), props.get("border-spacing", parent.bspace),
-                     props.get("width"))
+                     props.get("width"), props.get("caption-side", parent.cside),
+                     props.get("empty-cells", parent.ecells))
 
 
 class Disclosure:
@@ -4540,7 +4592,9 @@ class Document(PageParser):
                         self.css_parts.append((len(self.stack) - 1, role, ct, False))
                     elif role == "tr":
                         table.current_row = []
-                        table.rows.append((table.group, table.group_id, table.current_row))
+                        if style.displayed:
+                            # 段6bu: visibility: collapse の行・行グループの中の行は、表の行に加えない。
+                            table.rows.append((table.group, table.group_id, table.current_row))
                         ct.implicit_row = False
                         trimmed = style._replace(boxes=(), container=0)
                         self.stack[-1] = (tag, trimmed, pre)
@@ -4549,10 +4603,12 @@ class Document(PageParser):
                     elif role == "td":
                         if table.current_row is None:
                             table.current_row = []
-                            table.rows.append((table.group, table.group_id, table.current_row))
+                            if style.displayed:
+                                table.rows.append((table.group, table.group_id, table.current_row))
                             ct.implicit_row = True
                         cell = Cell(False, 1, 1, style.visible, style.valign)
                         cell.width = style.cwid
+                        cell.hide_empty = style.ecells == "hide"
                         table.current_row.append(cell)
                         drop = ct.base_boxes_len if len(self.stack) - 1 == ct.parent_depth else 0
                         trimmed = style._replace(valign=None, boxes=style.boxes[drop:],
@@ -4566,16 +4622,21 @@ class Document(PageParser):
                         trimmed = style._replace(displayed=False, boxes=(), container=0)
                         self.stack[-1] = (tag, trimmed, pre)
                         style = trimmed
-                        if self.colgroups and self.colgroups[-1][0] is table:
+                        grouped = bool(self.colgroups and self.colgroups[-1][0] is table)
+                        if grouped:
                             self.colgroups[-1][3] = True
-                        add_columns(table, style.cwid, 1)
+                        # 段6bu: visibility: collapse の列は詰める（親が collapse の表なら hidden 相当のまま）。
+                        collapsed = style.visible is COLLAPSE and (
+                            (grouped and self.colgroups[-1][4]) or parent.visible is not COLLAPSE)
+                        add_columns(table, style.cwid, 1, collapsed)
                         self.css_parts.append((len(self.stack) - 1, "col", ct, False))
                     elif role == "colgroup":
                         # 内容は表示しない。子の table-column だけは列の指定として拾う（下の role の判定）。
                         trimmed = style._replace(displayed=False, boxes=(), container=0)
                         self.stack[-1] = (tag, trimmed, pre)
                         style = trimmed
-                        self.colgroups.append([table, 1, style.cwid, False])
+                        self.colgroups.append([table, 1, style.cwid, False,
+                                               style.visible is COLLAPSE and parent.visible is not COLLAPSE])
                         self.css_parts.append((len(self.stack) - 1, "colgroup", ct, False))
                     elif role == "caption":
                         table.current_row = None
@@ -4586,6 +4647,7 @@ class Document(PageParser):
                         self.stack[-1] = (tag, trimmed, pre)
                         style = trimmed
                         self.enter_container(table.caption)
+                        table.caption_bottom = style.cside == "bottom"
                         self.css_parts.append((len(self.stack) - 1, "caption", ct, True))
                 elif role in ("col", "colgroup"):
                     # 表の入れ子の上限で構造を作れないときも、列要素の内容は表示しない。
@@ -4683,9 +4745,12 @@ class Document(PageParser):
             elif tag == "colgroup" and self.tables and not self.ignored and not self.tables[-1].css and not self.https:
                 # 段6bt: 子の <col> が無ければ、colgroup 自身の span 列と幅が列の指定になる。
                 spec = style.cwid if style.cwid is not None else legacy_width(attributes.get("width"))
-                self.colgroups.append([self.tables[-1], colspan(attributes.get("span")), spec, False])
+                parent_visible = self.stack[-2][1].visible if len(self.stack) > 1 else True
+                self.colgroups.append([self.tables[-1], colspan(attributes.get("span")), spec, False,
+                                       style.visible is COLLAPSE and parent_visible is not COLLAPSE])
             elif tag == "caption":
                 self.enter_container(self.tables[-1].caption)
+                self.tables[-1].caption_bottom = style.cside == "bottom"
             elif tag in GROUPS and style.displayed:
                 self.tables[-1].group_id += 1
                 self.tables[-1].group = tag
@@ -4700,6 +4765,7 @@ class Document(PageParser):
                             colspan(values.get("rowspan")), style.visible, style.valign)
                 self.stack[-1] = (tag, style._replace(valign=None), pre)
                 cell.width = style.cwid if style.cwid is not None else legacy_width(values.get("width"))
+                cell.hide_empty = style.ecells == "hide"
                 if style.displayed:
                     self.tables[-1].current_row.append(cell)
                 self.enter_container(cell.blocks)
@@ -4807,7 +4873,11 @@ class Document(PageParser):
         if spec is None:
             spec = legacy_width(attributes.get("width"))
         count = colspan(attributes.get("span"))
-        add_columns(self.tables[-1], spec, count)
+        # 段6bu: visibility: collapse の列は詰める。colgroup の collapse は子の col も詰める（col 自身が collapse でも同じ）。
+        grouped = bool(self.colgroups and self.colgroups[-1][0] is self.tables[-1])
+        collapsed = (grouped and self.colgroups[-1][4]) or (
+            props.get("visibility") is COLLAPSE and self.stack[-1][1].visible is not COLLAPSE)
+        add_columns(self.tables[-1], spec, count, collapsed)
 
     def ensure_css_table(self, parent, stack_depth):
         cur_depth = len(self.containers)
@@ -5000,9 +5070,9 @@ class Document(PageParser):
                 ct.table.current_row = None
                 self.current = None
             elif role == "colgroup" and self.colgroups:
-                table, count, spec, has_cols = self.colgroups.pop()
+                table, count, spec, has_cols, collapsed = self.colgroups.pop()
                 if not has_cols:
-                    add_columns(table, spec, count)
+                    add_columns(table, spec, count, collapsed)
         if closed == "select":
             selection = self.selections.pop()
             if selection.choice:
@@ -5014,9 +5084,9 @@ class Document(PageParser):
         elif closed in CELLS or closed == "caption":
             self.containers.pop()
         elif closed == "colgroup" and self.colgroups:
-            table, count, spec, has_cols = self.colgroups.pop()
+            table, count, spec, has_cols, collapsed = self.colgroups.pop()
             if not has_cols and style.displayed:
-                add_columns(table, spec, count)
+                add_columns(table, spec, count, collapsed)
         elif closed in GROUPS and style.displayed:
             self.tables[-1].group_id += 1
             self.tables[-1].group = None
@@ -5117,6 +5187,7 @@ class Document(PageParser):
                         table.rows.append((table.group, table.group_id, table.current_row))
                         ct.implicit_row = True
                     cell = Cell(False, 1, 1, cur_style.visible, None)
+                    cell.hide_empty = cur_style.ecells == "hide"
                     table.current_row.append(cell)
                     self.enter_container(cell.blocks)
                     self.current = None
@@ -7700,6 +7771,9 @@ class Document(PageParser):
                 # place_table と同じ列の割り当て（colspan の上限・rowspan の占有）で列ごとの幅を求める。
                 grid = table_grid(ordered, 1 << 30)
                 rows, count = grid if grid else ([], 0)
+                view = block
+                if block.collapsed and grid:
+                    rows, count, view = collapse_columns(block, rows, count)
                 natural = [1] * count
                 spanning = []
                 for cells in rows:
@@ -7710,7 +7784,7 @@ class Document(PageParser):
                         else:
                             spanning.append((column, span, need))
                 for column in range(count):
-                    natural[column] = max(natural[column], self.column_chars(block, column, rows[0] if rows else ()))
+                    natural[column] = max(natural[column], self.column_chars(view, column, rows[0] if rows else ()))
                 for column, span, need in spanning:
                     have = sum(natural[column:column + span]) + (span - 1) * gap
                     natural[column + span - 1] += max(0, need - have)
@@ -7737,20 +7811,45 @@ class Document(PageParser):
         return best
 
     def place_table(self, table, x, width, y, out, bold):
+        # 段6bu: caption-side: bottom のキャプションは行の後ろに置く。
+        if table.caption_bottom and table.caption:
+            y = self.place_table_rows(table, x, width, y, out, bold, False)
+            return self.place(table.caption, x, width, y, out, True)
+        return self.place_table_rows(table, x, width, y, out, bold, True)
+
+    def blocks_empty(self, blocks):
+        # 段6bu: empty-cells: hide の「内容のないセル」。空白だけ・子要素だけで文字のないものは空。
+        # &nbsp; は本ビューアでは他の空白と同じく畳まれるため空として扱う。画像・罫線・入れ子の表・開閉部分・行内の箱は内容。
+        unit = 16 * self.zoom // 100
+        for _, _, _, _, block in blocks:
+            if isinstance(block, BoxStart):
+                continue
+            if isinstance(block, (Rule, Table, Disclosure)):
+                return False
+            for cell in self.cells(block[1] or (), unit):
+                if isinstance(cell[0], InlineGrid) or (cell[0] and cell[0].strip(" \t\n\r\f")):
+                    return False
+        return True
+
+    def place_table_rows(self, table, x, width, y, out, bold, top_caption):
         # thead・本体・tfoot の順に行を並べる。列は表示幅に収まる文字数で決め、
         # セルの境に区切りを置く。列が収まらなければセルを縦に並べる。
         size = 16 * self.zoom // 100
         step = size * 5 // 4
         available = max(1, width // size)
-        y = self.place(table.caption, x, width, y, out, True)
+        if top_caption:
+            y = self.place(table.caption, x, width, y, out, True)
         ordered = sorted(table.rows, key=lambda row: {"thead": -1, "tfoot": 1}.get(row[0], 0))
-        grid = table_grid(ordered, (available + 1) // 2)
+        # 詰めた列（visibility: collapse）は幅を取らないので、収まる列数の判定に数えない。
+        grid = table_grid(ordered, (available + 1) // 2 + len(table.collapsed))
         if grid is None:
             for _, _, cells in ordered:
                 for cell in cells:
                     y = self.place(cell.blocks, x, width, y, out, bold or cell.header)
             return y
         rows, count = grid
+        if table.collapsed:
+            rows, count, table = collapse_columns(table, rows, count)
         scale = self.zoom // 100
         gap, row_gap = self.table_gaps(table)
         if count > 1:
@@ -7798,7 +7897,8 @@ class Document(PageParser):
                 cell_starts.append(len(out))
                 left = starts[column]
                 right = starts[column + span - 1] + natural[column + span - 1]
-                if column and cell.visible:
+                if column and cell.visible and not (
+                        cell.hide_empty and not table.collapse and self.blocks_empty(cell.blocks)):
                     edges.append(x + (left - (gap + 1) // 2) * size)
                 start = len(out)
                 before = self.box_count

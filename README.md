@@ -829,7 +829,7 @@ Tab で操作欄から本文にフォーカスを移すか、本文の余白を�
 - 値を問わず `hidden` 属性のある要素は既定で非表示にする。同じ要素に有効な
   `display` 指定があればそちらを優先する。`none` は子孫ごと配置せず、表の行やセルも詰める。
   `block`、`inline` などは表示の判定だけに使い（`flex` は段6bh、`grid` は段6biで配置する）、配置方式は変えない。
-- `visibility:hidden` と `collapse` は行とセルの場所を保つ。親から継承し、
+- `visibility:hidden` と `collapse` は行とセルの場所を保つ（段6bu で、行・行グループ・列・列グループに自身で指定した `collapse` は詰める）。親から継承し、
   子孫の `visibility:visible` で再表示できる。どちらのプロパティも段6sの優先順位を使う。
 - 非表示の文字は検索・本文コピー・見出しとリンクの一覧に含めない。非表示のリンクは
   選択・クリックできず、非表示の ID への移動では履歴も増えない。`hidden="until-found"`
@@ -2402,10 +2402,35 @@ Tk を模擬に置き換えた状態でだけ通過を確認し、実際の Tk �
   - `border-collapse: collapse` のときは `border-spacing` を無効にする（隣り合うセルの罫線の重ね合わせ描画は行わない）。`separate`（既定）では `border-spacing` を使う。
   - 不正な値（負・`%`・3 値以上・単位なしの 0 以外・未対応の単位）はその宣言だけを無視する。
 - 上限（本段で追加）: 列要素による列の指定は表ごとに 64 列まで（`MAX_COLS`。超える分は無視）。既存の上限（`MAX_TABLE_DEPTH = 8`・`MAX_SPAN = 1000`・`MAX_GRID_ITEMS`・`MAX_GRID_TRACKS`・`MAX_FLEX_ITEMS`・`MAX_STICKY`・`MAX_LAYERS` など）と、全体 10 秒・転送 5 回・本文 64 KiB・配置 2 秒・メモリ 128 MiB は変えていません。
-- 未対応: 列要素への背景・罫線の描画、`visibility: collapse` の列、隣り合うセルの罫線の重ね合わせ（`border-collapse: collapse` の罫線の統合）、`table-layout: fixed` での表自身の `width` に基づく配分（使える幅を基準にする）、行・行グループ・セルの `height` による固定配置、`empty-cells`・`caption-side`。内容の自然な幅（`display: table` の収縮幅など）は、`<col>` の `px` 指定を反映し、`%` は 0 として扱う。
+- 未対応: 列要素への背景・罫線の描画、隣り合うセルの罫線の重ね合わせ（`border-collapse: collapse` の罫線の統合）、`table-layout: fixed` での表自身の `width` に基づく配分（使える幅を基準にする）、行・行グループ・セルの `height` による固定配置（段6bu で `empty-cells`・`caption-side`・行・列の `visibility: collapse` に対応）。内容の自然な幅（`display: table` の収縮幅など）は、`<col>` の `px` 指定を反映し、`%` は 0 として扱う。
 - `@supports` と `@container style()`: 対応した書き方（`table-layout: auto|fixed`、`border-collapse: collapse|separate`、`border-spacing` の 1〜2 値、`display: table-column` / `table-column-group`）は真、未対応・不正な値は偽。段6br・段6bs の表セル内 `vertical-align`・表の部品 `display`、`colspan` / `rowspan`・キャプション・行グループの並べ替え、`@layer`・カスケード（`var()`・`!important`）とも組み合わせられる。
 - 信頼境界は変えていません（HTTPS のみ・サブリソースなし・Cookie なし・JS 既定無効・WebMCP 読み取り専用）。
 
 ### 実ページの確認（段6bt）
 
 この環境では実ページの取得をしていないため、固定の試験ページ（`test_stage6bt.py` 72 件）で確認しました。`<col>`・`<colgroup>`・CSS の列、`table-layout`、`border-spacing` / `border-collapse`、不正値の無視、`@supports`・`@container style()` の真偽、`var()`・`@layer`・`!important`、拡大率 100%・200%、既存の表（`colspan`・`rowspan`・キャプション・行グループ・セル内 `vertical-align`・入れ子・flex・`inline-table`）、非表示の表が検索とリンクに出ないことを扱います。従来、未対応の代表値として `table-column` / `table-column-group` を使っていた既存の試験（6at・6ax・6be・6bh・6bi・6bj・6bk・6bm・6bo・6bp・6bs）は、`ruby-base-container` / `ruby-text-container` へ差し替えました。
+
+## 段6bu　表残り補完3（`empty-cells`・`caption-side`・`visibility: collapse` の限定対応）
+
+段6bt の未対応だった `empty-cells`・`caption-side`・`visibility: collapse`（行・行グループ・列・列グループ）を限定的に対応します（`test_stage6bu.py`）。
+
+- `empty-cells: show`（既定）/ `hide`:
+  - 継承する。表・行グループ・行・セルのどこに指定してもよく、セル自身の指定が最優先。`border-collapse: collapse` の表では無視する（`separate` のときだけ有効）。
+  - 文字セルの描画の近似として、`hide` の空セルでは、そのセルの左の区切り（`│`）を描かない。背景色・個別の罫線はこのビューアではセル単位で描かないため、対象は区切りだけ。
+  - 「内容のないセル」: 内容が無い、空白だけ、子要素があっても文字・画像・罫線・入れ子の表・開閉部分・行内の箱が無いもの。`&nbsp;` は本ビューアでは他の空白と同じく畳まれるため空として扱う（CSS の仕様とは異なる近似）。画像（`alt` 文字）・`<hr>`・入れ子の表を含むセルは空ではない。
+- `caption-side: top`（既定）/ `bottom`:
+  - 継承する。表（または `display: table`）かキャプション（`<caption>`・`display: table-caption`）に指定する。キャプションが複数あるときは最後のキャプションの指定を使う。`bottom` では行の後ろに置く（列が収まらず縦並びに切り替わる表でも後ろに置く）。
+  - 論理値（`block-start`・`block-end`・`inline-start`・`inline-end`）・`left`・`right` と不正な値は対応せず、その宣言だけを無視する。
+- `visibility: collapse`:
+  - 行（`<tr>`・`display: table-row`）・行グループ（`<thead>`・`<tbody>`・`<tfoot>`・`display: table-*-group`）に自身で指定すると、その行を詰めて表示しない（`display: none` と同じく、中のテキスト・リンクは検索・コピー・見出し一覧・リンク一覧に出さない）。行グループに指定すると中の行をすべて詰める。詰めた行・行グループの子孫に `visibility: visible` があっても表示しない。
+  - 列（`<col>`・`display: table-column`）・列グループ（`<colgroup>`・`display: table-column-group`）に指定すると、その列を詰める（幅を取らず、列の区切りも置かない）。列グループの指定は子の列にも及ぶ。詰めた列にだけあるセルは表示しない。詰めた列をまたぐ `colspan` のセルは、残った列だけにまたがる。詰めた列の `width` は幅に数えない。
+  - 表（`<table>`・`display: table`）自身や、行・列以外（セル・ブロック・行内要素）への指定は、従来どおり `hidden` 相当（場所を保つ。子孫の `visibility: visible` で再表示できる）のまま。親が `collapse` のとき、子の `collapse` の指定は `hidden` 相当。
+  - 詰めた行をまたぐ `rowspan` のセルは、書かれた行数のまま次の行へ伸びる（詰めた行の分は縮めない）。列の詰め込みは、列が収まらず縦並びに切り替わった表では行わない。幅の再配分は既存の列幅の規則（自然な幅・`table-layout`）に従い、ブラウザと完全には一致しない。
+- `@supports` と `@container style()`: `empty-cells: show|hide`・`caption-side: top|bottom`・`visibility: collapse` は真、論理値・不正な値は偽。不正な値はその宣言だけを無視し、後続の規則・要素を壊さない。`var()`・`@layer`・`!important` とも組み合わせられる。`@container style(visibility: collapse)` は `collapse` 指定の要素にだけ一致する（`hidden` とは区別する）。
+- 既存の表示（`colspan`・`rowspan`・キャプション・行グループの並べ替え・セル内 `vertical-align`・段6btの列要素・`table-layout`・`border-collapse` / `border-spacing`・`inline-table`・flex・grid）は、これらの指定を使わないページでは変わらない。拡大率 100%・200% の両方で追従する。
+- 範囲外で気づいた点（修正せず報告）: `display: table` の収縮幅はキャプションの幅を数えないため、狭い表に長いキャプションを置くと 1 字ずつ折り返す（`caption-side` に関係なく従来から）。
+- 上限は変えていません（`MAX_TABLE_DEPTH = 8`・`MAX_SPAN = 1000`・`MAX_COLS = 64`・`MAX_GRID_ITEMS`・`MAX_GRID_TRACKS`・`MAX_FLEX_ITEMS`・`MAX_STICKY`・`MAX_LAYERS` など。全体 10 秒・転送 5 回・本文 64 KiB・配置 2 秒・メモリ 128 MiB）。信頼境界も変えていません（HTTPS のみ・サブリソースなし・Cookie なし・JS 既定無効・WebMCP 読み取り専用）。
+
+### 実ページの確認（段6bu）
+
+この環境では実ページの取得をしていないため、固定の試験ページ（`test_stage6bu.py` 45 件）で確認しました。空セルの区切り、キャプションの上下、行・行グループ・列・列グループの詰め込み、`colspan` / `rowspan` との組み合わせ、不正値の無視、`@supports`・`@container style()` の真偽、`var()`、拡大率 100%・200%、詰めた行のテキスト・リンクが検索・リンク一覧に出ないこと、既存の表の配置が変わらないことを扱います。段6bt の未対応の代表値の試験（`empty-cells:hide`・`caption-side:bottom`）は、対応済みでない値（`empty-cells:weird`・`caption-side:inline-start`）へ差し替えました。
