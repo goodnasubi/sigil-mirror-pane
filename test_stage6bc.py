@@ -88,6 +88,37 @@ class FloatTests(unittest.TestCase):
             rows = place('<div style="float:right;height:50px">R</div><p style="clear:both">X</p>', 100 * z)
             self.assertEqual(at(rows, 'X'), (0, 50 * z))
 
+    def test_empty_clear(self):
+        for z in (1, 2):
+            with self.subTest(zoom=z):
+                for page in ('<div style="float:left">F<br>F</div><div style="clear:both"></div><p>After</p>',
+                             '<style>.cf::after{content:"";display:block;clear:left}</style>'
+                             '<div class=cf><div style="float:left">F<br>F</div></div><p>After</p>'):
+                    self.assertEqual(at(place(page, 100 * z), 'After'), (0, 40 * z))
+                # 浮動要素がなければ空の clear 要素は隙間を作らない。
+                for page in ('<p>A</p>{}<p>B</p>', '<header><p>A</p></header>{}<footer><p>B</p></footer>'):
+                    plain = render(page.format(''), 100 * z)
+                    self.assertEqual(render(page.format('<div style="clear:both"></div>'), 100 * z), plain)
+                    self.assertEqual(render('<style>p::after{content:"";display:block;clear:both}</style>'
+                                            + page.format(''), 100 * z), plain)
+                self.assertEqual(at(place('<div style="float:right">R<br>R</div>'
+                                          '<div style="clear:left"></div>X', 100 * z), 'X'), (0, 0))
+
+    def test_indent_and_marker_beside_floats(self):
+        nested = '<dl><dd><dl><dd><dl><dd>he</dd></dl></dd></dl></dd></dl>'
+        for side, x in (('left', 0), ('right', 40)):
+            for z in (1, 2):
+                with self.subTest(side=side, zoom=z):
+                    # 字下げに続けて一字置けない行は浮動要素の下端まで下げる。
+                    rows = place(f'<div style="float:{side};width:280px">F</div>' + nested, 100 * z)
+                    self.assertEqual(rows, [('F', x * z, 0), ('he', 48 * z, 20 * z)])
+                    rows = render(f'<div style="float:{side};width:296px">F</div>'
+                                  '<details><p>body</p></details>', 100 * z)
+                    marker = next(r for r in rows if r.get('decoration'))
+                    self.assertEqual((marker['x'], marker['y']), (0, 20 * z))
+        rows = place('<div style="float:left;width:100px">F<br>F</div>' + nested)
+        self.assertEqual(rows[-1], ('he', 148, 0))
+
     def test_nested_and_generated(self):
         rows = place('<div style="width:200px"><div style="float:right">R<br>R</div>A</div>'
                      + 'b' * 25)
@@ -140,7 +171,8 @@ class PositionTests(unittest.TestCase):
                             ('left:10px;right:99px', 10, 0), ('top:3px;bottom:99px', 0, 3),
                             ('left:-1em;top:-0.5rem', -16, -8), ('left:10%', 32, 0),
                             ('left:calc(10% + 2px)', 34, 0), ('top:50%', 0, 0),
-                            ('top:calc(50% + 2px)', 0, 0), ('left:0;top:0', 0, 0)]:
+                            ('top:calc(50% + 2px)', 0, 0), ('left:0;top:0', 0, 0),
+                            ('right:calc(10% - 2px)', -30, 0)]:
             for z in (1, 2):
                 with self.subTest(css=css, zoom=z):
                     rows = render(f'<p style="position:relative;{css}">A</p><p>B</p>', 100 * z)
@@ -149,6 +181,17 @@ class PositionTests(unittest.TestCase):
                     self.assertEqual([(r['text'], r['y']) for r in rows],
                                      [(t, y * z) for t, _, y in plain])
                     self.assertEqual(rows[1]['x'], 0)
+
+    def test_container_units(self):
+        for css, dx, dy in [('left:10cqw;top:10cqw', 20, 20), ('bottom:10cqw', 0, -20),
+                            ('top:calc(10px + 10cqw)', 0, 30), ('top:10cqw;bottom:5px', 0, 20),
+                            ('right:5cqw;bottom:calc(5cqw - 1px)', -10, -9)]:
+            for z in (1, 2):
+                with self.subTest(css=css, zoom=z):
+                    rows = render('<div style="container-type:inline-size;width:200px">'
+                                  f'<p style="position:relative;{css}">A</p></div>B', 100 * z)
+                    self.assertEqual((rows[0]['x'], rows[0].get('dy', 0)), (dx * z, dy * z))
+                    self.assertEqual([r['y'] for r in rows], [0, 20 * z])
 
     def test_paint_moves(self):
         rows = render('<div style="position:relative;left:5px;top:7px;height:30px;'

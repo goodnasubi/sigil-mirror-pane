@@ -3149,8 +3149,10 @@ class Document(PageParser):
                 if tag in SECTIONS:
                     self.sections.append(object())
                 # 本文のないブロックでも高さと背景を確保する。
+                # 段6bc: 本文のない要素の clear も後続の配置に効かせる。
                 if (tag not in TABLE_TAGS and tag != "hr" and len(style.boxes) > style.container
-                        and any(v is not None for v in style.boxes[-1].heights)):
+                        and (any(v is not None for v in style.boxes[-1].heights)
+                             or style.boxes[-1].clear)):
                     self.add_block(BoxStart(style))
             if summary is not None and summary.summary.displayed and summary.summary.visible:
                 self.add_text("")  # 空の summary にも印を置く
@@ -3385,12 +3387,20 @@ class Document(PageParser):
             if not remaining:
                 break
         text = "".join(parts)
-        if not text:
+        block = props.get("display") == "block"
+        # 段6bc: content:"" の display:block 生成文字の clear（clearfix）は文字なしで効かせる。
+        clearing = block and props.get("clear") in ("left", "right", "both")
+        if not text and not clearing:
             return
         self.generated_left -= len(text)
-        block = props.get("display") == "block"
         style = self.css.style("div" if block else "span", {}, parent, props,
                                self.css.container_sizes(state.context))
+        if not text:
+            if len(style.boxes) > style.container and style.boxes[-1].clear:
+                self.current = None
+                self.add_block(BoxStart(style))
+                self.current = None
+            return
         if block:
             self.current = None
         self.add_text(text, generated=style)
@@ -3745,6 +3755,11 @@ class Document(PageParser):
                 floats[:] = [f for f in floats if f[4] > y]
             x, width = left, available
             gap = unit // 2 if previous is not None and previous is not section else 0
+            # 段6bc: clear だけの空要素は節間の隙間を作らず、前の節として数えない。
+            marker_only = isinstance(block, BoxStart) and not any(
+                v is not None for v in style.boxes[-1].heights)
+            if marker_only:
+                gap = 0
             before = y
             y += gap
             containing = available
@@ -3790,7 +3805,8 @@ class Document(PageParser):
                 if index < style.container:
                     containing = width
             if isinstance(block, BoxStart):
-                previous = section
+                if not marker_only:
+                    previous = section
                 continue
             margin = min((depth + figures) * unit, width // 3, max(0, width - unit))
             quote_left = x
@@ -3864,7 +3880,8 @@ class Document(PageParser):
         for value, sign in ((top, 1), (bottom, -1)):
             if value is None:
                 continue
-            if isinstance(value, Relative) and "%" in value.source or isinstance(value, tuple) and value[1]:
+            # Relative も tuple の派生型のため、2要素の長さ（数値, %）と分けて判定する。
+            if "%" in value.source if isinstance(value, Relative) else value[1]:
                 continue
             dy = sign * pixels(value, 0, scale)
             break
@@ -3958,18 +3975,22 @@ class Document(PageParser):
         first_run = len(out)
         size = (24 if tag in HEADINGS else 16) * self.zoom // 100
         offset = min(indent, max(0, width // size - 1)) * size
-        # 段6bc: 浮動要素の高さの範囲では行ごとに利用可能な範囲を縮める。
-        line_x, line_width = x, width
-        if band:
-            y, line_x, line_width = band(y, size)
         # 通常文字の上端を基準に、上下それぞれに必要な高さを確保する。
         used = below = above = 0
         indent_x = offset
+        marker = None
         if summary and summary.index not in self.marked:
-            self.marked.add(summary.index)
             style = summary.summary or summary.style
             marker = ("▼" if summary.opened else "▶") + ("" if summary.summary else "詳細")
             marker_size = (style.size or 16) * self.zoom // 100
+        # 段6bc: 浮動要素の高さの範囲では行ごとに利用可能な範囲を縮める。字下げと
+        # summary の印に続けて一字置けない行は、浮動要素の下端まで下げる。
+        line_x, line_width = x, width
+        if band:
+            lead = offset + (len(marker) * marker_size if marker else 0)
+            y, line_x, line_width = band(y, lead + size)
+        if marker:
+            self.marked.add(summary.index)
             out.append(dict(tag="summary", text="", decoration=marker, x=line_x + offset,
                             preceding_links=summary.preceding_links, y=y, size=marker_size,
                             color=style.color, background=style.background))
@@ -4012,7 +4033,7 @@ class Document(PageParser):
                 emit(cell[0] != "\n")
                 y += above + (below or self.line_height(cell))
                 if band:
-                    y, line_x, line_width = band(y, size)
+                    y, line_x, line_width = band(y, indent_x + size)
                 line = []
                 offset = indent_x
                 new = True
