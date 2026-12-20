@@ -115,8 +115,8 @@ class PlacementTests(unittest.TestCase):
 
     def test_invalid_lines_are_ignored(self):
         plain = at(grid("grid-template-columns:1fr 1fr"))
-        for bad in ("grid-column:0", "grid-column:-1", "grid-column:3/1", "grid-column:span 0",
-                    "grid-column:a", "grid-column:1/2/3", "grid-row:span x", "grid-column:1 / auto"):
+        for bad in ("grid-column:0", "grid-column:span -1", "grid-column:[name]", "grid-column:span 0",
+                    "grid-column:a", "grid-column:1/2/3", "grid-row:span x", "grid-column:1 / 0"):
             with self.subTest(bad=bad):
                 html = grid("grid-template-columns:1fr 1fr", f"<div style='{bad}'>A</div><div>B</div><div>C</div><div>D</div>")
                 self.assertEqual(at(html), plain)
@@ -191,23 +191,23 @@ class CascadeAndQueryTests(unittest.TestCase):
 
     def test_supports(self):
         for cond, expected in [
-            ("(display: grid)", True), ("(display: inline-grid)", False),
+            ("(display: grid)", True), ("(display: inline-flex)", False),
             ("(grid-template-columns: 1fr 2fr)", True), ("(grid-template-columns: repeat(3, 100px))", True),
             ("(grid-template-columns: none)", True), ("(grid-template-rows: 30px auto 1fr)", True),
             ("(grid-template-columns: bogus)", False), ("(grid-template-columns: minmax(1fr, 1px))", False),
             ("(grid-template-columns: repeat(auto-fill, 1fr))", False),
-            ("(grid-template-areas: 'a a' 'a b')", False), ("(grid-auto-flow: row)", False),
+            ("(grid-template-areas: 'a a' 'a b')", False), ("(grid-template-columns: subgrid)", False),
             ("(grid-column: 1 / 3)", True), ("(grid-column: span 2)", True), ("(grid-row: 2)", True),
-            ("(grid-column: 0)", False), ("(grid-column-start: 1)", False),
+            ("(grid-column: 0)", False), ("(grid-column-start: 0)", False),
             ("(justify-items: center)", True), ("(justify-items: bogus)", False),
             ("(justify-self: end)", True), ("(justify-self: auto)", True), ("(align-items: center)", True),
             ("(gap: 4px)", True), ("(display: grid) and (gap: 4px)", True),
-            ("(display: grid) and (gap: bogus)", False), ("not (display: inline-grid)", True),
+            ("(display: grid) and (gap: bogus)", False), ("not (display: inline-flex)", True),
         ]:
             with self.subTest(cond=cond):
                 self.assertIs(supports_matches(cond), expected)
         css = ('<style>@supports (display: grid) and (grid-template-columns: 1fr 1fr){.s{display:grid;'
-               'grid-template-columns:1fr 1fr}}@supports (display: inline-grid){.s{display:none}}</style>')
+               'grid-template-columns:1fr 1fr}}@supports (display: inline-flex){.s{display:none}}</style>')
         self.assertEqual(first_row_xs(css + f'<div class="s">{ABCD}</div>'), [0, 160])
 
     def test_container_style_query(self):
@@ -231,7 +231,7 @@ class CompatibilityTests(unittest.TestCase):
     def test_empty_and_inline_variants_are_not_grid(self):
         self.assertEqual(spots('<div style="display:grid"></div><p>x</p>'), [("x", 0, 0, 0)])
         plain = spots(f"<div>{ABCD}</div>")
-        self.assertEqual(spots(f'<div style="display:inline-grid">{ABCD}</div>'), plain)
+        self.assertEqual(spots(f'<div style="display:inline-flex">{ABCD}</div>'), plain)
         self.assertEqual(spots(f'<span style="display:grid">{ABCD}</span>'), spots(f"<span>{ABCD}</span>"))
 
     def test_hidden_items_and_lists_match_the_plain_page(self):

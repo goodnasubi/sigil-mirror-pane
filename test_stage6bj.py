@@ -279,9 +279,9 @@ class CascadeSupportsAndCompatTests(unittest.TestCase):
             ("(align-content: stretch)", True),
             ("(align-content: left)", False),
             ("(align-content: bogus)", False),
-            ("(display: inline-grid)", False),
-            ("(grid-auto-flow: dense)", False),
-            ("(grid-column-start: 1)", False),
+            ("(display: inline-flex)", False),
+            ("(grid-template-columns: subgrid)", False),
+            ("(grid-template-columns: fit-content(100px))", False),
         ]:
             with self.subTest(cond=cond):
                 self.assertIs(supports_matches(cond), expected)

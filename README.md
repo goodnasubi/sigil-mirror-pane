@@ -1983,3 +1983,61 @@ Tk を模擬に置き換えた状態でだけ通過を確認し、実際の Tk �
 従来「`minmax`・`auto-fill`・`grid-template-areas`・`grid-area` は未対応」を確かめていた `test_stage6bi.py` の不正値・
 `@supports` 試験は、本段でも不正／未対応の形へ更新した。関連試験（`test_stage6bi.py`・`test_stage6bh.py`）も実行し、
 全量試験は CI に任せる。
+
+## 段6bk　grid 残り補完2（`inline-grid`・`grid-auto-flow`・`grid-auto-columns`/`rows`・個別指定と負行番号）
+
+段6bi・6bj の `display: grid` をさらに拡張し、実ページで頻出する行内格子・自動配置の方向と密詰め・暗黙トラック寸法・
+個別行指定と負の行番号を限定範囲で補完する。
+
+- 対応するプロパティと値（追加・拡張分）:
+  - `display: inline-grid`（二語指定 `inline grid` を含む）:
+    - 行内に置かれる格子として配置する。`display: grid`（`block grid`）が親の利用可能幅いっぱいに広がり前後に改行が入るのに対し、
+      `inline-grid` は `width` 指定がなければ内容・トラック幅に応じた自然幅（shrink-to-fit、行の残り幅を上限）に収縮し、
+      前後の行内要素と同じ行に並ぶ。
+    - 同じ行の残り幅に収まらない場合は通常の行内要素と同様に次行へ折り返す。行の高さは `max(同一行の文字行高, inline-grid の高さ)` に
+      広がり、後続のブロック要素はその下に配置される。`inline-grid` の上端を行の上端（`above` を考慮）に揃え、`text-align` による
+      行全体の揃えにも追従する。
+    - `flex` / `grid` コンテナの直接の子や、`float` / `position: absolute|fixed` の要素上の `inline-grid` はブロック化して通常の
+      格子コンテナとして配置する。`grid` / `inline-grid` の直接の子が `span` 等の非ブロック要素であっても独立した格子アイテムとして扱う。
+  - `grid-auto-flow`:
+    - `row`・`column`・`dense`・`row dense`・`dense row`・`column dense`・`dense column` に対応（既定は `row` の疎配置）。
+    - `order` 昇順でアイテムを処理し、両軸明示のアイテムを先に配置し、次に主軸の反対側のみ明示（`row` は行明示、`column` は列明示）を
+      配置、最後に残りを主軸方向へ自動配置する。`dense` 指定時は各アイテムごとに先頭から空きセルを探して手前の隙間を埋める。
+    - `column` フローでは1列の行数を `max(1, 明示行数, 既配置最大行数)`（上限 `MAX_GRID_TRACKS = 32`）とし、列方向へ増やして配置する。
+  - `grid-auto-columns` / `grid-auto-rows`:
+    - 暗黙トラックの寸法として `<トラック>+`（長さ `px`・`em`・`rem`・単位なしの `0`、`%`、`fr`、`auto`、`minmax()`、
+      最大 `MAX_GRID_TRACKS = 32` 個）を受け付け、暗黙トラックへ周期的に適用する。`repeat()`・`calc()`・`min-content` /
+      `max-content` / `fit-content()`・負の長さ・`minmax(1fr, ...)` 等は不正値として宣言を無視する。
+    - `grid-auto-flow: column` または `grid-auto-columns` 指定時は暗黙列を `MAX_GRID_TRACKS = 32` 本まで生成し、上限を超える場合は
+      宣言全体を無視せず 32 本で切り詰める（`row` フローかつ `grid-auto-columns` 未指定時は段6bi・6bj 互換として明示列数内にクランプ）。
+      暗黙行も最大 32 本で切り詰める。
+  - 個別行指定と負の行番号:
+    - `grid-column-start`・`grid-column-end`・`grid-row-start`・`grid-row-end` に対応。値として `auto`・非ゼロ整数
+      （`-MAX_GRID_LINE..-1` および `1..MAX_GRID_LINE`、`MAX_GRID_LINE = 65`）・`span <正の整数>` を受理する。
+    - `grid-column`・`grid-row`・`grid-area` 短縮形も上記 4 つの個別指定へ展開するため、短縮形や `grid-area` の後ろから
+      個別指定で片側だけ上書きするカスケードも一貫する。
+    - 負の行番号 `-k` は明示グリッドのトラック数 `E`（明示トラック数と領域数の大きい方、0 のときは 1）に対して `E + 2 - k` に解決する。
+      解決後が 1 未満（範囲外）のときは線 1 へクランプし、負方向への暗黙トラック追加は行わない。`start`・`end` 両方が数値で
+      `end < start` のときは入れ替え、`end == start` のときはスパン 1 とする。`span k / <終端>` は終端から逆算し、`auto / <終端>` は
+      直前の 1 トラックへ配置する。上限 32 本を超える指定は 32 本内に切り詰める。
+- 未対応（本段でも宣言を無視、`@supports` も偽）:
+  - 行名（`[name]`）・サブグリッド（`subgrid`）・`calc()` トラック・`min-content` / `max-content` / `fit-content()`・`display: inline-flex`。
+- `@supports`・`@container style()`・カスケード・上限・信頼境界:
+  - 対応したプロパティと値（`display: inline-grid` / `inline grid` / `block grid`、`grid-auto-flow`、`grid-auto-columns` /
+    `grid-auto-rows`、`grid-column-start`/`end`・`grid-row-start`/`end`、負の行番号を含む短縮形）は `@supports` で真、
+    `@container style()` で比較可能。未対応・不正値は偽。
+  - `grid-auto-flow`・`grid-auto-columns`・`grid-auto-rows`・個別行指定は継承しない。`var()`・`@media`・詳細度・`!important` と一貫する。
+  - 既存の上限（`MAX_GRID_ITEMS = 64`、`MAX_GRID_TRACKS = 32`、`MAX_STICKY = 64`、`MAX_FLEX_ITEMS = 64`、
+    全体10秒、転送5回、本文64 KiB、配置2秒、メモリ128 MiB）と信頼境界は変えていない。
+
+### 実ページの確認（段6bk）
+
+この実装環境（Antigravity Remote Agents）は外部への直接接続ができないため、`fetch.fetch` による実ページの取得は
+行っていない。固定の試験ページ（`test_stage6bk.py` 12件）で、`inline-grid` の行内配置・収縮幅・折り返し・行の高さと後続要素・
+`text-align`、`grid-auto-flow` の `row`/`column`/`dense` と `order`/明示配置の組み合わせ、`grid-auto-columns`/`rows` の各トラック型と
+周期適用、個別指定・負行番号・範囲外クランプ・`span` 組み合わせ・短縮形上書き、カスケードと `@supports` / `@container style()` の
+真偽一致、段6bi・6bj・flex・float・`position` との共存、非表示と検索・コピー・見出し一覧・リンク一覧の一致、拡大率100%・200%、
+既存上限と 32 本切り詰めを確認した。従来 `inline-grid` 等を未対応代表値として検証していた `test_stage6at.py`・`test_stage6ax.py`・
+`test_stage6be.py`・`test_stage6bh.py`・`test_stage6bi.py`・`test_stage6bj.py` は本段でも未対応の値へ差し替え、関連試験
+（計121件）の通過を確認した。全量試験は CI に任せる。
+
