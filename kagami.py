@@ -4666,6 +4666,11 @@ class Document(PageParser):
             elif tag == "colgroup" and self.tables and not self.tables[-1].css and not self.https:
                 # 段6bt: 子の <col> が無ければ、colgroup 自身の span 列と幅が列の指定になる。
                 spec = style.cwid if style.cwid is not None else legacy_width(attributes.get("width"))
+                while self.colgroups and self.colgroups[-1][0] is self.tables[-1]:
+                    # 終了タグを省略した直前の colgroup は、次の colgroup の開始で閉じる。
+                    table, count, prior, has_cols = self.colgroups.pop()
+                    if not has_cols:
+                        add_columns(table, prior, count)
                 self.colgroups.append([self.tables[-1], colspan(attributes.get("span")), spec, False])
             elif tag == "caption":
                 self.enter_container(self.tables[-1].caption)
@@ -7677,9 +7682,15 @@ class Document(PageParser):
                 width = 1
             elif isinstance(block, Table):
                 gap = self.table_gaps(block)[0]
-                width = max((sum(max(self.measure(cell.blocks), self.column_chars(block, index))
-                                 for index, cell in enumerate(cells)) + (len(cells) - 1) * gap
-                             for _, _, cells in block.rows), default=0)
+                width = 0
+                for _, _, cells in block.rows:
+                    column, total = 0, 0
+                    for cell in cells:
+                        # 列の位置は span の累積で数える（colspan 付きの行でも列の指定を引く）。
+                        total += max(self.measure(cell.blocks),
+                                     self.column_chars(block, column) if cell.span == 1 else 0)
+                        column += cell.span
+                    width = max(width, total + (len(cells) - 1) * gap)
             elif isinstance(block, Disclosure):
                 width = 0 if block.summary else 3
             else:

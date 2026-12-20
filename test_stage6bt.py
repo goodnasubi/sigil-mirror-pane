@@ -354,6 +354,28 @@ class SecondReviewFixTests(unittest.TestCase):
         self.assertEqual(at(got, "b")[0], 80)
 
 
+class ThirdReviewFixTests(unittest.TestCase):
+    def test_inline_table_with_colspan_row_keeps_column_widths(self):
+        for html in ('<table style="display:inline-table;table-layout:fixed"><tr><td colspan="2">a</td>'
+                     '<td width="160">b</td></tr></table><span>AFTER</span>',
+                     '<table style="display:inline-table"><col><col><col width="160"><tr><td colspan="2">a</td>'
+                     '<td>b</td></tr></table><span>AFTER</span>'):
+            got = spots(html, width=400)
+            self.assertEqual(at(got, "a"), (0, 0))
+            self.assertEqual(at(got, "b")[1], 0)
+            self.assertGreater(at(got, "AFTER")[0], at(got, "b")[0])
+
+    def test_unclosed_colgroups_keep_source_order(self):
+        closed = spots('<table><colgroup width="100"></colgroup><colgroup width="64"></colgroup>'
+                       '<tr><td>a</td><td>b</td><td>c</td></tr></table>', width=400)
+        omitted = spots('<table><colgroup width="100"><colgroup width="64">'
+                        '<tr><td>a</td><td>b</td><td>c</td></tr></table>', width=400)
+        self.assertEqual(closed, omitted)
+        cols = spots('<table><colgroup width="100"><colgroup><col width="64"></colgroup>'
+                     '<tr><td>a</td><td>b</td><td>c</td></tr></table>', width=400)
+        self.assertEqual(cols, closed)
+
+
 class ExistingBehaviourTests(unittest.TestCase):
     def test_colspan_rowspan_caption_and_groups(self):
         html = ("<table><caption>cap</caption><tfoot><tr><td>f1</td><td>f2</td></tr></tfoot>"
