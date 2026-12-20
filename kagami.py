@@ -1731,6 +1731,242 @@ CONTAINER_RANGE = re.compile(r"\s*(<=|>=|<|>|=)\s*", re.ASCII)
 CONTAINER_TERM = re.compile(rf"\(|({IDENT})\(")
 UNKNOWN = ("unknown",)
 Query = namedtuple("Query", "name condition height")
+STYLE_SPACE = re.compile(r"""(\\.|"[^"\\]*(?:\\.[^"\\]*)*"|'[^'\\]*(?:\\.[^'\\]*)*')|[ \t\r\n\f]+""")
+UNQUOTED_SEMI = re.compile(r"""\\.|"[^"\\]*(?:\\.[^"\\]*)*"|'[^'\\]*(?:\\.[^'\\]*)*'|(;)""")
+
+
+def normalize_style_value(value):
+    return STYLE_SPACE.sub(lambda m: m[1] if m[1] else " ", value.strip())
+
+
+def freeze_parts(parts):
+    return tuple((name, freeze_parts(fb) if fb is not None else None) if isinstance(p, tuple) else p
+                 for p in parts for name, fb in ([p] if isinstance(p, tuple) else [(None, None)]))
+
+
+def style_feature(source):
+    source = source.strip()
+    if not source or any(m.group(1) for m in UNQUOTED_SEMI.finditer(source)):
+        return UNKNOWN
+    name, colon, value = source.partition(":")
+    if not colon:
+        try:
+            return ("style_var_bool", custom_name(source))
+        except ValueError:
+            return UNKNOWN
+    name, value = name.strip(), value.strip()
+    if not name or not value:
+        return UNKNOWN
+    try:
+        value, marked = priority(value)
+    except ValueError:
+        return UNKNOWN
+    if marked or not value:
+        return UNKNOWN
+    if name.startswith("--"):
+        try:
+            cname = custom_name(name)
+        except ValueError:
+            return UNKNOWN
+        if VAR_OPEN.search(value):
+            try:
+                return ("style_var", cname, freeze_parts(variable_parts(value)), True)
+            except ValueError:
+                return UNKNOWN
+        return ("style_var", cname, normalize_style_value(value), False)
+    name = name.lower()
+    box = BOX_PROPERTY.fullmatch(name)
+    if box:
+        if box[1] != "border" and box[3]:
+            return UNKNOWN
+    elif name == "content" or name not in VARIABLE_PROPERTIES:
+        return UNKNOWN
+    val_lower = value.lower()
+    if VAR_OPEN.search(val_lower):
+        try:
+            parts = variable_parts(value)
+        except ValueError:
+            return UNKNOWN
+        if val_lower.startswith("var("):
+            if len(parts) != 3 or parts[0] or parts[-1]:
+                return UNKNOWN
+            return ("style_prop", name, freeze_parts(parts), True)
+        if MATH_OPEN.search(val_lower):
+            if len(value) > MAX_VAR_LENGTH:
+                return UNKNOWN
+            test_val = "".join("var(--x)" if isinstance(p, tuple) else p for p in parts).lower()
+            if not parse_value(name, test_val):
+                return UNKNOWN
+            return ("style_prop", name, freeze_parts(parts), True)
+        return UNKNOWN
+    if name == "display" and val_lower not in ("none", "block", "inline"):
+        return UNKNOWN
+    parsed = parse_value(name, value)
+    if not parsed:
+        return UNKNOWN
+    return ("style_prop", name, tuple(sorted(parsed.items(), key=lambda kv: str(kv[0]))), False)
+
+
+def style_condition(source):
+    source = source.strip()
+    if not source:
+        return UNKNOWN
+    if source[0] == "(" or (source[:3].lower() == "not" and source[3:4].isspace()):
+        ends = {}
+        stack = []
+        for token in VALUE_TOKEN.finditer(source):
+            if token[0].lower() in ("(", "var("):
+                stack.append(token.end() - 1)
+                if len(stack) > MEDIA_CONDITIONS:
+                    return UNKNOWN
+            elif token[0] == ")":
+                if not stack or len(ends) >= MEDIA_CONDITIONS:
+                    return UNKNOWN
+                ends[stack.pop()] = token.start()
+            elif token[0] == "," and not stack:
+                return UNKNOWN
+        if stack:
+            return UNKNOWN
+
+        def condition(start, stop):
+            while start < stop and source[start].isspace():
+                start += 1
+            while start < stop and source[stop - 1].isspace():
+                stop -= 1
+            negated = source[start:start + 3].lower() == "not" and source[start + 3:start + 4].isspace()
+            if negated:
+                start += 4
+                while start < stop and source[start].isspace():
+                    start += 1
+            operator = None
+            terms = []
+            while True:
+                if start >= stop or source[start] != "(" or start not in ends:
+                    raise ValueError
+                end = ends[start]
+                inner = source[start + 1:end].strip()
+                if not inner:
+                    terms.append(UNKNOWN)
+                elif inner[0] == "(" or (inner[:3].lower() == "not" and inner[3:4].isspace()):
+                    try:
+                        terms.append(condition(start + 1, end))
+                    except ValueError:
+                        terms.append(UNKNOWN)
+                else:
+                    terms.append(style_feature(inner))
+                if end + 1 == stop:
+                    break
+                join = SUPPORTS_OPERATOR.match(source, end + 1, stop)
+                if negated or not join or (operator and operator != join[1].lower()):
+                    raise ValueError
+                operator = join[1].lower()
+                start = join.end()
+            if negated:
+                return ("not", terms[0])
+            if len(terms) == 1:
+                return terms[0]
+            return (operator, tuple(terms))
+
+        try:
+            return condition(0, len(source))
+        except ValueError:
+            return UNKNOWN
+    return style_feature(source)
+
+
+def container_prop_keys(name):
+    if match := BOX_PROPERTY.fullmatch(name):
+        kind, side, component = match.groups()
+        kinds = (component or kind,)
+        if kind == "border" and not component:
+            kinds = ("style", "width", "color")
+        return tuple((field, edge) for edge in ((side,) if side else SIDES) for field in kinds)
+    if name == "container":
+        return ("container-name", "container-type")
+    return (name,)
+
+
+def container_prop_value(key, tag, props, style, attributes):
+    if isinstance(key, tuple):
+        kind, side = key
+        if kind in ("margin", "padding"):
+            return props.get(key, 0)
+        if kind == "style":
+            return props.get(key, "none")
+        if kind == "width":
+            return props.get(key, 3 if props.get(("style", side), "none") != "none" else 0)
+        val = props.get(key, "currentcolor")
+        return style.ink if val == "currentcolor" else val
+    if key == "color":
+        return style.ink
+    if key == "font-size":
+        return 16 if style.size is None else style.size
+    if key == "font-weight":
+        return bool(style.weight)
+    if key == "font-style":
+        return bool(style.italic)
+    if key == "text-decoration":
+        return frozenset() if style.decoration is None else style.decoration
+    if key == "font-family":
+        return "sans-serif" if style.family is None else style.family
+    if key == "text-indent":
+        return (0.0, False) if style.indent == 0 else style.indent
+    if key == "visibility":
+        return style.visible
+    if key == "text-align":
+        return style.align
+    if key == "text-transform":
+        return style.transform
+    if key == "letter-spacing":
+        return style.letter
+    if key == "word-spacing":
+        return style.word
+    if key == "line-height":
+        return style.leading
+    if key == "opacity":
+        return props.get("opacity", 1)
+    if key == "background-color":
+        return props.get("background-color", None)
+    if key == "display":
+        return props.get("display", "none" if "hidden" in attributes else "block" if tag in BLOCKS else "inline")
+    if key == "overflow":
+        return props.get("overflow", "visible")
+    if key == "container-type":
+        return props.get("container-type", "normal")
+    if key == "container-name":
+        return props.get("container-name", frozenset())
+    return props.get(key, None)
+
+
+def collect_style_queries(node, queried_vars, queried_props):
+    kind = node[0]
+    if kind == "style_var_bool":
+        queried_vars.add(node[1])
+        return False
+    if kind == "style_var":
+        queried_vars.add(node[1])
+        return node[3]
+    if kind == "style_prop":
+        if node[3]:
+            for key in container_prop_keys(node[1]):
+                queried_props.add(key)
+                if isinstance(key, tuple) and key[0] == "color":
+                    queried_props.add("color")
+            return True
+        for key, _ in node[2]:
+            queried_props.add(key)
+            if isinstance(key, tuple) and key[0] == "color":
+                queried_props.add("color")
+        return False
+    if kind == "not":
+        return collect_style_queries(node[1], queried_vars, queried_props)
+    if kind in ("and", "or"):
+        has_var = False
+        for child in node[1]:
+            if collect_style_queries(child, queried_vars, queried_props):
+                has_var = True
+        return has_var
+    return False
 
 
 def container_length(source):
@@ -1819,8 +2055,10 @@ def container_condition(source):
             if term[1]:
                 if term[1].lower() in ("not", "and", "or"):
                     raise ValueError
-                # style() 等の関数は対象外。結果は「不明」。
-                terms.append(UNKNOWN)
+                if term[1].lower() == "style":
+                    terms.append(style_condition(source[term.end():end]))
+                else:
+                    terms.append(UNKNOWN)
             elif "(" in source[term.end():end]:
                 try:
                     terms.append(condition(term.end(), end))
@@ -1881,7 +2119,7 @@ def condition_axes(node):
     return False
 
 
-def evaluate_condition(node, sizes):
+def evaluate_condition(node, sizes, style_state=None):
     # 三値論理（真・偽・不明=None）。不明は最終的に一致しない。
     kind = node[0]
     if kind == "feature":
@@ -1892,14 +2130,52 @@ def evaluate_condition(node, sizes):
         if low is not None and (size < low or (size == low and not low_closed)):
             return False
         return high is None or size < high or (size == high and high_closed)
+    if kind == "style_var_bool":
+        if style_state is None:
+            return None
+        val = style_state.variables.get(node[1])
+        return val is not None and bool(val[0].strip())
+    if kind == "style_var":
+        if style_state is None:
+            return None
+        _, name, expected, is_var = node
+        val = style_state.variables.get(name)
+        if val is None:
+            return False
+        if is_var:
+            expanded = expand(expected, style_state.variables)
+            if expanded is None:
+                return False
+            expected = normalize_style_value(expanded[0])
+        return normalize_style_value(val[0]) == expected
+    if kind == "style_prop":
+        if style_state is None:
+            return None
+        _, name, expected, is_var = node
+        if is_var:
+            expanded = expand(expected, style_state.variables)
+            if expanded is None:
+                return False
+            parsed = parse_value(name, expanded[0].strip())
+            if not parsed:
+                return False
+            expected_items = parsed.items()
+        else:
+            expected_items = expected
+        for key, val in expected_items:
+            if isinstance(key, tuple) and key[0] == "color" and val == "currentcolor":
+                val = style_state.style_props["color"]
+            if style_state.style_props.get(key) != val:
+                return False
+        return True
     if kind == "not":
-        result = evaluate_condition(node[1], sizes)
+        result = evaluate_condition(node[1], sizes, style_state)
         return None if result is None else not result
     if kind == "and":
-        results = [evaluate_condition(child, sizes) for child in node[1]]
+        results = [evaluate_condition(child, sizes, style_state) for child in node[1]]
         return False if False in results else None if None in results else True
     if kind == "or":
-        results = [evaluate_condition(child, sizes) for child in node[1]]
+        results = [evaluate_condition(child, sizes, style_state) for child in node[1]]
         return True if True in results else None if None in results else False
     return None
 
@@ -1913,11 +2189,11 @@ BLOCKED_LIMIT = 4096
 class QueryContainer:
     # 祖先のクエリコンテナを親方向へたどる連結。named・sized は名前を持つ・size 型の
     # 最も近い自身または祖先で、名前のないコンテナや inline-size 型を飛ばして探索する。
-    # signature は名前・種類・寸法と祖先の並びが等しいコンテナで共有する番号。
+    # signature は名前・種類・寸法・スタイル状態と祖先の並びが等しいコンテナで共有する番号。
     __slots__ = ("names", "kind", "sizes", "parent", "named", "sized", "lookup", "signature",
-                 "usable_width", "usable_height")
+                 "usable_width", "usable_height", "variables", "style_props")
 
-    def __init__(self, names, kind, sizes, parent, signature):
+    def __init__(self, names, kind, sizes, parent, signature, variables=None, style_props=None):
         self.names, self.kind, self.sizes, self.parent = names, kind, sizes, parent
         self.named = self if names else parent and parent.named
         self.sized = self if kind == "size" else parent and parent.sized
@@ -1925,6 +2201,8 @@ class QueryContainer:
         self.usable_height = sizes[1] if (kind == "size" and sizes[1] is not None) else (
             parent.usable_height if parent is not None else None)
         self.signature = signature
+        self.variables = variables if variables is not None else {}
+        self.style_props = style_props if style_props is not None else {}
         self.lookup = {}
 
     def find(self, name, height):
@@ -1964,6 +2242,11 @@ class Stylesheet:
         self.results = {}
         self.blocked_cache = {}
         self.query_ids = {}
+        self.style_signatures = {}
+        self.style_queried_vars = ()
+        self.style_queried_props = ()
+        self.style_query_has_var = False
+        self.has_style_queries = False
 
     def add(self, source, depth=0, conditional=False, queries=()):
         for selector, block in css_parts(source, stylesheet=True):
@@ -2073,6 +2356,16 @@ class Stylesheet:
             self.index.setdefault(key, []).append((parts, mask))
         if self.relative:
             self.compile_relative()
+        queried_vars = set()
+        queried_props = set()
+        has_var = False
+        for query in self.query_ids:
+            if collect_style_queries(query.condition, queried_vars, queried_props):
+                has_var = True
+        self.style_queried_vars = tuple(sorted(queried_vars))
+        self.style_queried_props = tuple(sorted(queried_props, key=str))
+        self.style_query_has_var = has_var
+        self.has_style_queries = bool(queried_vars or queried_props)
         self.ready = True
 
     def compile_relative(self):
@@ -2255,16 +2548,16 @@ class Stylesheet:
                 result = False
             else:
                 target = context.find(query.name, query.height)
-                result = target is not None and evaluate_condition(query.condition, target.sizes) is True
+                result = target is not None and evaluate_condition(query.condition, target.sizes, target) is True
             if len(self.results) < RESULT_LIMIT:
                 self.results[key] = result
         return result
 
-    def container(self, names, kind, sizes, parent):
+    def container(self, names, kind, sizes, parent, style_sig=0, variables=None, style_props=None):
         self.declared.update(names)
-        key = names, kind, sizes, parent and parent.signature
+        key = names, kind, sizes, style_sig, parent and parent.signature
         signature = self.signatures.setdefault(key, len(self.signatures))
-        return QueryContainer(names, kind, sizes, parent, signature)
+        return QueryContainer(names, kind, sizes, parent, signature, variables, style_props)
 
     def compute(self, matched, attributes, parent, state):
         inline = declarations(attributes["style"]) if attributes.get("style") else {}
@@ -2319,8 +2612,19 @@ class Stylesheet:
         style = self.style(tag, attributes, parent, props, cq)
         if kind in ("size", "inline-size"):
             # 祖先と自身の様式は確定済み。子孫の照合前に寸法を1回だけ求める。
+            style_sig, variables, style_props = 0, None, None
+            if self.has_style_queries:
+                variables = state.variables
+                if self.style_query_has_var:
+                    var_key = frozenset((k, v[0] if v is not None else None) for k, v in variables.items())
+                else:
+                    var_key = tuple((k, variables[k][0] if variables.get(k) is not None else None)
+                                    for k in self.style_queried_vars)
+                style_props = {k: container_prop_value(k, tag, props, style, attributes) for k in self.style_queried_props}
+                prop_key = tuple(style_props.items())
+                style_sig = self.style_signatures.setdefault((var_key, prop_key), len(self.style_signatures) + 1)
             state.context = self.container(names, kind, self.measure(tag, kind, style, parent, props, state, cq),
-                                           state.context)
+                                           state.context, style_sig, variables, style_props)
         return style
 
     def measure(self, tag, kind, style, parent, props, state, cq=None):

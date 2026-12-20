@@ -79,11 +79,11 @@ class ConditionTests(unittest.TestCase):
                '(width:200px) and (height:50px)', '(width:1px) or (height:50px)',
                'not (width:1px)', '((width>1px) and (not (height>99px)))',
                '(width>1px) and ((height:1px) or (height:50px))',
-               'style(--x: 1) or (width > 1px)', '(unknown: 1px) or (width > 1px)']
+               'style(--x: 1) or (width > 1px)', 'not style(--x: 1)', '(unknown: 1px) or (width > 1px)']
         no = ['(width:201px)', '(min-width:201px)', '(width < 200px)', '(width > 200px)',
               '(200px < width < 300px)', '(height:0px)', '(min-height:51px)',
               '(width:1px) and (height:50px)', '(width:1px) or (height:1px)',
-              'not (width:200px)', 'style(--x: 1)', 'not style(--x: 1)',
+              'not (width:200px)', 'style(--x: 1)', 'unknown(--x: 1)', 'not unknown(--x: 1)',
               '(unknown: 1px)', 'not (unknown: 1px)', '(width: 1)', 'not (width: 1)',
               '(width: abc)', '(min-width > 1px)', '(width: -1px)', '(100px < width > 1px)',
               '(width = 1px = width)']
