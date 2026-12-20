@@ -4445,7 +4445,7 @@ class Document(PageParser):
                         lines[run["copy_line"]] = (lines.get(run["copy_line"], True)
                                                    and run.get("clipped", False))
                 for key, clipped in lines.items():
-                    if y <= key[1] < bottom or clipped:
+                    if y <= key[1] < bottom or (clipped and key[1] == bottom):
                         for edge in edges:
                             out.append(dict(tag="table", text=SEPARATOR, x=edge, y=key[1],
                                             size=size, color=color, copy_line=key, clipped=clipped))

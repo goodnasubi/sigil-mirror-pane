@@ -322,6 +322,15 @@ class ScopeAndCascadeTests(unittest.TestCase):
         self.assertFalse(any(r["text"] == "│" and r["y"] >= 20 for r in overflow_rows))
         self.assertEqual(document_text(overflow_rows), "A│C\nN\nB")
 
+        # 表外に配置されたクリップ済み絶対配置要素にも、表の外の罫線 │ を描かずコピーにも混ぜない。
+        clipped_overflow_rows = render(
+            '<table><tr><td><div style="position:relative;height:20px">A'
+            '<div style="position:absolute;top:30px;bottom:-10px;overflow:hidden">B1<br>B2</div>'
+            '</div></td><td>C</td></tr></table><p>N</p>'
+        )
+        self.assertFalse(any(r["text"] == "│" and r["y"] >= 20 for r in clipped_overflow_rows))
+        self.assertEqual(document_text(clipped_overflow_rows), "A│C\nN\nB1\nB2")
+
     def test_generated_block_absolute(self):
         html = (
             '<style>.b::before{content:"!";display:block;position:absolute;top:0;left:50px}</style>'
