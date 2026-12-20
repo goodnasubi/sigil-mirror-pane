@@ -2408,4 +2408,4 @@ Tk を模擬に置き換えた状態でだけ通過を確認し、実際の Tk �
 
 ### 実ページの確認（段6bt）
 
-この環境では実ページの取得をしていないため、固定の試験ページ（`test_stage6bt.py` 63 件）で確認しました。`<col>`・`<colgroup>`・CSS の列、`table-layout`、`border-spacing` / `border-collapse`、不正値の無視、`@supports`・`@container style()` の真偽、`var()`・`@layer`・`!important`、拡大率 100%・200%、既存の表（`colspan`・`rowspan`・キャプション・行グループ・セル内 `vertical-align`・入れ子・flex・`inline-table`）、非表示の表が検索とリンクに出ないことを扱います。従来、未対応の代表値として `table-column` / `table-column-group` を使っていた既存の試験（6at・6ax・6be・6bh・6bi・6bj・6bk・6bm・6bo・6bp・6bs）は、`ruby-base-container` / `ruby-text-container` へ差し替えました。
+この環境では実ページの取得をしていないため、固定の試験ページ（`test_stage6bt.py` 66 件）で確認しました。`<col>`・`<colgroup>`・CSS の列、`table-layout`、`border-spacing` / `border-collapse`、不正値の無視、`@supports`・`@container style()` の真偽、`var()`・`@layer`・`!important`、拡大率 100%・200%、既存の表（`colspan`・`rowspan`・キャプション・行グループ・セル内 `vertical-align`・入れ子・flex・`inline-table`）、非表示の表が検索とリンクに出ないことを扱います。従来、未対応の代表値として `table-column` / `table-column-group` を使っていた既存の試験（6at・6ax・6be・6bh・6bi・6bj・6bk・6bm・6bo・6bp・6bs）は、`ruby-base-container` / `ruby-text-container` へ差し替えました。

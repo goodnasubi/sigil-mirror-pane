@@ -376,6 +376,42 @@ class ThirdReviewFixTests(unittest.TestCase):
         self.assertEqual(cols, closed)
 
 
+class FourthReviewFixTests(unittest.TestCase):
+    def test_hidden_unclosed_colgroup_does_not_swallow_next(self):
+        row = '<tr><td>a</td><td>b</td><td>c</td></tr></table>'
+        for first in ('hidden width="100"', 'style="display:none" width="100"'):
+            closed = spots('<table><colgroup %s></colgroup><colgroup width="64"></colgroup>%s' % (first, row), width=400)
+            omitted = spots('<table><colgroup %s><colgroup width="64">%s' % (first, row), width=400)
+            self.assertEqual(closed, omitted)
+        closed = spots('<table><colgroup hidden width="100"></colgroup><colgroup><col width="64"></colgroup>' + row, width=400)
+        omitted = spots('<table><colgroup hidden width="100"><colgroup><col width="64"></colgroup>' + row, width=400)
+        self.assertEqual(closed, omitted)
+        sheet = '<style>colgroup + colgroup { width: 100px; }</style>'
+        self.assertEqual(spots(sheet + '<table><colgroup></colgroup><colgroup></colgroup>' + row, width=400),
+                         spots(sheet + '<table><colgroup><colgroup>' + row, width=400))
+
+    def test_inline_table_measure_counts_spanned_columns_and_gaps(self):
+        for html in ('<table style="display:inline-table"><col width="160"><col width="160"><col>'
+                     '<tr><td colspan="2">a</td><td>b</td></tr></table><span>AFTER</span>',
+                     '<table style="display:inline-table;border-spacing:64px 0"><col width="80"><col width="80">'
+                     '<col width="80"><tr><td colspan="2">a</td><td>b</td></tr></table><span>AFTER</span>'):
+            block = spots(html.replace("inline-table", "table", 1).replace("<span>AFTER</span>", ""), width=600)
+            got = spots(html, width=600)
+            self.assertEqual(at(got, "b"), at(block, "b"))
+            self.assertGreater(at(got, "AFTER")[0], at(got, "b")[0])
+
+    def test_inline_table_measure_follows_grid_for_overlarge_colspan_and_rowspan(self):
+        for html in ('<table style="display:inline-table"><col><col><col width="160"><tr><td colspan="5">a</td>'
+                     '<td>b</td></tr></table><span>AFTER</span>',
+                     '<table style="display:inline-table"><col><col width="160"><tr><td rowspan="2">a</td></tr>'
+                     '<tr><td>c</td></tr></table><span>AFTER</span>'):
+            block = spots(html.replace("inline-table", "table", 1).replace("<span>AFTER</span>", ""), width=600)
+            got = spots(html, width=600)
+            for text in ("a", "b", "c"):
+                if text in dict((t, 0) for t, _, _ in block):
+                    self.assertEqual(at(got, text), at(block, text))
+
+
 class ExistingBehaviourTests(unittest.TestCase):
     def test_colspan_rowspan_caption_and_groups(self):
         html = ("<table><caption>cap</caption><tfoot><tr><td>f1</td><td>f2</td></tr></tfoot>"

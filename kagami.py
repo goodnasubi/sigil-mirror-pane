@@ -4409,6 +4409,10 @@ class Document(PageParser):
                     return
             if tag in TABLE_TAGS and not self.open_table_part(tag):
                 return
+            if tag == "colgroup" and not self.ignored and self.tables and not self.tables[-1].css \
+                    and not self.https and self.stack and self.stack[-1][0] == "colgroup":
+                # 終了タグを省略した直前の colgroup は、次の colgroup の開始で閉じる。
+                self.pop_element()
             if tag in BLOCKS:
                 while self.positions["rt"] or self.positions["rp"]:
                     self.pop_element()
@@ -4666,11 +4670,6 @@ class Document(PageParser):
             elif tag == "colgroup" and self.tables and not self.tables[-1].css and not self.https:
                 # 段6bt: 子の <col> が無ければ、colgroup 自身の span 列と幅が列の指定になる。
                 spec = style.cwid if style.cwid is not None else legacy_width(attributes.get("width"))
-                while self.colgroups and self.colgroups[-1][0] is self.tables[-1]:
-                    # 終了タグを省略した直前の colgroup は、次の colgroup の開始で閉じる。
-                    table, count, prior, has_cols = self.colgroups.pop()
-                    if not has_cols:
-                        add_columns(table, prior, count)
                 self.colgroups.append([self.tables[-1], colspan(attributes.get("span")), spec, False])
             elif tag == "caption":
                 self.enter_container(self.tables[-1].caption)
@@ -7682,15 +7681,25 @@ class Document(PageParser):
                 width = 1
             elif isinstance(block, Table):
                 gap = self.table_gaps(block)[0]
-                width = 0
-                for _, _, cells in block.rows:
-                    column, total = 0, 0
-                    for cell in cells:
-                        # 列の位置は span の累積で数える（colspan 付きの行でも列の指定を引く）。
-                        total += max(self.measure(cell.blocks),
-                                     self.column_chars(block, column) if cell.span == 1 else 0)
-                        column += cell.span
-                    width = max(width, total + (len(cells) - 1) * gap)
+                ordered = sorted(block.rows, key=lambda row: {"thead": -1, "tfoot": 1}.get(row[0], 0))
+                # place_table と同じ列の割り当て（colspan の上限・rowspan の占有）で列ごとの幅を求める。
+                grid = table_grid(ordered, 1 << 30)
+                rows, count = grid if grid else ([], 0)
+                natural = [0] * count
+                spanning = []
+                for cells in rows:
+                    for cell, column, span in cells:
+                        need = self.measure(cell.blocks)
+                        if span == 1:
+                            natural[column] = max(natural[column], need)
+                        else:
+                            spanning.append((column, span, need))
+                for column in range(count):
+                    natural[column] = max(natural[column], self.column_chars(block, column))
+                for column, span, need in spanning:
+                    have = sum(natural[column:column + span]) + (span - 1) * gap
+                    natural[column + span - 1] += max(0, need - have)
+                width = sum(natural) + (count - 1) * gap if count else 0
             elif isinstance(block, Disclosure):
                 width = 0 if block.summary else 3
             else:
