@@ -1667,7 +1667,7 @@ Tk を模擬に置き換えた状態でだけ通過を確認し、実際の Tk �
   - 文書の高さ・スクロール範囲: 固定要素は原則として文書全体の高さ・スクロール範囲に含めない。
 - `position: sticky` に対応する。対象要素は通常フロー上の位置を基本とし、後続要素の配置・親ボックスの
   高さは通常フローどおりとする。
-  - 粘着の方向: `top` 指定のみ対応する（`bottom` / `left` / `right` の粘着は本段では未対応。`top: auto`
+  - 粘着の方向: `top` 指定のみ対応する（`bottom` / `left` / `right` の粘着は本段では未対応で、段6bgで対応した。`top: auto`
     の場合はスクロール時に粘着しないが、`absolute` の包含ブロックと `z-index` の対象にはなる）。
   - 留まる範囲: 直近の囲む枠（寸法・余白・枠線・背景・配置等を持つ親ボックス）のコンテンツ領域下端まで
     とし、囲む枠がない場合は文書全体の高さまでとする。
@@ -1746,3 +1746,45 @@ Tk を模擬に置き換えた状態でだけ通過を確認し、実際の Tk �
 
 
 
+
+## 段6bg　`position: sticky` の `bottom` / `left` / `right` 方向への拡張
+
+- 段6beで `top` のみだった粘着配置を、`bottom`・`left`・`right` の指定にも広げる。対象は段6beと同じ
+  ブロック要素（`position: sticky`）で、配置領域は親ブロックの内側とし、要素は親の枠の外へは出ない。
+  - `bottom`: 表示領域の下端から `bottom` だけ内側に要素の下端を揃える。要素の通常位置より下へは動かず、
+    親ブロックの上端（パディングの内側）より上へも動かない。
+  - `left`: 表示領域の左端から `left` だけ内側に要素の左端を揃える（左端がそれより左にあれば押し込む）。
+    親ブロックの右端より右へは動かない。
+  - `right`: 表示領域の右端から `right` だけ内側に要素の右端を揃える（右端がそれより右にあれば押し戻す）。
+    親ブロックの左端より左へは動かない。
+  - 指定できる値は `top` と同じ（`px`・`em`・`rem`・`%`・`calc()`・負の値）。`%` は `top`・`bottom` が
+    表示領域の高さ、`left`・`right` が配置幅を基準にする。`auto`・不正な値・未知の値は宣言だけを無視し、
+    その方向では粘着させない。`position: sticky` でない要素の指定も無視する。
+- 対向する方向を同時に指定した場合の扱い: `top` と `bottom` を同時に指定したときは `top` を使い
+  `bottom` は無視する。`left` と `right` を同時に指定したときは `left` を使い `right` は無視する。
+  縦方向（`top`/`bottom`）と横方向（`left`/`right`）は独立で、`top` と `left` のように同時に効く。
+- 内部表現: 行は段6beの `sticky`（`top`）に加えて `sticky_b`（`bottom`）・`sticky_x`（`left`/`right`）を持つ。
+  親の `position: relative` のずれ・`position: absolute` の解決・`position: absolute` 子孫の追従・
+  拡大率（100%・200%）は `top` と同じ仕組みで追従する。
+- ビューア: 縦のスクロールに `bottom` の押し上げを、`left`/`right` の位置寄せを加えて Canvas 項目を
+  差分移動する。リンクのフォーカス枠・選択範囲・検索一致の強調は移動後の位置に合わせる。ビューアに
+  横スクロールは無いので、`left` は左端が `left` より左なら `left` へ押し込み、`right` は右端が
+  `幅 - right` より右なら押し戻す。ウィンドウ高さが変わると `bottom` の基準が変わるため再配置する。
+- `@supports (bottom: …)`・`(left: …)`・`(right: …)` と `@container style(bottom: …)` などは、
+  `top` と同じ規則で値の真偽が実際の配置と一致する。カスケード・詳細度・`!important`・`var()`・
+  `@media` との関係も `top` と同じ。
+- 範囲の限定・個数上限: 粘着配置は方向をまたいで配置領域ごとに最大64個（`MAX_STICKY = 64`、
+  `top`/`bottom`/`left`/`right` で共有）で、超えた分は通常の流れで置く。非表示（`display:none` /
+  `visibility:hidden` / `hidden`）の要素は対象にせず、検索・コピー・見出し一覧・リンク一覧の対象の
+  一致を保つ。flex / grid 配置、`@layer` などの at 規則、JS/Wasm 有効化、サブリソース取得、Cookie は
+  本段でも対象外で、上限（全体10秒、転送5回、本文64 KiB、配置2秒、メモリ128 MiB）と信頼境界は変えていない。
+
+### 実ページの確認（段6bg）
+
+この実装環境（クラウド実装セッション）は外部への直接接続ができないため、`fetch.fetch` による実ページの
+取得は行っていない。固定の試験ページ（`test_stage6bg.py` 18件、実 Tk の `ViewerCanvasTests` を含む）で、
+拡大率100%・200%の追従・上限・非表示・`@supports`/`@container style()` の真偽一致を確認した。
+関連試験（`test_stage6bc`・`test_stage6bd`・`test_stage6be`・`test_stage6bf`・`test_viewer`）も実行した。
+この環境の Tk は文字を1文字ずつ別の Canvas 項目で描くため、変更前の main でも通らない
+`test_stage6be.ViewerCanvasTests.test_fixed_and_sticky_scroll_tab_history_resize_zoom` が1件失敗する
+（変更前後で同じ失敗で、段6bgの変更による回帰ではない）。全量試験は CI に任せる。
