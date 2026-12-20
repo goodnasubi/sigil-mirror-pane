@@ -748,10 +748,12 @@ def box_edges(props, color, parent, opacity, cq=None):
     return tuple(edges) if any(e.margin or e.padding or e.width for e in edges) else None
 
 
-def clip_rows(rows, first, bottom):
+def clip_rows(rows, first, bottom, skip_ids=None):
     # Tk の文字は一字単位。収まらない文字もコピー用の行順とリンクを保つ。
     for i in range(first, len(rows)):
         row = rows[i]
+        if skip_ids and id(row) in skip_ids:
+            continue
         if row["y"] + row.get("dy", 0) + row["size"] * 5 // 4 > bottom:
             row["clipped"] = True
             if row["y"] >= bottom:
@@ -785,11 +787,14 @@ class Box:
                                 padding=box_px(e.padding, width / scale)) for e in edges]
         horizontal = sum((e.margin + e.padding + e.width) * scale
                          for e in (edges[1], edges[3]))
-        # 段6bc: 浮動の向きと、position:relative の % を解決する包含ブロックの幅。
+        # 段6bc/6bd: 浮動の向き・絶対配置の状態・包含ブロックの幅・未解決の絶対配置子要素。
         self.floating = None
+        self.absolute = False
+        self.pending_absolutes = None
         self.containing = width
         self.inset = []
         self.margin = []
+        self.border = []
         self.lines = []
         for i, edge in enumerate(edges):
             total = (edge.margin + edge.padding + edge.width) * scale
@@ -798,6 +803,7 @@ class Box:
             stroke = min(total, edge.width * scale)
             self.inset.append(total)
             self.margin.append(min(edge.margin * scale, total - stroke))
+            self.border.append(stroke)
             if stroke and edge.color != "transparent":
                 self.lines.append((i, stroke, edge.style, edge.color))
 
@@ -1034,11 +1040,13 @@ CLEARS = ("left", "right", "both", "none")
 POSITIONS = ("static", "relative", "absolute", "fixed", "sticky")
 # 配置領域（文書・表のセル）ごとに同時に回り込み対象とする浮動要素の上限。
 MAX_FLOATS = 64
+# 段6bd: 配置領域（文書・表のセル）ごとに絶対配置とする要素の上限。
+MAX_ABSOLUTES = 64
 BoxStart = namedtuple("BoxStart", "style")
-# float は "left"・"right"、clear は "left"・"right"・"both"、offset は position:relative の
-# (top, right, bottom, left)。いずれも要素自身の指定だけで、継承しない。
-Frame = namedtuple("Frame", "edges widths heights clip background float clear offset",
-                   defaults=(None, None, None))
+# float は "left"・"right"、clear は "left"・"right"・"both"、offset は position:relative /
+# absolute の (top, right, bottom, left)、position は "relative"・"absolute"。いずれも継承しない。
+Frame = namedtuple("Frame", "edges widths heights clip background float clear offset position",
+                   defaults=(None, None, None, None))
 EMPTY_EDGES = (Edge(0, 0, 0, "none", "transparent"),) * 4
 
 
@@ -1681,8 +1689,8 @@ def supports_declaration(name, value):
     # display の受理だけでは flex・grid 等の配置には対応していない。
     if name == "display" and value not in ("none", "block", "inline"):
         return False
-    # position は static・relative だけを配置に反映する。
-    if name == "position" and value not in ("static", "relative"):
+    # position は static・relative・absolute を配置に反映する。
+    if name == "position" and value not in ("static", "relative", "absolute"):
         return False
     return bool(parse_value(name, value))
 
@@ -2733,22 +2741,30 @@ class Stylesheet:
             if definite is not None:
                 definite = max(low or 0, min(definite, high if high is not None else definite))
             sized = any(v is not None for v in heights)
-            floating = clear = offset = None
+            floating = clear = offset = position = None
             if tag in BLOCKS and tag not in TABLE_TAGS:
-                # 段6bc: 表の内部・html・body・行内要素の指定は無視する。非表示の要素は浮動させない。
-                if visible and props.get("float") in ("left", "right"):
-                    floating = props["float"]
-                if props.get("clear") in ("left", "right", "both"):
-                    clear = props["clear"]
-                if props.get("position") == "relative":
+                # 段6bc/6bd: 表の内部・html・body・行内要素の指定は無視する。非表示の要素は浮動・絶対配置にしない。
+                pos = props.get("position")
+                if pos == "relative":
+                    position = "relative"
                     offset = tuple(v._replace(cq=cq) if isinstance(v, Relative) else v
                                    for v in (props.get(key) for key in OFFSET_KEYS))
                     if not any(v is not None for v in offset):
                         offset = None
-            if (edges or any(limits) or sized or floating or clear or offset) and len(boxes) < 8:
-                clip = sized and props.get("overflow") in ("hidden", "clip")
-                boxes += (Frame(edges or EMPTY_EDGES, limits, heights, clip, background if sized else None,
-                                floating, clear, offset),)
+                elif pos == "absolute" and visible:
+                    position = "absolute"
+                    offset = tuple(v._replace(cq=cq) if isinstance(v, Relative) else v
+                                   for v in (props.get(key) for key in OFFSET_KEYS))
+                if position != "absolute":
+                    if visible and props.get("float") in ("left", "right"):
+                        floating = props["float"]
+                    if props.get("clear") in ("left", "right", "both"):
+                        clear = props["clear"]
+            if (edges or any(limits) or sized or floating or clear or offset or position) and len(boxes) < 8:
+                clip = (sized or position == "absolute") and props.get("overflow") in ("hidden", "clip")
+                frame_bg = background if (sized or position == "absolute") else None
+                boxes += (Frame(edges or EMPTY_EDGES, limits, heights, clip, frame_bg,
+                                floating, clear, offset, position),)
         elif edges:
             inline = edges
         return Style(color, props.get("font-size", parent.size),
@@ -3152,7 +3168,10 @@ class Document(PageParser):
                     self.sections.append(object())
                 # 本文のないブロックでも高さと背景を確保する。
                 if (tag not in TABLE_TAGS and tag != "hr" and len(style.boxes) > style.container
-                        and any(v is not None for v in style.boxes[-1].heights)):
+                        and (any(v is not None for v in style.boxes[-1].heights)
+                             or (style.boxes[-1].position == "absolute"
+                                 and style.boxes[-1].offset[0] is not None
+                                 and style.boxes[-1].offset[2] is not None))):
                     self.add_block(BoxStart(style))
                 elif (tag not in TABLE_TAGS and tag != "hr" and len(style.boxes) > style.container
                         and style.boxes[-1].clear and not style.boxes[-1].float):
@@ -3658,7 +3677,7 @@ class Document(PageParser):
         self.custom_heights = self.box_count = 0
         self.zoom = zoom
         out = []
-        self.height = self.place(self.blocks, 0, width, 0, out, False)
+        self.height = self.place(self.blocks, 0, width, 0, out, False, root=True)
         used = {i for row in out for i in row.get("links", ()) if i is not None}
         if len(used) != len(self.targets):
             visible = sorted(used)
@@ -3671,13 +3690,105 @@ class Document(PageParser):
                     row["links"] = [indices.get(i) for i in row["links"]]
         return out
 
-    def place(self, blocks, left, available, y, out, bold):
+    def resolve_absolutes(self, pending, cb_left, cb_top, cb_width, cb_height, scale, clip_bottom=None):
+        limit = 16384 * scale
+        max_bottom = cb_top
+        for (aframe, abox, awidth, anatural, ah, arows,
+             static_x, static_y, a_start, a_end, h_start, h_end) in pending:
+            atop, aright, abottom, aleft = aframe.offset
+            final_h = ah
+            if atop is not None and abottom is not None and aframe.heights[0] is None:
+                t_px = pixels(atop, cb_height, scale)
+                b_px = pixels(abottom, cb_height, scale)
+                _, low, high = aframe.heights
+                content_h = cb_height - t_px - b_px - abox.inset[0] - abox.inset[2]
+                if high is not None:
+                    content_h = min(content_h, round(high * scale))
+                content_h = max(0, content_h, round((low or 0) * scale))
+                if aframe.clip and content_h < anatural:
+                    clip_y = abox.inset[0] + content_h
+                    clip_rows(arows, 0, clip_y)
+                    for key in self.anchor_order[a_start:a_end]:
+                        self.anchors[key] = min(self.anchors[key], clip_y)
+                    for i in range(h_start, h_end):
+                        tag, title, pos = self.headings[i]
+                        self.headings[i] = tag, title, min(pos, clip_y)
+                    final_h = abox.inset[0] + content_h + abox.inset[2]
+                else:
+                    final_h = abox.inset[0] + max(content_h, anatural) + abox.inset[2]
+            inner_bottom = final_h
+            if abox.pending_absolutes:
+                pad_l = abox.margin[3] + abox.border[3]
+                pad_t = abox.margin[0] + abox.border[0]
+                pad_w = max(0, awidth - abox.margin[1] - abox.margin[3] - abox.border[1] - abox.border[3])
+                pad_h = max(0, final_h - abox.margin[0] - abox.margin[2] - abox.border[0] - abox.border[2])
+                child_clip = (final_h - abox.inset[2]) if aframe.clip else None
+                inner_bottom = max(inner_bottom,
+                                   self.resolve_absolutes(abox.pending_absolutes, pad_l, pad_t,
+                                                          pad_w, pad_h, scale, child_clip))
+            if arows:
+                if aframe.background and final_h > abox.margin[0] + abox.margin[2]:
+                    mt, mr, mb, ml = abox.margin
+                    arows[0].setdefault("fills", []).insert(
+                        0, (ml, mt, awidth - mr, final_h - mb, aframe.background))
+                abox.paint(arows[0], 0, 0, awidth, final_h)
+            if aleft is not None:
+                ax = cb_left + pixels(aleft, cb_width, scale)
+            elif aright is not None:
+                ax = cb_left + cb_width - awidth - pixels(aright, cb_width, scale)
+            else:
+                ax = static_x
+            if atop is not None:
+                ay = cb_top + pixels(atop, cb_height, scale)
+            elif abottom is not None:
+                ay = cb_top + cb_height - final_h - pixels(abottom, cb_height, scale)
+            else:
+                ay = static_y
+            ax = max(-limit, min(limit, ax))
+            ay = max(-limit, min(limit, ay))
+            if ax or ay:
+                for row in arows:
+                    row["x"] += ax
+                    row["y"] += ay
+                    if "fills" in row:
+                        row["fills"] = [(l + ax, t + ay, r + ax, b + ay, c)
+                                        for l, t, r, b, c in row["fills"]]
+                    if "borders" in row:
+                        row["borders"] = [(l + ax, t + ay, r + ax, b + ay, lines)
+                                          for l, t, r, b, lines in row["borders"]]
+                    if "quotes" in row:
+                        row["quotes"] = [(l + ax, t + ay, b + ay, *rest)
+                                         for l, t, b, *rest in row["quotes"]]
+            for row in arows:
+                row.setdefault("copy_line", (-1 - abox.abs_id, row["y"]))
+            if ay:
+                for key in self.anchor_order[a_start:a_end]:
+                    self.anchors[key] += ay
+                for i in range(h_start, h_end):
+                    tag, title, pos = self.headings[i]
+                    self.headings[i] = tag, title, pos + ay
+            bottom_y = ay + inner_bottom
+            if clip_bottom is not None:
+                clip_rows(arows, 0, clip_bottom)
+                bottom_y = min(bottom_y, clip_bottom)
+            if arows:
+                max_bottom = max(max_bottom, bottom_y)
+        return max_bottom
+
+    def place(self, blocks, left, available, y, out, bold, root=False):
         # x と幅の範囲に本文を並べ、次の y を返す。
         previous = None
         scale = self.zoom // 100
         active = []
         # 段6bc: この配置領域の浮動要素（向き、左端、右端、上端、下端）。
         floats = []
+        # 段6bd: 絶対配置要素の遅延解決用状態（出現時のみ確保）。
+        cur_out = out
+        initial_y = y
+        abs_count = 0
+        root_absolutes = None
+        abs_row_ids = None
+        max_abs_bottom = initial_y
 
         def band(y, x, width, minimum):
             # 浮動要素を避けた [x, x + width) の範囲。minimum に満たなければ
@@ -3702,7 +3813,7 @@ class Document(PageParser):
             return y
 
         def close_boxes(count):
-            nonlocal y
+            nonlocal y, previous, cur_out, max_abs_bottom, root_absolutes, abs_row_ids
             while len(active) > count:
                 frame, box, x, top, width, first = active.pop()
                 start = top + box.inset[0]
@@ -3712,9 +3823,50 @@ class Document(PageParser):
                 if high is not None:
                     height = min(height, round(high * scale))
                 height = max(height, round((low or 0) * scale))
+                if box.absolute:
+                    if height < natural and frame.clip:
+                        bottom = start + height
+                        clip_rows(cur_out, 0, bottom, abs_row_ids)
+                        for key in self.anchor_order[box.first_anchor:]:
+                            self.anchors[key] = min(self.anchors[key], bottom)
+                        for i in range(box.first_heading, len(self.headings)):
+                            tag, title, pos = self.headings[i]
+                            self.headings[i] = tag, title, min(pos, bottom)
+                    elif not frame.clip:
+                        height = max(height, natural)
+                    abs_h = start + height + box.inset[2]
+                    needs_paint = bool(frame.background or box.lines)
+                    stretched = frame.offset[0] is not None and frame.offset[2] is not None
+                    if not cur_out and needs_paint and (any(v is not None for v in frame.heights) or stretched):
+                        cur_out.append(dict(tag="div", text="", x=0, y=0, size=unit, color="#000000"))
+                    elif cur_out and needs_paint and abs_row_ids and id(cur_out[0]) in abs_row_ids:
+                        cur_out.insert(0, dict(tag="div", text="", x=0, y=0, size=unit, color="#000000"))
+                    abs_rows = cur_out
+                    if abs_rows:
+                        if abs_row_ids is None:
+                            abs_row_ids = set()
+                        abs_row_ids.update(id(r) for r in abs_rows)
+                    cur_out = box.saved_out
+                    cur_out.extend(abs_rows)
+                    y = box.flow
+                    previous = box.saved_previous
+                    floats[:] = box.saved_floats
+                    entry = (frame, box, width, natural, abs_h, abs_rows,
+                             box.static_x, box.static_y,
+                             box.first_anchor, len(self.anchor_order),
+                             box.first_heading, len(self.headings))
+                    if box.cb_box is not None:
+                        if box.cb_box.pending_absolutes is None:
+                            box.cb_box.pending_absolutes = []
+                        box.cb_box.pending_absolutes.append(entry)
+                    else:
+                        if root_absolutes is None:
+                            root_absolutes = []
+                        root_absolutes.append(entry)
+                    continue
                 if height < natural and frame.clip:
                     bottom = start + height
-                    clip_rows(out, first, bottom)
+                    clip_rows(cur_out, first, bottom, abs_row_ids)
                     for key in self.anchor_order[box.first_anchor:]:
                         self.anchors[key] = min(self.anchors[key], bottom)
                     for i in range(box.first_heading, len(self.headings)):
@@ -3723,23 +3875,35 @@ class Document(PageParser):
                 elif not frame.clip:
                     height = max(height, natural)
                 y = start + height + box.inset[2]
-                if (first == len(out) and y > top + box.margin[0] + box.margin[2]
+                if (first == len(cur_out) and y > top + box.margin[0] + box.margin[2]
                         and (frame.background or box.lines) and any(v is not None for v in frame.heights)):
-                    out.append(dict(tag="div", text="", x=x, y=top, size=unit, color="#000000"))
-                if frame.background and first < len(out):
+                    cur_out.append(dict(tag="div", text="", x=x, y=top, size=unit, color="#000000"))
+                if (abs_row_ids and first < len(cur_out)
+                        and (frame.background or box.lines) and id(cur_out[first]) in abs_row_ids):
+                    cur_out.insert(first, dict(tag="div", text="", x=x, y=top, size=unit, color="#000000"))
+                if frame.background and first < len(cur_out):
                     t, r, b, l = box.margin
-                    out[first].setdefault("fills", []).insert(
+                    cur_out[first].setdefault("fills", []).insert(
                         0, (x + l, top + t, x + width - r, y - b, frame.background))
-                if first < len(out):
-                    box.paint(out[first], x, top, width, y - top)
-                if frame.offset and first < len(out):
-                    self.offset_rows(out, first, frame.offset, box.containing)
+                if first < len(cur_out):
+                    box.paint(cur_out[first], x, top, width, y - top)
+                if box.pending_absolutes:
+                    pad_l = x + box.margin[3] + box.border[3]
+                    pad_t = top + box.margin[0] + box.border[0]
+                    pad_w = max(0, width - box.margin[1] - box.margin[3] - box.border[1] - box.border[3])
+                    pad_h = max(0, (y - top) - box.margin[0] - box.margin[2] - box.border[0] - box.border[2])
+                    clip_y = (start + height) if frame.clip else None
+                    resolved_bottom = self.resolve_absolutes(
+                        box.pending_absolutes, pad_l, pad_t, pad_w, pad_h, scale, clip_y)
+                    max_abs_bottom = max(max_abs_bottom, resolved_bottom)
+                if frame.offset and first < len(cur_out):
+                    self.offset_rows(cur_out, first, frame.offset, box.containing)
                 if box.floating:
                     # 浮動要素は通常の流れを進めず、置く前の位置から後続を回り込ませる。
                     floats.append((box.floating, x, x + width, top, y))
                     y = box.flow
                     # 同じ高さの本文とつなげず、全文・範囲コピーでは別の行にする。
-                    for row in out[first:]:
+                    for row in cur_out[first:]:
                         row.setdefault("copy_line", (first, row["y"]))
 
         for position, (depth, quote, figures, section, block) in enumerate(blocks):
@@ -3771,6 +3935,7 @@ class Document(PageParser):
             # 段6bc: clear だけの空要素は節間の隙間を作らず、前の節として数えない。
             # 祖先の枠も同時に開く場合は、枠の内側に隙間が入らないよう通常どおり扱う。
             marker_only = (isinstance(block, BoxStart) and common >= len(style.boxes) - 1
+                           and style.boxes[-1].position != "absolute"
                            and not any(v is not None for v in style.boxes[-1].heights))
             if marker_only:
                 gap = 0
@@ -3779,39 +3944,94 @@ class Document(PageParser):
             containing = available
             for index, frame in enumerate(style.boxes):
                 if index >= common:
-                    floating = frame.float if frame.float and len(floats) < MAX_FLOATS else None
-                    flow = y
-                    if frame.clear and floats:
-                        # 浮動要素自身の clear はその要素だけを下げ、後続の流れは変えない。
-                        y = cleared(y, frame.clear)
-                    if (floats and not floating
-                            and (frame.background or any(e.width for e in frame.edges))):
-                        # 背景・枠線のある枠は浮動要素の下に描かず、横へ避ける。
-                        y, x, width = band(y, x, width, unit)
-                    preferred, minimum, maximum = frame.widths
-                    box = Box(frame.edges, width, reserve, scale)
-                    box.floating, box.flow = floating, flow
-                    if frame.clip:
+                    if frame.position == "absolute" and abs_count < MAX_ABSOLUTES:
+                        abs_count += 1
+                        cb_entry = None
+                        for entry in reversed(active):
+                            if entry[0].position in ("relative", "absolute"):
+                                cb_entry = entry
+                                break
+                        if cb_entry is not None:
+                            cb_box, cb_w_outer = cb_entry[1], cb_entry[4]
+                            cb_width = max(0, cb_w_outer - cb_box.margin[1] - cb_box.margin[3]
+                                           - cb_box.border[1] - cb_box.border[3])
+                        else:
+                            cb_box = None
+                            cb_width = available
+                        preferred, minimum, maximum = frame.widths
+                        box = Box(frame.edges, cb_width or available, reserve, scale)
+                        box.absolute = True
+                        box.abs_id = abs_count
+                        box.cb_box = cb_box
+                        box.saved_out = cur_out
+                        box.saved_floats = floats[:]
+                        box.saved_previous = previous
+                        box.flow = before if index == common else y
+                        box.static_x = x
+                        box.static_y = (before + gap) if index == common else y
                         box.first_anchor = len(self.anchor_order)
                         box.first_heading = len(self.headings)
-                    sides = box.inset[1] + box.inset[3]
-                    natural = width
-                    if floating and preferred is None:
-                        natural = self.natural_width(blocks, position, index, frame)
-                    target = min(pixels(preferred, width, scale, natural),
-                                 pixels(maximum, width, scale, width))
-                    content = max(1, pixels(minimum, width, scale), target)
-                    box.width = min(width, content + sides)
-                    if floating:
-                        # 先に置いた浮動要素より上には置かない。重ならない位置に置き、
-                        # 収まらなければ下へ回る。
-                        y = max([y] + [f[3] for f in floats])
-                        y, lo, room = band(y, x, width, box.width)
-                        x = lo if floating == "left" else lo + max(0, room - box.width)
-                    active.append((frame, box, x, y, box.width, len(out)))
-                    y += box.inset[0]
-                    self.custom_heights += 1
-                    self.box_count += 1
+                        sides = box.inset[1] + box.inset[3]
+                        _, right_val, _, left_val = frame.offset
+                        width_cap = max(cb_width, available)
+                        if preferred is None and left_val is not None and right_val is not None:
+                            l_px = pixels(left_val, cb_width, scale)
+                            r_px = pixels(right_val, cb_width, scale)
+                            stretched = max(0, cb_width - l_px - r_px - sides)
+                            target = min(stretched, pixels(maximum, cb_width, scale, stretched))
+                            content = max(1, pixels(minimum, cb_width, scale), target)
+                            box.width = min(width_cap, content + sides)
+                        else:
+                            natural = cb_width or available
+                            if preferred is None:
+                                natural = min(natural, self.natural_width(blocks, position, index, frame))
+                            target = min(pixels(preferred, cb_width, scale, natural),
+                                         pixels(maximum, cb_width, scale,
+                                                natural if preferred is None else width_cap))
+                            content = max(1, pixels(minimum, cb_width, scale), target)
+                            box.width = min(width_cap, content + sides)
+                        cur_out = []
+                        floats.clear()
+                        previous = None
+                        x, y = 0, 0
+                        active.append((frame, box, 0, 0, box.width, 0))
+                        y += box.inset[0]
+                        self.custom_heights += 1
+                        self.box_count += 1
+                    else:
+                        floating = frame.float if frame.float and len(floats) < MAX_FLOATS else None
+                        flow = y
+                        if frame.clear and floats:
+                            # 浮動要素自身の clear はその要素だけを下げ、後続の流れは変えない。
+                            y = cleared(y, frame.clear)
+                        if (floats and not floating
+                                and (frame.background or any(e.width for e in frame.edges))):
+                            # 背景・枠線のある枠は浮動要素の下に描かず、横へ避ける。
+                            y, x, width = band(y, x, width, unit)
+                        preferred, minimum, maximum = frame.widths
+                        box = Box(frame.edges, width, reserve, scale)
+                        box.floating, box.flow = floating, flow
+                        if frame.clip:
+                            box.first_anchor = len(self.anchor_order)
+                            box.first_heading = len(self.headings)
+                        sides = box.inset[1] + box.inset[3]
+                        natural = width
+                        if floating and preferred is None:
+                            natural = self.natural_width(blocks, position, index, frame)
+                        target = min(pixels(preferred, width, scale, natural),
+                                     pixels(maximum, width, scale, width))
+                        content = max(1, pixels(minimum, width, scale), target)
+                        box.width = min(width, content + sides)
+                        if floating:
+                            # 先に置いた浮動要素より上には置かない。重ならない位置に置き、
+                            # 収まらなければ下へ回る。
+                            y = max([y] + [f[3] for f in floats])
+                            y, lo, room = band(y, x, width, box.width)
+                            x = lo if floating == "left" else lo + max(0, room - box.width)
+                        active.append((frame, box, x, y, box.width, len(cur_out)))
+                        y += box.inset[0]
+                        self.custom_heights += 1
+                        self.box_count += 1
                 else:
                     box, x = active[index][1:3]
                 x += box.inset[3]
@@ -3828,7 +4048,7 @@ class Document(PageParser):
             if floats and isinstance(block, (Rule, Table)):
                 # 表と水平線は開始位置で浮動要素を避けた幅にまとめて置く。
                 y, x, width = band(y, x, width, unit)
-            first_run, top = len(out), y
+            first_run, top = len(cur_out), y
             if isinstance(block, Rule):
                 style = block.style
                 for _, identifier in block.identifiers:
@@ -3837,11 +4057,11 @@ class Document(PageParser):
                         self.anchors[identifier] = y
                 size = (style.size or 16) * self.zoom // 100
                 if style.visible:
-                    out.append(dict(tag="hr", text="", rule=width, x=x, y=y, size=size,
-                                    color=style.color, background=style.background))
+                    cur_out.append(dict(tag="hr", text="", rule=width, x=x, y=y, size=size,
+                                        color=style.color, background=style.background))
                 y += size * 5 // 4
             elif isinstance(block, Table):
-                y = self.place_table(block, x, width, y, out, bold)
+                y = self.place_table(block, x, width, y, cur_out, bold)
             else:
                 lines = None
                 if floats:
@@ -3849,23 +4069,30 @@ class Document(PageParser):
                         return band(line_y, x, width, minimum)
                 if isinstance(block, Disclosure):
                     if block.summary is None:
-                        y = self.place_text(("summary", [], True, 0, block), x, width, y, out, bold,
+                        y = self.place_text(("summary", [], True, 0, block), x, width, y, cur_out, bold,
                                             band=lines)
                 else:
-                    y = self.place_text(block, x, width, y, out, bold, containing, band=lines)
-            if len(out) == first_run:
+                    y = self.place_text(block, x, width, y, cur_out, bold, containing, band=lines)
+            if len(cur_out) == first_run:
                 if y == top:
                     # 空の表などは今回開いた枠と節間の隙間をまとめて戻す。
-                    del active[common:]
+                    while len(active) > common:
+                        _, rbox, *_ = active.pop()
+                        if rbox.absolute:
+                            cur_out = rbox.saved_out
+                            floats[:] = rbox.saved_floats
+                            previous = rbox.saved_previous
+                            abs_count -= 1
                     y = before
                 else:
                     # 非表示の行は高さを持つ。節間の隙間だけを取り除く。
-                    y -= gap
-                    for i in range(common, len(active)):
-                        edges, box, bx, by, bw, first = active[i]
-                        active[i] = edges, box, bx, by - gap, bw, first
-                        if box.floating:
-                            box.flow -= gap
+                    if not any(active[i][1].absolute for i in range(common, len(active))):
+                        y -= gap
+                        for i in range(common, len(active)):
+                            edges, box, bx, by, bw, first = active[i]
+                            active[i] = edges, box, bx, by - gap, bw, first
+                            if box.floating:
+                                box.flow -= gap
                 continue
             previous = section
             if depth:
@@ -3873,11 +4100,18 @@ class Document(PageParser):
                 line = (quote_left, top, y, min(margin, unit // 8) or 1)
                 if quote.opacity != 1:
                     line += (composite("#657589", quote.paper, quote.background, quote.opacity),)
-                out[first_run].setdefault("quotes", []).append(line)
+                cur_out[first_run].setdefault("quotes", []).append(line)
         close_boxes(0)
         if floats:
             # 配置領域（文書・表のセル）は浮動要素の下端までを含む。
             y = max(y, max(f[4] for f in floats))
+        if root_absolutes:
+            resolved_bottom = self.resolve_absolutes(
+                root_absolutes, left, initial_y, available, max(0, y - initial_y), scale)
+            max_abs_bottom = max(max_abs_bottom, resolved_bottom)
+        if root:
+            # 段6bd: 文書全体の高さ・スクロール範囲には絶対配置要素の下端を含める。
+            y = max(y, max_abs_bottom)
         return y
 
     def offset_rows(self, out, first, offset, containing):

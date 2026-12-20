@@ -247,12 +247,12 @@ class PositionTests(unittest.TestCase):
 
     def test_unsupported_positions_ignored(self):
         plain = render('<p>A</p>B')
-        for value in ('absolute', 'fixed', 'sticky', 'static'):
+        for value in ('fixed', 'sticky', 'static'):
             with self.subTest(value=value):
                 self.assertEqual(render(f'<p style="position:{value};left:9px;top:9px">A</p>B'), plain)
-        # absolute もカスケードでは relative に勝つ。
+        # fixed もカスケードでは relative に勝つ。
         self.assertEqual(render('<style>p{position:relative;left:9px}</style>'
-                                '<p style="position:absolute">A</p>B'), plain)
+                                '<p style="position:fixed">A</p>B'), plain)
 
     def test_relative_float(self):
         rows = place('<div style="float:left;position:relative;left:100px">F</div>T')
@@ -301,7 +301,7 @@ class CascadeTests(unittest.TestCase):
     def test_supports(self):
         for condition, expected in [('(float:left)', True), ('(float:none)', True),
                                     ('(clear:both)', True), ('(position:relative)', True),
-                                    ('(position:static)', True), ('(position:absolute)', False),
+                                    ('(position:static)', True), ('(position:absolute)', True),
                                     ('(position:fixed)', False), ('(position:sticky)', False),
                                     ('(top:-3px)', True), ('(left:auto)', True), ('(float:center)', False),
                                     ('(float:var(--x))', True), ('(right:calc(1px + 2%))', True)]:
