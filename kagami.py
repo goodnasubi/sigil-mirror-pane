@@ -436,7 +436,8 @@ def css_parts(source, *, stylesheet=False):
                     ends.pop()
                 if i in unclosed and not ends and (MEDIA_RULE.match(source[start:i].lstrip())
                         or SUPPORTS_RULE.match(source[start:i].lstrip())
-                        or CONTAINER_RULE.match(source[start:i].lstrip())):
+                        or CONTAINER_RULE.match(source[start:i].lstrip())
+                        or LAYER_RULE.match(source[start:i].lstrip())):
                     # 最初の子規則を無効な前置部と一緒に捨て、次の規則から復帰。
                     discard = True
                     start = i + 1
@@ -2651,6 +2652,12 @@ def media_matches(source, width):
 
 
 SUPPORTS_RULE = re.compile(r"@supports(?=\s|\(|$)", re.I | re.ASCII)
+# 段6bq: @layer 規則。名前はドットで区切った識別子（入れ子）。個数と入れ子の深さに上限を設ける。
+LAYER_RULE = re.compile(r"@layer(?=\s|$)", re.I | re.ASCII)
+LAYER_NAME = re.compile(r"-?[A-Za-z_][A-Za-z0-9_-]*(?:\.-?[A-Za-z_][A-Za-z0-9_-]*)*")
+MAX_LAYERS = 64
+MAX_LAYER_DEPTH = 8
+LAYER_TOP = 1 << 30
 VARIABLE_PROPERTIES = set(LENGTH_KEYS) | set("""
 content display overflow visibility font-weight font-style text-transform opacity text-indent
 letter-spacing word-spacing text-align text-decoration line-height font-size
@@ -3304,9 +3311,60 @@ class Stylesheet:
         self.style_queried_props = ()
         self.style_query_has_var = False
         self.has_style_queries = False
+        # 段6bq: レイヤーの順序。(親の道筋, 名前) → 兄弟の中での番号（最初に現れた順）。匿名は毎回新しい番号。
+        self.layer_index = {}
+        self.layer_next = {}
+        self.layer_count = 0
+        self.layered = False
 
-    def add(self, source, depth=0, conditional=False, queries=()):
+    def layer_path(self, base, names, anonymous=False):
+        # 名前（ドット区切りは入れ子）を base からの道筋に解決する。深さか個数の上限を超えるときは
+        # 何も登録せずに None を返す（途中までの親レイヤーも登録しない）。
+        parts = [None] if anonymous else names.split(".")
+        if len(base) + len(parts) > MAX_LAYER_DEPTH:
+            return None
+        path, fresh = base, len(parts)
+        for name in parts:
+            if name is None or (path, name) not in self.layer_index:
+                break
+            path += (self.layer_index[path, name],)
+            fresh -= 1
+        if self.layer_count + fresh > MAX_LAYERS:
+            return None
+        path = base
+        for name in parts:
+            key = path, name
+            if name is None or key not in self.layer_index:
+                self.layer_count += 1
+                number = self.layer_next.get(path, 0)
+                self.layer_next[path] = number + 1
+                if name is not None:
+                    self.layer_index[key] = number
+            else:
+                number = self.layer_index[key]
+            path = path + (number,)
+        return path
+
+    def add(self, source, depth=0, conditional=False, queries=(), layer=()):
         for selector, block in css_parts(source, stylesheet=True):
+            if selector.startswith("@") and (rule := LAYER_RULE.match(selector)):
+                if depth >= MEDIA_DEPTH:
+                    continue
+                prelude = selector[rule.end():].strip()
+                if block is None:
+                    # 順序宣言 @layer a, b.c;（空の宣言や不正な名前を含むときは文全体を無視）。
+                    names = [name.strip() for name in prelude.split(",")]
+                    if all(LAYER_NAME.fullmatch(name) for name in names):
+                        for name in names:
+                            # 上限を超える名前だけを飛ばし、後ろの名前の判定は続ける。
+                            self.layer_path(layer, name)
+                    continue
+                if prelude and not LAYER_NAME.fullmatch(prelude):
+                    continue
+                if (path := self.layer_path(layer, prelude, anonymous=not prelude)) is not None:
+                    self.layered = True
+                    self.add(block, depth + 1, conditional, queries, path)
+                continue
             if block is None:
                 continue
             if selector.startswith("@"):
@@ -3314,17 +3372,17 @@ class Stylesheet:
                     continue
                 if ((media := MEDIA_RULE.match(selector))
                         and media_matches(selector[media.end():], self.width)):
-                    self.add(block, depth + 1, conditional, queries)
+                    self.add(block, depth + 1, conditional, queries, layer)
                 elif (supports := SUPPORTS_RULE.match(selector)) and supports_matches(selector[supports.end():]):
-                    self.add(block, depth + 1, True, queries)
+                    self.add(block, depth + 1, True, queries, layer)
                 elif ((container := CONTAINER_RULE.match(selector))
                         and (query := container_query(selector[container.end():]))):
                     # 条件は要素ごとに判定する。入れ子の @container はすべて満たす必要がある。
-                    self.add(block, depth + 1, conditional, queries + (query,))
+                    self.add(block, depth + 1, conditional, queries + (query,), layer)
                 continue
             if values := declarations(block):
                 for specificity, chain, pseudo in selectors(selector):
-                    self.rules.append((specificity, chain, values, conditional, pseudo, queries))
+                    self.rules.append((specificity, chain, values, conditional, pseudo, queries, layer + (LAYER_TOP,)))
                     self.ready = False
 
     def compile(self):
@@ -3346,7 +3404,10 @@ class Stylesheet:
         self.queried = 0
         self.query_of = {}
         self.pseudos = {"before": 0, "after": 0}
-        for _, chain, values, conditional, pseudo, queries in sorted(self.rules, key=lambda rule: rule[0]):
+        self.important_key = {}
+        # 段6bq: 通常の宣言はレイヤー外が最優先で、レイヤーは後に宣言されたものほど優先。
+        for specificity, chain, values, conditional, pseudo, queries, layer in sorted(
+                self.rules, key=lambda rule: (rule[6], rule[0])):
             for relation, parts in chain:
                 bit = 1 << pos
                 if relation is None:
@@ -3373,6 +3434,8 @@ class Stylesheet:
                 self.query_of[pos - 1] = tuple(
                     (self.query_ids.setdefault(query, len(self.query_ids)), query) for query in queries)
             self.values[pos] = values
+            # !important ではレイヤーの順序が反転する（先のレイヤーほど優先、レイヤー外が最下位）。
+            self.important_key[pos] = tuple(-n for n in layer), specificity, pos
             for name in values.important:
                 self.important[name] = self.important.get(name, 0) | bit
             for name in values:
@@ -3632,6 +3695,16 @@ class Stylesheet:
             props["visibility"] = False
         return props, state
 
+    def important_winner(self, winners):
+        # !important は、先に宣言されたレイヤーほど優先（レイヤー外が最下位）。同じなら詳細度、出現順。
+        best = None
+        while winners:
+            pos = winners.bit_length()
+            winners ^= 1 << (pos - 1)
+            if best is None or self.important_key[pos] > self.important_key[best]:
+                best = pos
+        return best
+
     def cascade(self, matched, inline, variables, *, baseline=False):
         if not inline and self.last_computed[baseline]:
             bits, inherited, computed, props = self.last_computed[baseline]
@@ -3644,10 +3717,12 @@ class Stylesheet:
                 winners = matched & self.important.get(name, 0)
                 if name in inline and (not winners or name in inline.important):
                     continue
-                if not winners:
-                    winners = matched & mask
                 if winners:
-                    props[name] = self.values[winners.bit_length()][name]
+                    pos = self.important_winner(winners) if self.layered else winners.bit_length()
+                else:
+                    pos = (matched & mask).bit_length()
+                if pos:
+                    props[name] = self.values[pos][name]
         computed = computed_properties(props, variables)
         if not inline:
             self.last_computed[baseline] = matched, variables, computed, props.copy()
