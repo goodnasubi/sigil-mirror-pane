@@ -16,8 +16,8 @@ class SupportsTests(unittest.TestCase):
                'selector(p:nth-child(2)) and (font-style:italic)',
                'unknown(x) or (color:red)',
                'font-tech(color-COLRv1) or (visibility:hidden)',
-               '(position:fixed)']
-        no = ['(height:none)', '(display:flex)', '(display:grid)', '(display:bad)',
+               '(position:fixed)', '(display:flex)']
+        no = ['(height:none)', '(display:inline-flex)', '(display:grid)', '(display:bad)',
               '(width:-1px)', '(color:unknown)',
               '(unknown:var(--x))', '(color:red) and (height:none)',
               'selector(p::first-line)', 'selector(a:hover)',

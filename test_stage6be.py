@@ -240,7 +240,8 @@ class CascadeSupportsAndScopeTests(unittest.TestCase):
             ("(z-index: calc(1 + 2))", True),
             ("(z-index: 1.5)", False),
             ("(z-index: 10px)", False),
-            ("(display: flex)", False),
+            ("(display: flex)", True),
+            ("(display: inline-flex)", False),
             ("(display: grid)", False),
         ]:
             with self.subTest(cond=cond):
@@ -284,9 +285,9 @@ class CascadeSupportsAndScopeTests(unittest.TestCase):
             '<table><tr><td>A</td><td>B</td></tr></table><p><span>In</span>Text</p>'
         )
         self.assertEqual(styled, plain)
-        # flex / grid 配置は無視される。
+        # grid 配置は無視される（flex は段6bh で対応）。
         self.assertEqual(
-            place('<div style="display:flex"><p>A</p><p>B</p></div>'),
+            place('<div style="display:grid"><p>A</p><p>B</p></div>'),
             place('<div><p>A</p><p>B</p></div>'),
         )
         # セル内のブロック要素の fixed は表罫線 │ を増やさずセル高さも広げない。
