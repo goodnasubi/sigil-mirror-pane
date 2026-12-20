@@ -2951,6 +2951,8 @@ class Document(PageParser):
         self.selections = []
         self.disabled_groups = []
         self.containers = [(self.blocks, 0, 0)]
+        # 段6bc: clear を持つブロック要素の開始時点のブロック列と長さ（スタックの位置ごと）。
+        self.clear_starts = {}
         self.tables = []
         self.buffered_table = None
         self.before_depth = 0
@@ -3149,11 +3151,14 @@ class Document(PageParser):
                 if tag in SECTIONS:
                     self.sections.append(object())
                 # 本文のないブロックでも高さと背景を確保する。
-                # 段6bc: 本文のない要素の clear も後続の配置に効かせる。
                 if (tag not in TABLE_TAGS and tag != "hr" and len(style.boxes) > style.container
-                        and (any(v is not None for v in style.boxes[-1].heights)
-                             or style.boxes[-1].clear)):
+                        and any(v is not None for v in style.boxes[-1].heights)):
                     self.add_block(BoxStart(style))
+                elif (tag not in TABLE_TAGS and tag != "hr" and len(style.boxes) > style.container
+                        and style.boxes[-1].clear and not style.boxes[-1].float):
+                    # 段6bc: 本文のない要素の clear は閉じるときに印を置く（pop_element）。
+                    blocks = self.containers[-1][0]
+                    self.clear_starts[len(self.stack) - 1] = blocks, len(blocks)
             if summary is not None and summary.summary.displayed and summary.summary.visible:
                 self.add_text("")  # 空の summary にも印を置く
             if tag == "hr":
@@ -3422,6 +3427,14 @@ class Document(PageParser):
                     self.add_text(f"（{value}）", note=True)
         closed, style, _ = self.stack.pop()
         self.selector_states.pop()
+        if self.clear_starts and (start := self.clear_starts.pop(len(self.stack), None)) is not None:
+            blocks, count = start
+            if blocks is self.containers[-1][0] and all(
+                    self.block_style(entry[4]) is None for entry in blocks[count:]):
+                # 段6bc: 子ブロックを持たなかった clear 要素だけ、後続の配置に効く印を置く。
+                self.current = None
+                self.add_block(BoxStart(style))
+                self.current = None
         # 表示文字を持たずに閉じた要素の id だけを失効させる。
         if self.pending_ids and self.pending_ids[-1][0] == len(self.stack):
             _, identifier = self.pending_ids.pop()
@@ -3756,8 +3769,9 @@ class Document(PageParser):
             x, width = left, available
             gap = unit // 2 if previous is not None and previous is not section else 0
             # 段6bc: clear だけの空要素は節間の隙間を作らず、前の節として数えない。
-            marker_only = isinstance(block, BoxStart) and not any(
-                v is not None for v in style.boxes[-1].heights)
+            # 祖先の枠も同時に開く場合は、枠の内側に隙間が入らないよう通常どおり扱う。
+            marker_only = (isinstance(block, BoxStart) and common >= len(style.boxes) - 1
+                           and not any(v is not None for v in style.boxes[-1].heights))
             if marker_only:
                 gap = 0
             before = y

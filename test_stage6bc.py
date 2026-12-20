@@ -103,6 +103,23 @@ class FloatTests(unittest.TestCase):
                                             + page.format(''), 100 * z), plain)
                 self.assertEqual(at(place('<div style="float:right">R<br>R</div>'
                                           '<div style="clear:left"></div>X', 100 * z), 'X'), (0, 0))
+                # 空白だけの中身や空の子要素だけを持つ clear 要素も効く。
+                for inner in ('\n ', '<div></div>'):
+                    page = f'<div style="float:left">F<br>F</div><div style="clear:both">{inner}</div><p>After</p>'
+                    self.assertEqual(at(place(page, 100 * z), 'After'), (0, 40 * z))
+
+    def test_clear_after_section(self):
+        # 節の境界直後の中身のある clear 要素では、節間の隙間を枠の外に置く。
+        for z in (1, 2):
+            with self.subTest(zoom=z):
+                for page in ('<section><p>A</p></section><div style="float:left;{}">F</div><p>B</p>',
+                             '<header><p>A</p></header><footer style="{}border:1px solid red"><p>B</p></footer>',
+                             '<section><p>A</p></section><div style="{}border:1px solid red">B</div>',
+                             '<section><p>A</p></section><div style="border:1px solid red">'
+                             '<div style="{}"></div><p>B</p></div>'):
+                    plain = render(page.format(''), 100 * z)
+                    for css in ('clear:left;', 'clear:both;'):
+                        self.assertEqual(render(page.format(css), 100 * z), plain)
 
     def test_indent_and_marker_beside_floats(self):
         nested = '<dl><dd><dl><dd><dl><dd>he</dd></dl></dd></dl></dd></dl>'
