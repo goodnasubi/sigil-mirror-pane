@@ -191,11 +191,12 @@ class Table:
 
 
 class Cell:
-    def __init__(self, header, span, rowspan, visible):
+    def __init__(self, header, span, rowspan, visible, valign=None):
         self.visible = visible
         self.header = header
         self.span = span
         self.rowspan = rowspan
+        self.valign = valign
         self.blocks = []
 
 
@@ -492,8 +493,8 @@ def valid_display(value):
 
 Rule = namedtuple("Rule", "style identifiers")
 Style = namedtuple("Style", "color size background displayed visible reduced script weight italic align decoration leading family boxes inline lang "
-                   "indent letter word transform opacity ink paper container definite enlarged flexc",
-                   defaults=(None, None, 0, 0, "none", 1, "#000000", "#ffffff", 0, None, False, False))
+                   "indent letter word transform opacity ink paper container definite enlarged flexc valign",
+                   defaults=(None, None, 0, 0, "none", 1, "#000000", "#ffffff", 0, None, False, False, None))
 DEFAULT_STYLE = Style("#000000", None, None, True, True, False, 0, None, None, "left", None, None, None, (), None)
 
 
@@ -1092,7 +1093,8 @@ GridBox = namedtuple("GridBox",
                      "auto_flow auto_columns auto_rows inline",
                      defaults=(("row", False), (), (), False))
 GridItem = namedtuple("GridItem", "order align justify col_start col_end row_start row_end")
-InlineGrid = namedtuple("InlineGrid", "frame index blocks style")
+VERTICAL_ALIGNS = frozenset(("baseline", "sub", "super", "text-top", "text-bottom", "middle", "top", "bottom"))
+InlineGrid = namedtuple("InlineGrid", "frame index blocks style valign is_table", defaults=(None, False))
 # 段6bo: display:inline-block の枠の印（flex の位置に置く）。中身は通常の流れ（ブロックの並び）で、行内の 1 つの箱になる。
 # kind: "inline"（行内の箱）・"flow-root"（浮動要素を内包するブロック）・"table"（収縮幅のブロック。display:table と、中央寄せする table 要素）。
 BlockBox = namedtuple("BlockBox", "inline kind", defaults=("inline",))
@@ -2069,12 +2071,12 @@ def parse_value(name, value):
                     return {name: None}
                 if length is False:
                     return result
-                if name in LENGTH_KEYS or name in ("font-size", "text-indent"):
+                if name in LENGTH_KEYS or name in ("font-size", "text-indent", "vertical-align"):
                     return {name: None}
                 if name in ("letter-spacing", "word-spacing") and "%" not in value:
                     return {name: None}
             elif length:
-                if (name in LENGTH_KEYS or name in ("text-indent", "font-size", "line-height")
+                if (name in LENGTH_KEYS or name in ("text-indent", "font-size", "line-height", "vertical-align")
                         or (name in ("letter-spacing", "word-spacing") and "%" not in value)):
                     result[name] = Relative(value)
             return result
@@ -2093,7 +2095,7 @@ def parse_value(name, value):
         elif length:
             if name in FLEX_LENGTHS and number < 0 and "%" not in value:
                 return result
-            if name in LENGTH_KEYS or name == "text-indent":
+            if name in LENGTH_KEYS or name in ("text-indent", "vertical-align"):
                 result[name] = Relative(value) if "%" in value else (max(-1638400, min(1638400, number)), False)
             elif name in ("letter-spacing", "word-spacing") and "%" not in value:
                 result[name] = max(-1638400, min(1638400, number))
@@ -2176,6 +2178,20 @@ def parse_value(name, value):
             result[name] = max(-2147483648, min(2147483647, int(value)))
     elif name == "text-align" and value in ("left", "center", "right", "justify"):
         result[name] = value
+    elif name == "vertical-align":
+        if value in VERTICAL_ALIGNS:
+            result[name] = value
+        elif match := LENGTH.fullmatch(value):
+            number, unit = float(match[1]), match[2]
+            if (not unit and number) or not math.isfinite(number):
+                return result
+            if unit and unit.startswith("cq"):
+                result[name] = Relative(f"calc({value})")
+                return result
+            if unit in ("em", "rem"):
+                number *= 16
+            number = min(1638400, max(-1638400, number))
+            result[name] = (number, unit == "%")
     elif name == "text-decoration":
         lines = frozenset(value.split())
         if value == "none":
@@ -2660,7 +2676,7 @@ MAX_LAYER_DEPTH = 8
 LAYER_TOP = 1 << 30
 VARIABLE_PROPERTIES = set(LENGTH_KEYS) | set("""
 content display overflow visibility font-weight font-style text-transform opacity text-indent
-letter-spacing word-spacing text-align text-decoration line-height font-size
+letter-spacing word-spacing text-align text-decoration line-height font-size vertical-align
 color background-color font-family container-type container-name container
 float clear position z-index
 flex-direction flex-wrap justify-content align-items align-self order flex-grow flex-shrink gap flex
@@ -2981,6 +2997,8 @@ def container_prop_value(key, tag, props, style, attributes):
         return style.word
     if key == "line-height":
         return style.leading
+    if key == "vertical-align":
+        return props.get("vertical-align", "baseline")
     if key == "opacity":
         return props.get("opacity", 1)
     if key == "background-color":
@@ -3803,6 +3821,9 @@ class Stylesheet:
                 props[key] = max(-1638400, min(1638400, relative_px(props[key], 16, cq)))
         if isinstance(props.get("line-height"), Relative):
             props["line-height"] = props["line-height"]._replace(cq=cq)
+        va = props.get("vertical-align")
+        if isinstance(va, Relative):
+            va = va._replace(cq=cq)
         if "font-size" in props:
             reduced = enlarged = False
         elif tag in ("small", "sub", "sup"):
@@ -3811,7 +3832,7 @@ class Stylesheet:
             reduced, enlarged = False, True
         else:
             reduced, enlarged = parent.reduced, parent.enlarged
-        script = -1 if tag == "sup" else 1 if tag == "sub" else parent.script
+        script = 0 if va is not None else (-1 if tag == "sup" else 1 if tag == "sub" else parent.script)
         display = props.get("display", "none" if "hidden" in attributes else "inline")
         # 透明なセルには親の背景が透ける。背景自体は継承しない。
         ink = props.get("color", parent.ink)
@@ -3912,7 +3933,7 @@ class Stylesheet:
                                    inline_box)
                 if is_inline_block and not parent.flexc and position not in ("absolute", "fixed") and not floating:
                     # 段6bo: 行内の箱。flex・grid の子、浮動、絶対・固定配置では（CSS と同じく）ブロック化して通常のブロックとして置く。
-                    flex = BlockBox(True)
+                    flex = BlockBox(True, "inline-table" if disp_val in ("inline-table", "inline table") else "inline")
                 elif tag in BLOCKS and tag not in TABLE_TAGS and visible and not parent.flexc and position not in (
                         "absolute", "fixed") and not floating and disp_val in ("flow-root", "block flow-root"):
                     # 段6bp: 浮動要素を内包するブロック。
@@ -3934,7 +3955,7 @@ class Stylesheet:
             if (tag == "table" and is_inline_block and visible and not parent.flexc and not floating
                     and position not in ("absolute", "fixed")):
                 # 段6bp: inline-table の表は、行内の箱に包んで置く（inline-block と同じ仕組み）。
-                flex = BlockBox(True)
+                flex = BlockBox(True, "inline-table")
             elif (tag == "table" and flex is None and visible and not parent.flexc and not floating
                     and position not in ("absolute", "fixed") and edges and (edges[1].auto or edges[3].auto)):
                 # 段6bp: 左右 margin:auto の表は、表の幅（収縮幅）に合わせて中央に寄せる。
@@ -3956,6 +3977,12 @@ class Stylesheet:
                          else "grid" if isinstance(flex, GridBox) else "flex")
         elif edges:
             inline = edges
+        if is_inline_box or tag in CELLS:
+            valign = va
+        elif tag in BLOCKS or tag in ("html", "body") or is_grid_child:
+            valign = None
+        else:
+            valign = va if va is not None else parent.valign
         return Style(color, props.get("font-size", parent.size),
                      background or parent.background,
                      parent.displayed and display != "none", visible,
@@ -3968,7 +3995,7 @@ class Stylesheet:
                      props.get("letter-spacing", parent.letter),
                      props.get("word-spacing", parent.word),
                      props.get("text-transform", parent.transform), opacity, ink, paper, container, definite, enlarged,
-                     flexc)
+                     flexc, valign)
 
 
 class Disclosure:
@@ -3980,7 +4007,8 @@ class Disclosure:
         self.summary = None
 
 
-Effects = namedtuple("Effects", "bold italic strike underline note align leading decoration family inline letter word code_background")
+Effects = namedtuple("Effects", "bold italic strike underline note align leading decoration family inline letter word code_background valign",
+                     defaults=(None,))
 
 
 class TableEvents:
@@ -4363,8 +4391,13 @@ class Document(PageParser):
                 ig_ids = [identifier for _, identifier in self.pending_ids]
                 if ig_ids:
                     self.pending_ids = []
+                ig_valign = style.valign
+                ig_is_table = (tag == "table" or (isinstance(style.boxes[-1].flex, BlockBox)
+                                                  and style.boxes[-1].flex.kind == "inline-table"))
+                inner_style = style._replace(valign=None)
+                self.stack[-1] = (tag, inner_style, pre)
                 self.inline_grids.append((len(self.stack) - 1, style.boxes[-1], len(style.boxes) - 1,
-                                          ig_blocks, saved_current, style, ig_ids))
+                                          ig_blocks, saved_current, inner_style, ig_ids, ig_valign, ig_is_table))
             if tag in BLOCKS and style.displayed:
                 if not is_inline_grid:
                     self.current = None
@@ -4448,7 +4481,8 @@ class Document(PageParser):
             elif tag in CELLS:
                 values = dict(attrs)
                 cell = Cell(tag == "th", colspan(values.get("colspan")),
-                            colspan(values.get("rowspan")), style.visible)
+                            colspan(values.get("rowspan")), style.visible, style.valign)
+                self.stack[-1] = (tag, style._replace(valign=None), pre)
                 if style.displayed:
                     self.tables[-1].current_row.append(cell)
                 self.enter_container(cell.blocks)
@@ -4709,13 +4743,13 @@ class Document(PageParser):
         elif closed == "table":
             self.tables.pop()
         if ig_done is not None:
-            _, ig_frame, ig_index, ig_blocks, _, ig_style, ig_ids = ig_done
+            _, ig_frame, ig_index, ig_blocks, _, ig_style, ig_ids, ig_valign, ig_is_table = ig_done
             sized_box = (isinstance(ig_frame.flex, BlockBox) and ig_frame.edges is not EMPTY_EDGES
                          or any(v is not None for v in ig_frame.widths[:1] + ig_frame.heights[:1]))
             if (ig_blocks or (isinstance(ig_frame.flex, BlockBox) and sized_box)) and ig_style.displayed:
                 if ig_ids:
                     self.pending_ids.extend((len(self.stack), i) for i in ig_ids)
-                self.add_text(InlineGrid(ig_frame, ig_index, ig_blocks, ig_style))
+                self.add_text(InlineGrid(ig_frame, ig_index, ig_blocks, ig_style, ig_valign, ig_is_table))
             elif ig_ids:
                 for i in ig_ids:
                     self.seen_ids.discard(i)
@@ -4845,8 +4879,9 @@ class Document(PageParser):
         code_background = None
         if code and not style.background and style.opacity != 1:
             code_background = composite("#e8eef5", style.paper, style.background, style.opacity)
+        valign = (data.valign if data.valign is not None else style.valign) if isinstance(data, InlineGrid) else style.valign
         effects = Effects(weight, italic, strike, underline, note, style.align, style.leading,
-                          lines is not None, family, style.inline, style.letter, style.word, code_background)
+                          lines is not None, family, style.inline, style.letter, style.word, code_background, valign)
         identifiers = ()
         if not note and style.visible and data and (isinstance(data, InlineGrid) or pre or not data.isspace()):
             identifiers = [identifier for _, identifier in self.pending_ids]
@@ -7015,6 +7050,29 @@ class Document(PageParser):
         self.box_count += 1
         return tmp_out, gw, gh
 
+    def valign_px(self, va, lh, scale):
+        # 段6br: 長さ・%・calc() の vertical-align をベースラインからの上方向オフセット(px)へ変換する。
+        limit = 16384 * scale
+        if isinstance(va, Relative):
+            px = round(relative_px(va, lh / scale) * scale)
+        else:
+            num, is_pct = va
+            px = round(lh * num / 100) if is_pct else round(num * scale)
+        return max(-limit, min(limit, px))
+
+    @staticmethod
+    def box_baseline(tmp_out, placed_y, gh, ig):
+        # 段6br: inline-block / inline-flex / inline-grid は最後の行のベースライン、inline-table は最初の行のベースライン。
+        # overflow:hidden|clip またはテキスト行がない箱はマージン下端 (gh)。
+        if ig.frame.clip:
+            return gh
+        text_rows = [r for r in tmp_out if r.get("text") and not r.get("fixed")]
+        if not text_rows:
+            return gh
+        row = text_rows[0] if ig.is_table else text_rows[-1]
+        bl = (row["y"] + row.get("dy", 0) + row["size"]) - placed_y
+        return max(0, min(gh, bl))
+
     def place_text(self, block, x, width, y, out, bold, containing=0, band=None, budget=None):
         tag, parts, label, indent, summary = block
         first_run = len(out)
@@ -7056,20 +7114,68 @@ class Document(PageParser):
         cached = None
 
         def emit(wrapped):
-            if not segments:
-                # 末尾には次の文字への送りを加えない。
-                tail = advance(line[-1], scale) - line[-1][-1] if line else 0
+            has_valign = any(c[4].valign is not None for c in line)
+            if not has_valign and segments:
+                for seg in segments:
+                    if seg[0] == "text":
+                        if any(c[4].valign is not None for c in seg[2]):
+                            has_valign = True
+                            break
+                    elif seg[8][4].valign is not None:
+                        has_valign = True
+                        break
+            if not has_valign:
+                if not segments:
+                    # 末尾には次の文字への送りを加えない。
+                    tail = advance(line[-1], scale) - line[-1][-1] if line else 0
+                    spare = max(0, line_width - offset - used + tail)
+                    align = line[0][4].align if line else "left"
+                    dx = spare if align == "right" else spare // 2 if align == "center" else 0
+                    if offset != indent_x and summary:
+                        out[first_run]["x"] += dx
+                    stretch = spare if wrapped and align == "justify" else 0
+                    origin = line_x + offset + dx
+                    out.extend(runs(tag, line, origin, y, above, bold or label, stretch,
+                                    fragments, above + below, scale))
+                    fragments.clear()
+                    return above + below
+                all_segs = list(segments)
+                if line:
+                    all_segs.append(("text", seg_start, line, list(fragments)))
+                tail = 0
+                if all_segs and all_segs[-1][0] == "text" and all_segs[-1][2]:
+                    last_cell = all_segs[-1][2][-1]
+                    tail = advance(last_cell, scale) - last_cell[-1]
                 spare = max(0, line_width - offset - used + tail)
-                align = line[0][4].align if line else "left"
+                align = "left"
+                for seg in all_segs:
+                    if seg[0] == "text" and seg[2]:
+                        align = seg[2][0][4].align
+                        break
+                    if seg[0] == "grid":
+                        align = seg[5]
+                        break
                 dx = spare if align == "right" else spare // 2 if align == "center" else 0
                 if offset != indent_x and summary:
                     out[first_run]["x"] += dx
-                stretch = spare if wrapped and align == "justify" else 0
                 origin = line_x + offset + dx
-                out.extend(runs(tag, line, origin, y, above, bold or label, stretch,
-                                fragments, above + below, scale))
+                for seg in all_segs:
+                    if seg[0] == "text":
+                        _, sx, sline, sfrags = seg
+                        out.extend(runs(tag, sline, origin + sx, y, above, bold or label, 0,
+                                        sfrags, above + below, scale))
+                    else:
+                        _, sx, tmp_out, placed_x, placed_y, _, _, _, _ = seg
+                        shift_x = (origin + sx) - placed_x
+                        shift_y = (y + above) - placed_y
+                        if shift_x or shift_y:
+                            self.move_rows(tmp_out, 0, shift_x, shift_y)
+                        out.extend(tmp_out)
+                segments.clear()
                 fragments.clear()
-                return
+                return above + below
+
+            # 段6br: 行内に vertical-align 指定があるときは、ベースライン揃えと 2 パス（top/bottom）で行高と上下位置を決める。
             all_segs = list(segments)
             if line:
                 all_segs.append(("text", seg_start, line, list(fragments)))
@@ -7090,20 +7196,120 @@ class Document(PageParser):
             if offset != indent_x and summary:
                 out[first_run]["x"] += dx
             origin = line_x + offset + dx
+            text_only = len(all_segs) == 1 and all_segs[0][0] == "text"
+            stretch = spare if text_only and wrapped and align == "justify" else 0
+
+            strut_size, strut_lh = size, size * 5 // 4
             for seg in all_segs:
                 if seg[0] == "text":
-                    _, sx, sline, sfrags = seg
-                    out.extend(runs(tag, sline, origin + sx, y, above, bold or label, 0,
-                                    sfrags, above + below, scale))
+                    for c in seg[2]:
+                        if c[4].valign in (None, "baseline") and c[-2] == 0:
+                            strut_size, strut_lh = c[-1], self.line_height(c)
+                            break
+                    else:
+                        continue
+                    break
+
+            va_above = va_below = max_tb = 0
+            has_base = False
+            if offset != indent_x and summary:
+                max_tb = max(max_tb, marker_size * 5 // 4)
+            seg_meta = []
+            for seg in all_segs:
+                if seg[0] == "text":
+                    cell_meta = []
+                    for c in seg[2]:
+                        s, lh, va, orig_shift = c[-1], self.line_height(c), c[4].valign, c[-2]
+                        if va in ("top", "bottom"):
+                            max_tb = max(max_tb, lh)
+                            cell_meta.append((va, lh))
+                        else:
+                            has_base = True
+                            if va is None:
+                                top_rel = -s + orig_shift
+                                bot_rel = lh - s + orig_shift
+                            elif va == "baseline":
+                                top_rel, bot_rel = -s, lh - s
+                            elif va == "sub":
+                                top_rel = -s + s // 3
+                                bot_rel = lh - s + s // 3
+                            elif va == "super":
+                                top_rel = -s - s // 3
+                                bot_rel = lh - s - s // 3
+                            elif va == "text-top":
+                                top_rel = -strut_size
+                                bot_rel = top_rel + lh
+                            elif va == "text-bottom":
+                                bot_rel = strut_lh - strut_size
+                                top_rel = bot_rel - lh
+                            elif va == "middle":
+                                top_rel = -strut_size // 2 - s // 2
+                                bot_rel = top_rel + lh
+                            else:
+                                off = self.valign_px(va, lh, scale)
+                                top_rel = -s - off
+                                bot_rel = lh - s - off
+                            va_above = max(va_above, -top_rel)
+                            va_below = max(va_below, bot_rel)
+                            cell_meta.append(("rel", top_rel))
+                    seg_meta.append(cell_meta)
                 else:
-                    _, sx, tmp_out, placed_x, placed_y, _ = seg
+                    _, _, tmp_out, _, placed_y, _, gh, ig, gcell = seg
+                    va = gcell[4].valign
+                    if va in ("top", "bottom"):
+                        max_tb = max(max_tb, gh)
+                        seg_meta.append((va, gh))
+                    else:
+                        has_base = True
+                        bl = self.box_baseline(tmp_out, placed_y, gh, ig)
+                        if va in (None, "baseline"):
+                            top_rel, bot_rel = -bl, gh - bl
+                        elif va == "sub":
+                            top_rel = -bl + strut_size // 3
+                            bot_rel = top_rel + gh
+                        elif va == "super":
+                            top_rel = -bl - strut_size // 3
+                            bot_rel = top_rel + gh
+                        elif va == "text-top":
+                            top_rel = -strut_size
+                            bot_rel = top_rel + gh
+                        elif va == "text-bottom":
+                            bot_rel = strut_lh - strut_size
+                            top_rel = bot_rel - gh
+                        elif va == "middle":
+                            top_rel = -strut_size // 2 - gh // 2
+                            bot_rel = top_rel + gh
+                        else:
+                            glh = self.line_height(gcell)
+                            off = self.valign_px(va, glh, scale)
+                            top_rel = -bl - off
+                            bot_rel = top_rel + gh
+                        va_above = max(va_above, -top_rel)
+                        va_below = max(va_below, bot_rel)
+                        seg_meta.append(("rel", top_rel))
+
+            line_h = max((va_above + va_below) if has_base else 0, max_tb)
+            for seg, meta in zip(all_segs, seg_meta):
+                if seg[0] == "text":
+                    _, sx, sline, sfrags = seg
+                    new_sline = []
+                    for c, (kind, val) in zip(sline, meta):
+                        dy = 0 if kind == "top" else (line_h - val) if kind == "bottom" else (va_above + val)
+                        new_sline.append(c[:-2] + (dy, c[-1]))
+                    out.extend(runs(tag, new_sline, origin + sx, y, 0, bold or label, stretch,
+                                    sfrags, line_h, scale))
+                else:
+                    _, sx, tmp_out, placed_x, placed_y, _, _, _, _ = seg
+                    kind, val = meta
+                    dy = 0 if kind == "top" else (line_h - val) if kind == "bottom" else (va_above + val)
                     shift_x = (origin + sx) - placed_x
-                    shift_y = (y + above) - placed_y
+                    shift_y = (y + dy) - placed_y
                     if shift_x or shift_y:
                         self.move_rows(tmp_out, 0, shift_x, shift_y)
                     out.extend(tmp_out)
             segments.clear()
             fragments.clear()
+            return line_h
 
         for cell in self.cells(parts, size, pending):
             if isinstance(cell[0], InlineGrid):
@@ -7114,8 +7320,7 @@ class Document(PageParser):
                     fragments.clear()
                 gw = self.inline_grid_width(ig, line_width - offset)
                 if (segments or below) and used + gw > line_width - offset:
-                    emit(True)
-                    y += above + below
+                    y += emit(True)
                     if band:
                         y, line_x, line_width = band(y, indent_x + size)
                     offset = indent_x
@@ -7127,7 +7332,7 @@ class Document(PageParser):
                 pending.clear()
                 gx = line_x + offset + used
                 tmp_out, gw, gh = self.place_inline_grid(ig, gx, line_width - offset, y, bold, budget)
-                segments.append(("grid", used, tmp_out, gx, y, cell[4].align))
+                segments.append(("grid", used, tmp_out, gx, y, cell[4].align, gh, ig, cell))
                 used += gw
                 seg_start = used
                 below = max(below, gh)
@@ -7139,8 +7344,8 @@ class Document(PageParser):
                 box = Box(edges, line_width - offset, cell[-1], scale)
             extra = box.inset[1] + box.inset[3] if box else 0
             if cell[0] == "\n" or (below and used + cell[-1] + extra > line_width - offset):
-                emit(cell[0] != "\n")
-                y += above + (below or self.line_height(cell))
+                emitted_h = emit(cell[0] != "\n")
+                y += emitted_h or self.line_height(cell)
                 if band:
                     y, line_x, line_width = band(y, indent_x + size)
                 line = []
@@ -7169,8 +7374,9 @@ class Document(PageParser):
                 above = max(above, -shift)
                 below = max(below, shift + self.line_height(cell))
         if line or segments:
-            emit(False)
-        y += above + below
+            y += emit(False)
+        else:
+            y += above + below
         if summary:
             for row in out[first_run:]:
                 row["detail"] = summary.index
@@ -7260,6 +7466,7 @@ class Document(PageParser):
             heights = self.custom_heights
             edges = []
             cell_starts = []
+            cell_info = []
             for cell, column, span in cells:
                 cell_starts.append(len(out))
                 left = starts[column]
@@ -7268,9 +7475,10 @@ class Document(PageParser):
                     edges.append(x + (left - 1) * size)
                 start = len(out)
                 before = self.box_count
-                bottom = max(bottom, self.place(cell.blocks, x + left * size,
-                                                (right - left) * size, y, out,
-                                                bold or cell.header))
+                cell_bottom = self.place(cell.blocks, x + left * size,
+                                         (right - left) * size, y, out,
+                                         bold or cell.header)
+                bottom = max(bottom, cell_bottom)
                 # セル上部の余白は描画位置に残し、先頭行のコピー位置を揃える。
                 if start < len(out) and before != self.box_count:
                     first_normal = next((r for r in out[start:] if not r.get("fixed")), None)
@@ -7280,6 +7488,36 @@ class Document(PageParser):
                             if not run.get("fixed") and run["y"] == first:
                                 run["dy"] = run.get("dy", 0) + first - y
                                 run["y"] = y
+                cell_info.append((cell, start, len(out), cell_bottom - y))
+            # 段6br: 表セル（td/th）の vertical-align（top / middle / bottom / baseline）。
+            if any(c.valign is not None for c, _, _, _ in cell_info):
+                has_baseline = any(c.valign is not None and c.valign not in ("top", "middle", "bottom")
+                                   for c, _, _, _ in cell_info)
+                bl_cells = []
+                max_bl = 0
+                if has_baseline:
+                    for c, s_idx, e_idx, ch in cell_info:
+                        if c.valign not in ("top", "middle", "bottom"):
+                            first_txt = next((r for r in out[s_idx:e_idx] if r.get("text") and not r.get("fixed")), None)
+                            if first_txt is not None:
+                                bl = (first_txt["y"] + first_txt.get("dy", 0) + first_txt["size"]) - y
+                                bl_cells.append((s_idx, e_idx, ch, bl))
+                                max_bl = max(max_bl, bl)
+                for s_idx, e_idx, ch, bl in bl_cells:
+                    dy = max(0, max_bl - bl)
+                    if dy:
+                        self.move_rows(out, s_idx, 0, dy, stop=e_idx)
+                        bottom = max(bottom, y + ch + dy)
+                row_h = bottom - y
+                for c, s_idx, e_idx, ch in cell_info:
+                    if c.valign == "middle":
+                        dy = max(0, (row_h - ch) // 2)
+                    elif c.valign == "bottom":
+                        dy = max(0, row_h - ch)
+                    else:
+                        dy = 0
+                    if dy:
+                        self.move_rows(out, s_idx, 0, dy, stop=e_idx)
             # 行間に罫線だけの行を作ると、その分まで本文に混ざる。
             if any("copy_line" in run and not run.get("fixed") for run in out[first_run:]):
                 # 同じ高さに重なる行をセルごとに数え、他のセルと罫線にも同じ行番号を使う。
