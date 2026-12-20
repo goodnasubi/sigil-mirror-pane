@@ -96,7 +96,7 @@ class PlacementTests(unittest.TestCase):
         three = "grid-template-columns:1fr 1fr 1fr"
         got = at(grid(three, "<div style='grid-column:3'>A</div><div>B</div>"
                              "<div style='grid-column:2/4;grid-row:2'>C</div><div style='grid-row:1;grid-column:1'>D</div>"))
-        self.assertEqual(got, [("A", 213, 0), ("D", 0, 0), ("B", 0, 20), ("C", 107, 20)])
+        self.assertEqual(got, [("D", 0, 0), ("A", 213, 0), ("B", 0, 20), ("C", 107, 20)])
         got = at(grid(three, "<div style='grid-column:span 2'>A</div><div>B</div><div>C</div>"))
         self.assertEqual(got, [("A", 0, 0), ("B", 213, 0), ("C", 0, 20)])
         got = at(grid("grid-template-columns:1fr 1fr", "<div style='order:2'>A</div><div>B</div>"))
@@ -145,6 +145,24 @@ class AlignTests(unittest.TestCase):
         rows = render(grid("grid-template-columns:1fr 1fr",
                            "<div style='height:20px;background-color:#ff0000'>A</div><div>B<br>B<br>B</div>"))
         self.assertEqual(rows[0]["fills"], [[0, 0, 160, 20, "#ff0000"]])
+
+    def test_copy_and_search_order_follows_visual_order(self):
+        html = grid("grid-template-columns:1fr 1fr",
+                    "<div style='order:2'>A</div><div>B</div><div style='grid-column:1;grid-row:1'>C</div>")
+        self.assertEqual(document_text(render(html)).split("\n"), ["C", "B", "A"])
+        html = grid("grid-template-columns:1fr 1fr 1fr",
+                    "<div style='grid-column:3'>A</div><div style='grid-column:1'>B</div><div>C</div>")
+        rows = render(html)
+        visual = [r["text"] for r in sorted(rows, key=lambda r: (r["y"] + r.get("dy", 0), r["x"])) if r["text"]]
+        self.assertEqual([line for line in document_text(rows).split("\n") if line], visual)
+
+    def test_left_right_apply_to_the_horizontal_axis_only(self):
+        base = "grid-template-columns:100px 100px;"
+        self.assertEqual(at(grid(base + "justify-items:right", "<div>A</div>")), [("A", 84, 0)])
+        self.assertEqual(at(grid(base + "justify-items:left", "<div>A</div>")), [("A", 0, 0)])
+        self.assertFalse(supports_matches("(align-items: left)"))
+        self.assertFalse(supports_matches("(align-self: right)"))
+        self.assertEqual(at(grid(base + "align-items:right")), at(grid(base)))
 
     def test_invalid_alignment_values_are_ignored(self):
         plain = at(grid("grid-template-columns:100px 100px"))

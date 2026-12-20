@@ -1870,6 +1870,8 @@ Tk を模擬に置き換えた状態でだけ通過を確認し、実際の Tk �
   - `gap` / `row-gap` / `column-gap`: 段6bhと共通（長さ・`%`・`normal`、`gap` は1〜2語の短縮形、負の値は無視）。
   - `justify-items`（横）/ `align-items`（縦）: `stretch`・`normal`・`start`・`flex-start`・`self-start`・`left`・
     `end`・`flex-end`・`self-end`・`right`・`center`（`baseline` は `start` に近似）。既定は `stretch`。
+    `left` / `right` は横方向（`justify-items`・`justify-self`）だけに効き、縦方向（`align-items`・`align-self`）では
+    不正な値として宣言を無視する（`@supports` も偽）。
 - 対応するプロパティと値（アイテム）:
   - `justify-self` / `align-self`（`auto` はコンテナの `justify-items` / `align-items` に従う）、`order`（整数、
     同順位は元の順に自動配置する）。
@@ -1912,7 +1914,7 @@ Tk を模擬に置き換えた状態でだけ通過を確認し、実際の Tk �
 ### 実ページの確認（段6bi）
 
 この実装環境（クラウド実装セッション）は外部への直接接続ができないため、`fetch.fetch` による実ページの
-取得は行っていない。固定の試験ページ（`test_stage6bi.py` 33件）で、トラック（長さ・`%`・`fr`・`auto`・`repeat()`）・
+取得は行っていない。固定の試験ページ（`test_stage6bi.py` 35件）で、トラック（長さ・`%`・`fr`・`auto`・`repeat()`）・
 `gap`・自動配置と明示配置（行・列・`span`・`order`）・`justify`/`align` の各値・カスケードと `@supports`/
 `@container style()` の真偽・既存の配置（flex・float・`position`）との共存・非表示とリンク・拡大率100%・200%・
 アイテム数の上限を確認した。従来「grid は無視」と確かめていた `test_stage6at`・`test_stage6bb`・`test_stage6be`・

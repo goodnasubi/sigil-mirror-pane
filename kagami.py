@@ -4902,7 +4902,7 @@ class Document(PageParser):
         for r in range(row_count):
             tops[r] = cursor
             track = rows_spec[r] if r < len(rows_spec) else ("auto",)
-            for item in by_row.get(r, []):
+            for item in sorted(by_row.get(r, []), key=lambda it: it["cell"][1]):
                 _, col, _, cols = item["cell"]
                 cell_w = sum(widths_[col:col + cols]) + column_gap * (cols - 1)
                 frame = item["frame"]
