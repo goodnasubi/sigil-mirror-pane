@@ -1703,3 +1703,46 @@ Tk を模擬に置き換えた状態でだけ通過を確認し、実際の Tk �
 `test_stage6bd.py` 26件・`test_viewer.py` 14件）の通過を確認した。全量試験は CI に任せる。
 
 
+## 段6bf　行内要素へのクラス指定適用の不具合解消と残り行内要素の整備
+
+- 行内要素への CSS 適用の一貫化:
+  - `<i>`・`<b>` などの未登録行内要素で計算済みスタイルが親のスタイルで上書きされていた不具合を解消した。
+  - 既存の行内要素・今回追加した行内要素・未知のカスタム行内要素のいずれでも、クラス指定・id指定・
+    インライン指定・`!important`・CSS変数（`var()`）による文字まわりの指定（`color`・`font-weight`・
+    `font-style`・`text-decoration`・`background-color`・`font-size`・`font-family`・`opacity`・
+    行内余白／枠線等）が一貫して効く（`frameset`・`noframes` の非表示扱いは維持）。
+- 対象行内要素の一覧と扱い:
+  - 今回整備・追加したテキスト修飾系行内要素:
+    - `b`: 既定で太字（`font-weight: normal` 等で解除可能）。
+    - `i`・`dfn`: 既定で斜体（`font-style: normal` 等で解除可能）。
+    - `tt`: 既定で等幅（`code`・`samp` と一貫）。
+    - `strike`: 既定で打ち消し線（`del`・`s` と一貫、`text-decoration` 指定で上書き可能）。
+    - `acronym`: `title` 属性があれば本文の後に全角括弧で添え書き（`abbr` と一貫。検索・コピー・一覧には本文のみ）。
+    - `big`: `font-size` 未指定時に基準サイズの 5/4 倍で大きめ表示（上限 48px × 拡大率、`small` の 3/4 倍と対称）。
+    - `font`・`nobr`・`rb`・`rtc`: 通常の行内要素として表示し、CSS 指定を一貫して適用（`font` の非標準プレゼンテーション属性は解釈しない）。
+  - 既存対応の行内要素（すべてクラス・id・インライン・`!important`・`var()` が一貫して適用される）:
+    - `span`・`strong`・`em`: 標準字体の行内表示（段6a からの既存扱いを維持）。
+    - `a`: リンク（実線下線・リンク一覧・CSS による色や下線の上書きを維持）。
+    - `code`・`samp`（等幅）、`kbd`（等幅＋太字）、`var`（等幅＋斜体）、`cite`（斜体）、`mark`（黄色背景＋太字）。
+    - `small`（小さめ 3/4 倍）、`sub`・`sup`（小さめ＋下付き／上付き）。
+    - `del`・`s`（打ち消し線）、`ins`・`u`（点線下線）、`q`（`「…」`）、`abbr`・`time`（全角括弧の添え書き）。
+    - `ruby`・`rt`（`（…）`）・`rp`（非表示）・`bdi`・`bdo`・`data`・`meter`・`progress`、`br`・`wbr`、
+      フォーム系行内要素、メディア・埋め込み要素（代替テキスト等の既存扱いを維持し、取得・再生は対象外）。
+- カスケード・詳細度・出現順序・継承・`@media`・`@supports`・`@container`（`style()` を含む）内の指定と一貫する。
+  不正な値・未知の値は宣言だけを無視し、後続の規則・要素を壊さない。
+- 非表示（`display:none` / `visibility:hidden` / `hidden`）の要素は表示対象にせず、検索・コピー・
+  見出し一覧・リンク一覧の対象の一致を保つ。行内要素の `float`・`clear`・`position`・`z-index` は
+  引き続き無視し、段6be までの配置・表・リストの表示を壊さない。拡大率100%・200%の両方で追従する。
+- 上限（全体10秒、転送5回、本文64 KiB、配置2秒、メモリ128 MiB）と信頼境界は変えていない。
+
+### 実ページの確認（段6bf、agy）
+
+`fetch.fetch("https://example.com/")` で実ページを取得し、拡大率100%・200%（幅640px/1280px）で
+`kagami.layout` と `viewer.document_text` を実行して6行・高さ120/240・タイトル `Example Domain`・
+本文161文字が正常に配置されることを確認した。`python3 -B -m unittest -v test_stage6bf`（11件）および
+変更範囲の関連試験（`test_stage6aa`・`test_stage6ad`・`test_stage6aj`・`test_stage6ba`・
+`test_stage6bc`・`test_stage6bd`・`test_stage6be`・`test_stage6f`・`test_stage6t`・`test_stage6z`・
+`test_tables`・`test_viewer` 計149件）の通過を確認した。全量試験は CI に任せる。
+
+
+

@@ -160,8 +160,9 @@ ITEMS = ("dt", "dd")
 BODY_TAGS = ("details", "summary", "figure", "figcaption", "dl") + ITEMS
 SECTIONS = ("header", "footer", "main", "nav", "article", "section", "aside", "search", "hgroup")
 LISTS = ("ul", "ol", "menu")
-INLINE = ("small", "sub", "sup", "mark", "time", "abbr", "cite", "q",
-          "kbd", "samp", "var", "ins", "del", "s", "u")
+INLINE = ("small", "big", "sub", "sup", "mark", "time", "abbr", "acronym", "cite", "dfn", "q",
+          "kbd", "samp", "var", "tt", "ins", "del", "s", "strike", "u", "b", "i",
+          "font", "nobr", "rb", "rtc")
 INLINE += ("ruby", "rt", "rp", "bdi", "bdo", "data", "meter", "progress")
 FORM_INLINE = ("label", "input", "select", "option", "optgroup", "textarea", "button", "datalist", "output")
 MEDIA_VOID = ("embed", "source", "track", "area")
@@ -488,8 +489,8 @@ def valid_display(value):
 
 Rule = namedtuple("Rule", "style identifiers")
 Style = namedtuple("Style", "color size background displayed visible reduced script weight italic align decoration leading family boxes inline lang "
-                   "indent letter word transform opacity ink paper container definite",
-                   defaults=(None, None, 0, 0, "none", 1, "#000000", "#ffffff", 0, None))
+                   "indent letter word transform opacity ink paper container definite enlarged",
+                   defaults=(None, None, 0, 0, "none", 1, "#000000", "#ffffff", 0, None, False))
 DEFAULT_STYLE = Style("#000000", None, None, True, True, False, 0, None, None, "left", None, None, None, (), None)
 
 
@@ -2714,8 +2715,12 @@ class Stylesheet:
     def style(tag, attributes, parent, props, cq=None):
         if tag == "mark":
             props.setdefault("background-color", "#ffff00")
-        elif tag in ("code", "pre", "kbd", "samp", "var"):
+        elif tag in ("code", "pre", "kbd", "samp", "var", "tt"):
             props.setdefault("font-family", "monospace")
+        if tag == "b":
+            props.setdefault("font-weight", True)
+        elif tag in ("i", "dfn"):
+            props.setdefault("font-style", True)
         if isinstance(props.get("font-size"), Relative):
             props["font-size"] = round(max(8, min(48, relative_px(props["font-size"], parent.size or 16, cq))))
         for key in ("letter-spacing", "word-spacing"):
@@ -2723,7 +2728,14 @@ class Stylesheet:
                 props[key] = max(-1638400, min(1638400, relative_px(props[key], 16, cq)))
         if isinstance(props.get("line-height"), Relative):
             props["line-height"] = props["line-height"]._replace(cq=cq)
-        reduced = "font-size" not in props and (parent.reduced or tag in ("small", "sub", "sup"))
+        if "font-size" in props:
+            reduced = enlarged = False
+        elif tag in ("small", "sub", "sup"):
+            reduced, enlarged = True, False
+        elif tag == "big":
+            reduced, enlarged = False, True
+        else:
+            reduced, enlarged = parent.reduced, parent.enlarged
         script = -1 if tag == "sup" else 1 if tag == "sub" else parent.script
         display = props.get("display", "none" if "hidden" in attributes else "inline")
         # 透明なセルには親の背景が透ける。背景自体は継承しない。
@@ -2812,7 +2824,7 @@ class Stylesheet:
                      attributes.get("lang", parent.lang), indent,
                      props.get("letter-spacing", parent.letter),
                      props.get("word-spacing", parent.word),
-                     props.get("text-transform", parent.transform), opacity, ink, paper, container, definite)
+                     props.get("text-transform", parent.transform), opacity, ink, paper, container, definite, enlarged)
 
 
 class Disclosure:
@@ -3165,7 +3177,7 @@ class Document(PageParser):
             if tag in ("html", "body"):
                 # 文字の継承と表示判定を保ち、ルート自身の背景や枠は描かない。
                 style = style._replace(background=parent.background, paper=parent.paper, inline=parent.inline)
-            elif tag not in TAGS:
+            elif tag in ("frameset", "noframes"):
                 style = parent._replace(displayed=style.displayed, visible=style.visible)
             if style.displayed and (identifier := attributes.get("id")):
                 if identifier not in self.seen_ids:
@@ -3182,8 +3194,8 @@ class Document(PageParser):
             pre = tag in ("pre", "textarea") or bool(self.stack and self.stack[-1][2])
             self.positions.setdefault(tag, []).append(len(self.stack))
             self.stack.append((tag, style, pre))
-            if tag in ("abbr", "time"):
-                key = "title" if tag == "abbr" else "datetime"
+            if tag in ("abbr", "acronym", "time"):
+                key = "datetime" if tag == "time" else "title"
                 value = " ".join((attributes.get(key) or "").split())
                 self.notes.append((value, len(self.time_text)))
             if tag == "br":
@@ -3473,10 +3485,10 @@ class Document(PageParser):
         elif self.stack[-1][0] == "rt":
             self.add_text("）")
         tag, style, _ = self.stack[-1]
-        if tag in ("abbr", "time"):
+        if tag in ("abbr", "acronym", "time"):
             value, start = self.notes.pop()
             if value and style.displayed and style.visible:
-                if tag == "abbr" or not self.same_time(start, value):
+                if tag != "time" or not self.same_time(start, value):
                     self.add_text(f"（{value}）", note=True)
         if self.clear_starts and (start := self.clear_starts.pop(len(self.stack) - 1, None)) is not None:
             # 段6bc: 子ブロックを持たなかった clear 要素だけ、後続の配置に効く印を置く。
@@ -3639,9 +3651,9 @@ class Document(PageParser):
         if italic is None:
             italic = bool(pos["cite"] or pos["var"] or pos["figcaption"])
         lines = style.decoration
-        strike = bool(pos["del"] or pos["s"]) if lines is None else "line-through" in lines
+        strike = bool(pos["del"] or pos["s"] or pos["strike"]) if lines is None else "line-through" in lines
         underline = bool(pos["ins"] or pos["u"]) if lines is None else "underline" in lines
-        fixed = bool(pos["code"] or pos["pre"] or pos["samp"] or pos["kbd"])
+        fixed = bool(pos["code"] or pos["pre"] or pos["samp"] or pos["kbd"] or pos["tt"])
         code = fixed or bool(pos["var"])
         # コードの等幅書体は文字ごとの code で描画し、本文との境界で行を分けない。
         family = None if code and style.family == "monospace" else style.family
@@ -3681,6 +3693,8 @@ class Document(PageParser):
             size = px * self.zoom // 100 if px else default
             if style.reduced:
                 size = max(8 * self.zoom // 100, size * 3 // 4)
+            elif style.enlarged:
+                size = min(48 * self.zoom // 100, size * 5 // 4)
             shift = style.script * (size // 3)
             if effects.note:
                 # 添え書きは本文の空白圧縮やリンク範囲に影響させない。
