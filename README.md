@@ -1800,7 +1800,7 @@ Tk を模擬に置き換えた状態でだけ通過を確認し、実際の Tk �
     `column-reverse` はアイテムの並びを逆にする）。
   - `flex-wrap`: `nowrap`・`wrap`（`wrap-reverse` は不正値として宣言ごと無視）。
   - `gap`・`row-gap`・`column-gap`: 長さ（`px`・`em`・`rem`・`%`・`calc()`）、`normal`。負の値・`auto` は無視。
-    `gap` は1〜2語の短縮形。
+    `gap` は1〜2語の短縮形。`calc()` で負になる値も同じく無視する（`@supports` も偽。`flex-basis` も同様）。
   - `justify-content`: `flex-start`・`start`・`left`・`normal`・`flex-end`・`end`・`right`・`center`・
     `space-between`・`space-around`・`space-evenly`。
   - `align-items`: `stretch`・`normal`・`flex-start`・`start`・`self-start`・`flex-end`・`end`・
@@ -1809,7 +1809,21 @@ Tk を模擬に置き換えた状態でだけ通過を確認し、実際の Tk �
   同順位は元の順）、`flex-grow`・`flex-shrink`（0以上の数）、`flex-basis`（長さ・`auto`）、
   `flex` 短縮形（`none`・`auto`・`initial`・数1つ（`flex: 1` は `1 1 0%`）・基準寸法を含む組）。
   主軸の寸法は `width`・`min-width`・`max-width` と `margin`・`padding` を反映する。縮小は
-  最小内容幅（最長の語）を下限とし、`flex-shrink: 0` では溢れてもそのまま置く。
+  最小内容幅（最長の語、`min-width` 指定があればそれ）を下限とし、`flex-shrink: 0` では溢れてもそのまま置く。
+  余りの配分は `flex-grow` の比で、`max-width` に達したアイテムは固定して残りを再配分し、`min-width` を下回らない。
+  `flex-grow`・`flex-shrink` の合計が 1 未満のときは、余り（不足）のその割合だけ配分する。
+- 物理方向と主軸: `justify-content: left` / `right` は物理方向で、`row-reverse` では主軸の終端・始端に読み替える
+  （列方向では始端）。`column-reverse` の始端は下で、既定の `flex-start` は下詰め、`flex-end` は上詰めになる。
+  行方向で `height` が確定している1行のコンテナでは、その高さを行の高さとして `align-items` を適用する
+  （`align-self`・`stretch` も同じ）。`stretch` は `height` が `auto` のアイテムだけに効く。
+  入れ子の行方向 flex コンテナは、直接の子の自然幅の合計（`gap` を含む）を自分の自然幅とする。
+- 方向ごとの範囲: 列方向では `flex-basis` を高さの下限、`flex-grow` を `height` が確定しているときの余りの
+  配分として扱い、幅は `align-items` に従う（`flex-basis` は幅に使わない）。列方向の `flex-wrap: wrap`（列の折り返し）と
+  `flex-shrink`（高さの縮小）は行わず、1列に積む。`@supports` / `@container style()` の真偽はプロパティと値の
+  単位で判定し、方向との組み合わせまでは見ない。`margin: auto` による余りの吸収は未対応。
+- `nowrap` の扱い: `flex-shrink` と最小内容幅の下限まで縮めて1行に置く。明示幅などで下限まで縮めても
+  収まらないが `flex-shrink: 0` のときは溢れたまま置く。最小内容幅（長い語）の合計が幅を超えるときだけ、
+  溢れさせず収まる分ずつ行を分ける近似をとる（仕様の「溢れる」とは異なる）。
 - 配置の扱い: 浮動（`float`）と `clear` はアイテムでは無視する。`position: absolute` / `fixed` の子は
   アイテムにせず、コンテナの内容領域を基準に従来どおり置く。`relative` / `sticky` はアイテム内で効く。
   `display:none`・`hidden` のアイテムは配置せず、`visibility:hidden` は場所だけ残す。
@@ -1833,7 +1847,7 @@ Tk を模擬に置き換えた状態でだけ通過を確認し、実際の Tk �
 ### 実ページの確認（段6bh）
 
 この実装環境（クラウド実装セッション）は外部への直接接続ができないため、`fetch.fetch` による実ページの
-取得は行っていない。固定の試験ページ（`test_stage6bh.py` 34件）で、方向・折り返し・間隔・主軸／交差軸の
+取得は行っていない。固定の試験ページ（`test_stage6bh.py` 41件、レビュー指摘6件の再現と修正を含む）で、方向・折り返し・間隔・主軸／交差軸の
 配置・伸縮・カスケードと `@supports`/`@container style()` の真偽・既存の配置との共存・拡大率100%・200%を確認した。
 従来「flex は無視」と確かめていた `test_stage6at`・`test_stage6bb`・`test_stage6be` の期待値は本段に合わせて更新した。
 関連試験（`test_stage6t`・`test_stage6bc`・`test_stage6bd`・`test_stage6bf`・`test_stage6bg`・`test_viewer`）も実行した。

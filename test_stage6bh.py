@@ -328,5 +328,75 @@ class PositionedCombinationTests(unittest.TestCase):
         self.assertEqual(got[-1][0], "x")
 
 
-if __name__ == "__main__":
-    unittest.main()
+class ReviewFixTests(unittest.TestCase):
+    """PR #142 のレビュー指摘（6件）の固定試験。"""
+
+    def test_negative_calc_gap_and_basis_are_ignored(self):
+        self.assertEqual(xs(flex("gap:calc(0px - 100px)")), xs(flex("")))
+        wide = "".join(f'<div style="width:200px">{c}</div>' for c in "AB")
+        got = spots(flex("flex-wrap:wrap;row-gap:calc(0px - 100px)", wide) + "<p>x</p>")
+        self.assertEqual(got, spots(flex("flex-wrap:wrap", wide) + "<p>x</p>"))
+        self.assertFalse(supports_matches("(gap: calc(0px - 5px))"))
+        self.assertFalse(supports_matches("(flex-basis: calc(0px - 5px))"))
+
+    def test_left_right_are_physical_and_column_reverse_starts_at_bottom(self):
+        two = "<div>A</div><div>B</div>"
+        got = lambda style: dict((t, x) for t, x, _, _ in spots(flex(style, two)))
+        self.assertEqual(got("flex-direction:row-reverse;justify-content:left"), {"A": 16, "B": 0})
+        self.assertEqual(got("flex-direction:row-reverse;justify-content:right"), {"A": 304, "B": 288})
+        self.assertEqual(got("justify-content:left"), {"A": 0, "B": 16})
+        self.assertEqual(got("justify-content:right"), {"A": 288, "B": 304})
+        top = lambda style: [(t, y + dy) for t, _, y, dy in spots(flex(style, two))]
+        self.assertEqual(top("flex-direction:column;height:100px;justify-content:right"), [("A", 0), ("B", 20)])
+        self.assertEqual(top("flex-direction:column-reverse;height:100px"), [("B", 60), ("A", 80)])
+        self.assertEqual(top("flex-direction:column-reverse;height:100px;justify-content:flex-end"),
+                         [("B", 0), ("A", 20)])
+
+    def test_column_basis_grow_and_wrap_scope(self):
+        got = spots(flex("flex-direction:column;align-items:center",
+                         '<div style="flex-basis:100px">A</div><div>B</div>'))
+        self.assertEqual([(t, x, y + dy) for t, x, y, dy in got], [("A", 152, 0), ("B", 152, 100)])
+        got = spots(flex("flex-direction:column;height:100px",
+                         '<div style="flex-grow:1">A</div><div>B</div>'))
+        self.assertEqual([(t, y + dy) for t, _, y, dy in got], [("A", 0), ("B", 80)])
+        # 列方向の flex-wrap は折り返さず 1 列に積む（README に未対応と明記）。
+        got = spots(flex("flex-direction:column;flex-wrap:wrap;height:40px", ITEMS))
+        self.assertEqual([x for _, x, _, _ in got], [0, 0, 0])
+
+    def test_row_cross_axis_uses_container_height(self):
+        got = spots(flex("height:100px;align-items:center;justify-content:center", "<div>A</div>"))
+        self.assertEqual([(t, x, y + dy) for t, x, y, dy in got], [("A", 152, 40)])
+        got = spots(flex("height:100px;align-items:flex-end", "<div>A</div>"))
+        self.assertEqual([y + dy for _, _, y, dy in got], [80])
+        rows = render(flex("align-items:stretch",
+                           '<div style="height:20px;background-color:#ff0000">A</div>'
+                           '<div>B<br>B<br>B</div>'))
+        self.assertEqual(rows[0]["fills"], [[0, 0, 16, 20, "#ff0000"]])
+
+    def test_grow_redistributes_after_max_and_keeps_min_and_fractions(self):
+        got = xs(flex("", '<div style="flex-grow:1;max-width:20px">A</div>'
+                          '<div style="flex-grow:1">B</div><div>C</div>'))
+        self.assertEqual(got, [0, 20, 304])
+        got = xs(flex("", '<div style="width:100px">A</div>'
+                          '<div style="width:10px;min-width:100px;max-width:20px;flex-grow:1">B</div>'
+                          '<div>C</div>'))
+        self.assertEqual(got, [0, 100, 200])
+        got = xs(flex("", '<div>A</div><div style="flex-grow:.5">B</div><div>C</div>'))
+        self.assertEqual(got, [0, 16, 168])
+        got = xs(flex("", '<div style="width:200px;flex-shrink:.5">A</div>'
+                          '<div style="width:200px;flex-shrink:.5">B</div>'))
+        self.assertEqual(got, [0, 160])
+
+    def test_nested_row_flex_has_natural_width(self):
+        inner = ('<div style="display:flex"><div style="width:100px">A</div>'
+                 '<div style="width:100px">B</div></div><div>C</div>')
+        self.assertEqual(spots(flex("", inner)), [("A", 0, 0, 0), ("B", 100, 0, 0), ("C", 200, 0, 0)])
+
+    def test_nowrap_overflows_but_wraps_when_min_content_cannot_fit(self):
+        # flex-shrink:0 で明示幅なら nowrap のまま溢れる。
+        wide = "".join(f'<div style="width:200px;flex-shrink:0">{c}</div>' for c in "AB")
+        self.assertEqual([(t, x, y) for t, x, y, _ in spots(flex("", wide))], [("A", 0, 0), ("B", 200, 0)])
+        # 最小内容幅（長い語）の合計が幅を超えるときは、溢れさせず行を分ける近似をとる。
+        words = "".join(f"<div>{'W' * 15}</div>" for _ in range(2))
+        got = spots(flex("", words))
+        self.assertEqual(sorted({y for _, _, y, _ in got}), [0, 20])
