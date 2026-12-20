@@ -739,7 +739,7 @@ def box_declaration(result, match, words):
 Edge = namedtuple("Edge", "margin padding width style color auto", defaults=(False,))
 
 
-def box_edges(props, color, parent, opacity, cq=None):
+def box_edges(props, color, parent, opacity, cq=None, block_auto=False):
     if not any(isinstance(key, tuple) for key in props):
         return None
     edges = []
@@ -759,8 +759,10 @@ def box_edges(props, color, parent, opacity, cq=None):
             margin = margin._replace(cq=cq)
         if isinstance(padding, Relative):
             padding = padding._replace(cq=cq)
-        # 段6bm: margin:auto は flex アイテムの辺だけが余りを吸収する。それ以外では 0 のまま（従来どおり）。
-        auto = bool(props.get(("auto", side), False)) and parent.flexc == "flex"
+        # 段6bm/6bo: margin:auto は flex アイテムの辺と、通常の流れのブロック（block_auto）の左右だけが余りを吸収する。
+        # それ以外では 0 のまま（従来どおり）。
+        auto = bool(props.get(("auto", side), False)) and (
+            parent.flexc == "flex" or (block_auto and not parent.flexc and side in ("left", "right")))
         edges.append(Edge(margin, padding, width, style, ink, auto))
     return tuple(edges) if any(e.margin or e.padding or e.width or e.auto for e in edges) else None
 
@@ -1089,6 +1091,8 @@ GridBox = namedtuple("GridBox",
                      defaults=(("row", False), (), (), False))
 GridItem = namedtuple("GridItem", "order align justify col_start col_end row_start row_end")
 InlineGrid = namedtuple("InlineGrid", "frame index blocks style")
+# 段6bo: display:inline-block の枠の印（flex の位置に置く）。中身は通常の流れ（ブロックの並び）で、行内の 1 つの箱になる。
+BlockBox = namedtuple("BlockBox", "inline")
 MAX_GRID_TRACKS = 32
 MAX_GRID_ITEMS = 64
 MAX_GRID_LINE = 65
@@ -2659,7 +2663,7 @@ SUPPORTS_TERM = re.compile(r"([\w-]*)\(")
 SUPPORTS_OPERATOR = re.compile(r"\s+(and|or)\s+", re.I | re.ASCII)
 SUPPORTS_DECL = re.compile(rf"({IDENT})\s*:\s*")
 SUPPORTED_DISPLAYS = frozenset(("none", "block", "inline", "flex", "grid", "inline-grid", "block grid", "inline grid",
-                                "inline-flex", "inline flex"))
+                                "inline-flex", "inline flex", "inline-block", "inline flow-root"))
 
 
 def supports_declaration(name, value):
@@ -3741,7 +3745,7 @@ class Stylesheet:
         paper = background or parent.paper
         if background:
             background = composite(background, parent.paper, parent.background, opacity)
-        edges = box_edges(props, color, parent, opacity, cq)
+        edges = box_edges(props, color, parent, opacity, cq, tag in BLOCKS and tag not in TABLE_TAGS)
         if edges and not visible:
             # 子が visible に戻っても、親の枠は幅だけを残す。
             edges = tuple(edge._replace(color="transparent") for edge in edges)
@@ -3753,12 +3757,17 @@ class Stylesheet:
                           and disp_val in ("inline-grid", "inline grid"))
         is_inline_flex = (visible and tag not in ("html", "body") and tag not in TABLE_TAGS
                           and disp_val in ("inline-flex", "inline flex"))
-        is_inline_box = is_inline_grid or is_inline_flex
+        is_inline_block = (visible and tag not in ("html", "body") and tag not in TABLE_TAGS
+                           and disp_val in ("inline-block", "inline flow-root"))
+        is_inline_box = is_inline_grid or is_inline_flex or is_inline_block
         is_grid_child = parent.flexc == "grid" and tag not in ("html", "body") and tag not in TABLE_TAGS
         if tag in BLOCKS or tag in ("html", "body") or is_inline_box or is_grid_child:
             container = len(boxes)
             if tag in ("html", "body"):
-                edges = None
+                # 余白・枠は従来どおり無視する。body の左右の margin:auto（中央寄せ）の印だけ残す（段6bo）。
+                autos = {side: bool(props.get(("auto", side), False)) for side in ("left", "right")}
+                edges = (tuple(Edge(0, 0, 0, "none", "transparent", autos.get(side, False)) for side in SIDES)
+                         if tag == "body" and not parent.flexc and any(autos.values()) else None)
             if isinstance(props.get("text-indent"), Relative):
                 indent = props["text-indent"]._replace(cq=cq)
             else:
@@ -3822,6 +3831,9 @@ class Stylesheet:
                                    props.get("grid-auto-flow", ("row", False)),
                                    props.get("grid-auto-columns", ()), props.get("grid-auto-rows", ()),
                                    inline_box)
+                if is_inline_block and not parent.flexc and position not in ("absolute", "fixed") and not floating:
+                    # 段6bo: 行内の箱。flex・grid の子、浮動、絶対・固定配置では（CSS と同じく）ブロック化して通常のブロックとして置く。
+                    flex = BlockBox(True)
                 if parent.flexc == "grid" and position not in ("absolute", "fixed"):
                     item = GridItem(props.get("order", 0), props.get("align-self"), props.get("justify-self"),
                                     props.get("grid-column-start"), props.get("grid-column-end"),
@@ -3845,7 +3857,8 @@ class Stylesheet:
                 frame_bg = background if (sized or out_of_flow or is_inline_box) else None
                 boxes += (Frame(edges or EMPTY_EDGES, limits, heights, clip, frame_bg,
                                 floating, clear, offset, position, z_index, flex, item),)
-                flexc = False if flex is None else "grid" if isinstance(flex, GridBox) else "flex"
+                flexc = (False if flex is None or isinstance(flex, BlockBox)
+                         else "grid" if isinstance(flex, GridBox) else "flex")
         elif edges:
             inline = edges
         return Style(color, props.get("font-size", parent.size),
@@ -4244,7 +4257,7 @@ class Document(PageParser):
                 self.pop_element()
                 return
             is_inline_grid = (style.displayed and style.boxes
-                              and isinstance(style.boxes[-1].flex, (GridBox, FlexBox))
+                              and isinstance(style.boxes[-1].flex, (GridBox, FlexBox, BlockBox))
                               and style.boxes[-1].flex.inline
                               and len(style.boxes) > len(parent.boxes))
             if is_inline_grid:
@@ -4602,7 +4615,9 @@ class Document(PageParser):
             self.tables.pop()
         if ig_done is not None:
             _, ig_frame, ig_index, ig_blocks, _, ig_style, ig_ids = ig_done
-            if ig_blocks and ig_style.displayed:
+            sized_box = (isinstance(ig_frame.flex, BlockBox) and ig_frame.edges is not EMPTY_EDGES
+                         or any(v is not None for v in ig_frame.widths[:1] + ig_frame.heights[:1]))
+            if (ig_blocks or (isinstance(ig_frame.flex, BlockBox) and sized_box)) and ig_style.displayed:
                 if ig_ids:
                     self.pending_ids.extend((len(self.stack), i) for i in ig_ids)
                 self.add_text(InlineGrid(ig_frame, ig_index, ig_blocks, ig_style))
@@ -5282,6 +5297,12 @@ class Document(PageParser):
                                      pixels(maximum, width, scale, width))
                         content = max(1, pixels(minimum, width, scale), target)
                         box.width = min(width, content + sides)
+                        if not floating and (frame.edges[1].auto or frame.edges[3].auto):
+                            # 段6bo: 左右の margin:auto が余り（外寸の幅との差）を吸収する。両側は半分ずつ（中央寄せ）、
+                            # 左だけなら右寄せ、右だけなら左のまま。余りがない・負のときは 0。
+                            spare = width - box.width
+                            if spare > 0:
+                                x += spare if not frame.edges[1].auto else spare // 2 if frame.edges[3].auto else 0
                         if floating:
                             # 先に置いた浮動要素より上には置かない。重ならない位置に置き、
                             # 収まらなければ下へ回る。
@@ -6702,6 +6723,9 @@ class Document(PageParser):
         avail = max(1, max_width - sides)
         if preferred is not None:
             content = pixels(preferred, max_width, scale)
+        elif isinstance(spec, BlockBox):
+            # 段6bo: 収縮幅（shrink-to-fit）。中身の自然な幅（min-content なら最小幅）で、利用できる幅を上限にする。
+            content = self.inline_block_content(ig, avail, minimum)
         elif isinstance(spec, FlexBox):
             content = self.inline_flex_content(ig, avail, minimum)
         else:
@@ -6791,6 +6815,15 @@ class Document(PageParser):
         content = max(1, pixels(lo_w, max_width, scale), target)
         return min(max_width, content + sides)
 
+    def inline_block_blocks(self, ig):
+        # inline-block の中身を、箱自身を最初の枠とする独立した配置領域へ移す（flex アイテムの中身と同じ仕組み）。
+        neutral = Frame(EMPTY_EDGES, (None, None, None), (None, None, None), False, None)
+        return neutral, [self.rebase_entry(e, ig.index + 1, neutral, False) for e in ig.blocks]
+
+    def inline_block_content(self, ig, avail, minimum=False):
+        neutral, rebased = self.inline_block_blocks(ig)
+        return min(avail, max(1, self.natural_width(rebased, 0, 0, neutral, minimum)))
+
     def inline_flex_content(self, ig, avail, minimum=False):
         # 段6bm: display:inline-flex の内容幅。行方向は直接の子の幅（flex-basis・width・内容幅）の合計と gap、
         # 折り返す（wrap / wrap-reverse）ときの最小幅と列方向は最大の子の幅。収縮した結果は avail 以下に収める。
@@ -6835,9 +6868,14 @@ class Document(PageParser):
         inner_y = gy + box.inset[0]
         tmp_out = []
         # 絶対配置・sticky の個数と abs_id は、呼び出し元の配置領域と共有する（上限の迂回と番号の重複を防ぐ）。
-        lay = self.place_flex if isinstance(frame.flex, FlexBox) else self.place_grid
-        bottom = lay(frame, ig.blocks, ig.index, inner_x, inner_w, inner_y, tmp_out, bold,
-                     budget if budget is not None else [0, 0])
+        if isinstance(frame.flex, BlockBox):
+            neutral, rebased = self.inline_block_blocks(ig)
+            bottom = self.place(rebased, inner_x, inner_w, inner_y, tmp_out, bold,
+                                budget=budget if budget is not None else [0, 0])
+        else:
+            lay = self.place_flex if isinstance(frame.flex, FlexBox) else self.place_grid
+            bottom = lay(frame, ig.blocks, ig.index, inner_x, inner_w, inner_y, tmp_out, bold,
+                         budget if budget is not None else [0, 0])
         content_h = max(0, bottom - inner_y)
         definite, low_h, high_h = frame.heights
         if definite is not None:

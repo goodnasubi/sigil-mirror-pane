@@ -203,8 +203,7 @@ class MarginAutoTests(unittest.TestCase):
         self.assertEqual(flex("", '<div>A</div><div style="margin:auto auto auto auto auto">B</div><div>C</div>'), plain)
 
     def test_outside_flex_items_auto_margin_stays_zero(self):
-        # flex アイテム以外では今までどおり余りを吸収しない（ブロックの左右中央寄せは未対応）。
-        self.assertEqual(spots('<div style="margin:0 auto;width:100px">A</div><p>x</p>'), [("A", 0, 0), ("x", 0, 20)])
+        # flex アイテム以外の grid アイテムは余りを吸収しない（通常のブロックの左右中央寄せは段6bo で対応）。
         self.assertEqual(spots('<div style="display:grid"><div style="margin-left:auto">A</div></div>'), [("A", 0, 0)])
 
 
@@ -252,18 +251,18 @@ class SupportsAndContainerTests(unittest.TestCase):
     def test_supports(self):
         for cond, expected in [
             ("(display: inline-flex)", True), ("(display: inline flex)", True),
-            ("(display: inline-block)", False),
+            ("(display: inline-table)", False),
             ("(align-content: center)", True), ("(align-content: space-evenly)", True),
             ("(align-content: bogus)", False), ("(align-content: left)", False),
             ("(flex-wrap: wrap-reverse)", True), ("(flex-wrap: wrap-bogus)", False),
             ("(margin: auto)", True), ("(margin-left: auto)", True), ("(margin: 1px auto 2px)", True),
             ("(margin: auto bogus)", False), ("(margin: auto auto auto auto auto)", False),
-            ("not (display: inline-flex)", False), ("not (display: inline-block)", True),
+            ("not (display: inline-flex)", False), ("not (display: inline-table)", True),
         ]:
             with self.subTest(cond=cond):
                 self.assertIs(supports_matches(cond), expected)
         css = ('<style>@supports (display: inline-flex) and (flex-wrap: wrap-reverse){.s{display:flex;flex-wrap:wrap-reverse}}'
-               '@supports (display: inline-block){.t{display:flex;gap:8px}}</style>')
+               '@supports (display: inline-table){.t{display:flex;gap:8px}}</style>')
         self.assertEqual(spots(css + f'<div class="s">{WIDE}</div>'), [("C", 0, 0), ("A", 0, 20), ("B", 150, 20)])
         self.assertEqual(spots(css + f'<div class="t">{ABC}</div>'), [("A", 0, 0), ("B", 0, 20), ("C", 0, 40)])
 
