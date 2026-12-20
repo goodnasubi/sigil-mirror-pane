@@ -1064,6 +1064,84 @@ FLEX_DEFAULTS = {"flex-direction": "row", "flex-wrap": "nowrap", "justify-conten
                  "flex-shrink": 1.0, "flex-basis": None, "row-gap": (0.0, False), "column-gap": (0.0, False)}
 FlexBox = namedtuple("FlexBox", "direction wrap row_gap column_gap justify align")
 FlexItem = namedtuple("FlexItem", "order grow shrink basis align")
+# 段6bi: display:grid の限定対応。トラックは ("len", px)・("pct", %)・("fr", 数)・("auto",)。
+GridBox = namedtuple("GridBox", "columns rows row_gap column_gap justify align")
+GridItem = namedtuple("GridItem", "order align justify column row")
+MAX_GRID_TRACKS = 32
+MAX_GRID_ITEMS = 64
+MAX_GRID_LINE = 65
+GRID_JUSTIFY = {"stretch": "stretch", "normal": "stretch", "flex-start": "start", "start": "start",
+                "self-start": "start", "left": "start", "baseline": "start", "flex-end": "end",
+                "end": "end", "self-end": "end", "right": "end", "center": "center"}
+GRID_DEFAULTS = {"grid-template-columns": (), "grid-template-rows": (), "justify-items": "stretch",
+                 "justify-self": None, "grid-column": (None, 1), "grid-row": (None, 1)}
+FLEX_DEFAULTS.update(GRID_DEFAULTS)
+TRACK_WORD = re.compile(r"([0-9]*\.[0-9]+|[0-9]+)(px|em|rem|%|fr)?")
+
+
+def grid_track(word):
+    if word == "auto":
+        return ("auto",)
+    match = TRACK_WORD.fullmatch(word)
+    if not match or (not match[2] and float(match[1])):
+        return None
+    number, unit = min(1638400.0, float(match[1])), match[2]
+    if unit in ("em", "rem"):
+        number *= 16
+    return ("fr" if unit == "fr" else "pct" if unit == "%" else "len", number)
+
+
+def grid_tracks(value):
+    # none | <トラック>+ 。トラックは長さ・%・fr・auto と repeat(<回数>, <トラック>+)。
+    # 値の組み合わせが解釈できない・トラックが MAX_GRID_TRACKS を超えるときは None（宣言を無視）。
+    if value == "none":
+        return ()
+    tokens = re.findall(r"repeat\([^()]*\)|[^\s()]+", value)
+    if not tokens or "".join(tokens).replace(" ", "") != re.sub(r"\s+", "", value):
+        return None
+    tracks = []
+    for token in tokens:
+        if token.startswith("repeat("):
+            match = re.fullmatch(r"repeat\(\s*([0-9]{1,3})\s*,\s*([^()]*)\)", token)
+            if not match or not 1 <= int(match[1]) <= MAX_GRID_TRACKS or not match[2].split():
+                return None
+            inner = [grid_track(word) for word in match[2].split()]
+            if None in inner:
+                return None
+            tracks.extend(inner * int(match[1]))
+        else:
+            track = grid_track(token)
+            if track is None:
+                return None
+            tracks.append(track)
+        if len(tracks) > MAX_GRID_TRACKS:
+            return None
+    return tuple(tracks)
+
+
+def grid_line(value):
+    # auto | <行番号> | span <数> | <行番号> / <行番号> | <行番号> / span <数>。(開始行 または None, 長さ)。
+    def number(text):
+        return int(text) if re.fullmatch(r"[1-9][0-9]{0,2}", text) and int(text) <= MAX_GRID_LINE else None
+
+    def span(text):
+        match = re.fullmatch(r"span\s+([1-9][0-9]?)", text)
+        return int(match[1]) if match else None
+
+    parts = [part.strip() for part in value.split("/")]
+    if len(parts) == 1:
+        if parts[0] == "auto":
+            return (None, 1)
+        if (start := number(parts[0])) is not None:
+            return (start, 1)
+        if (length := span(parts[0])) is not None:
+            return (None, length)
+    elif len(parts) == 2 and (start := number(parts[0])) is not None:
+        if (end := number(parts[1])) is not None and end > start:
+            return (start, end - start)
+        if (length := span(parts[1])) is not None:
+            return (start, length)
+    return None
 FLOATS = ("left", "right", "none")
 CLEARS = ("left", "right", "both", "none")
 POSITIONS = ("static", "relative", "absolute", "fixed", "sticky")
@@ -1262,6 +1340,16 @@ def parse_value(name, value):
         result[name] = FLEX_ALIGN[value]
     elif name == "align-self" and (value == "auto" or value in FLEX_ALIGN):
         result[name] = None if value == "auto" else FLEX_ALIGN[value]
+    elif name in ("grid-template-columns", "grid-template-rows"):
+        if (tracks := grid_tracks(value)) is not None:
+            result[name] = tracks
+    elif name in ("grid-column", "grid-row"):
+        if (line := grid_line(value)) is not None:
+            result[name] = line
+    elif name == "justify-items" and value in GRID_JUSTIFY:
+        result[name] = GRID_JUSTIFY[value]
+    elif name == "justify-self" and (value == "auto" or value in GRID_JUSTIFY):
+        result[name] = None if value == "auto" else GRID_JUSTIFY[value]
     elif name == "order" and re.fullmatch(r"[+-]?[0-9]+", value):
         result[name] = max(-2147483648, min(2147483647, int(value)))
     elif name in ("flex-grow", "flex-shrink"):
@@ -1756,6 +1844,7 @@ letter-spacing word-spacing text-align text-decoration line-height font-size
 color background-color font-family container-type container-name container
 float clear position z-index
 flex-direction flex-wrap justify-content align-items align-self order flex-grow flex-shrink gap flex
+grid-template-columns grid-template-rows grid-column grid-row justify-items justify-self
 """.split())
 SUPPORTS_TERM = re.compile(r"([\w-]*)\(")
 SUPPORTS_OPERATOR = re.compile(r"\s+(and|or)\s+", re.I | re.ASCII)
@@ -1787,8 +1876,8 @@ def supports_declaration(name, value):
             return False
         parts = variable_parts(value)
         value = "".join("var(--x)" if isinstance(p, tuple) else p for p in parts)
-    # display の受理だけでは flex・grid 等の配置には対応していない。
-    if name == "display" and value not in ("none", "block", "inline", "flex"):
+    # display の受理だけでは inline-flex・inline-grid 等の配置には対応していない。
+    if name == "display" and value not in ("none", "block", "inline", "flex", "grid"):
         return False
     return bool(parse_value(name, value))
 
@@ -1931,7 +2020,7 @@ def style_feature(source):
                 return UNKNOWN
             return ("style_prop", name, freeze_parts(parts), True)
         return UNKNOWN
-    if name == "display" and val_lower not in ("none", "block", "inline", "flex"):
+    if name == "display" and val_lower not in ("none", "block", "inline", "flex", "grid"):
         return UNKNOWN
     parsed = parse_value(name, value)
     if not parsed:
@@ -2894,7 +2983,14 @@ class Stylesheet:
                         flex = FlexBox(props.get("flex-direction", "row"), props.get("flex-wrap", "nowrap"),
                                        flex_length("row-gap"), flex_length("column-gap"),
                                        props.get("justify-content", "start"), props.get("align-items", "stretch"))
-                    if parent.flexc and position not in ("absolute", "fixed"):
+                    if visible and props.get("display") in ("grid", "block grid"):
+                        flex = GridBox(props.get("grid-template-columns", ()), props.get("grid-template-rows", ()),
+                                       flex_length("row-gap"), flex_length("column-gap"),
+                                       props.get("justify-items", "stretch"), props.get("align-items", "stretch"))
+                    if parent.flexc == "grid" and position not in ("absolute", "fixed"):
+                        item = GridItem(props.get("order", 0), props.get("align-self"), props.get("justify-self"),
+                                        props.get("grid-column", (None, 1)), props.get("grid-row", (None, 1)))
+                    elif parent.flexc and position not in ("absolute", "fixed"):
                         basis = props.get("flex-basis")
                         item = FlexItem(props.get("order", 0), props.get("flex-grow", 0.0),
                                         props.get("flex-shrink", 1.0),
@@ -2913,7 +3009,7 @@ class Stylesheet:
                 frame_bg = background if (sized or out_of_flow) else None
                 boxes += (Frame(edges or EMPTY_EDGES, limits, heights, clip, frame_bg,
                                 floating, clear, offset, position, z_index, flex, item),)
-                flexc = flex is not None
+                flexc = False if flex is None else "grid" if isinstance(flex, GridBox) else "flex"
         elif edges:
             inline = edges
         return Style(color, props.get("font-size", parent.size),
@@ -4325,8 +4421,9 @@ class Document(PageParser):
                     y, x, width = band(y, x, width, unit)
                 top = y
                 budget = [abs_count, sticky_count]
-                y = self.place_flex(style.boxes[flex_index], blocks[position:end], flex_index, x, width, y, cur_out, bold,
-                                    budget)
+                lay = self.place_grid if isinstance(style.boxes[flex_index].flex, GridBox) else self.place_flex
+                y = lay(style.boxes[flex_index], blocks[position:end], flex_index, x, width, y, cur_out, bold,
+                        budget)
                 abs_count, sticky_count = budget
                 previous = blocks[end - 1][3]
                 continue
@@ -4438,13 +4535,9 @@ class Document(PageParser):
             block = block[:1] + (parts,) + block[2:]
         return depth, quote, figures, section, block
 
-    def place_flex(self, container, entries, index, x, width, y, out, bold, budget):
-        # 段6bh: display:flex の限定対応。直接の子を flex アイテムとして並べる。アイテムの中身は
-        # 表のセルと同様に独立した配置領域として置き、主軸の位置と大きさ（flex-basis・grow・shrink・
-        # gap・justify-content・wrap）は先に決める。交差軸の位置揃えは描画位置だけを動かす。
-        spec = container.flex
-        scale = self.zoom // 100
-        unit = 16 * scale
+    def flex_groups(self, entries, index):
+        # flex / grid コンテナの直接の子を、アイテム（同じ枠のブロックの並びと、枠のない直接の文字の並び）と
+        # 絶対・固定配置の子（アイテムにしない）に分ける。
         groups, absolute = [], []
         for entry in entries:
             block = entry[4]
@@ -4466,6 +4559,17 @@ class Document(PageParser):
                 groups[-1][1].append(entry)
             else:
                 groups.append((frame, [entry], False))
+
+        return groups, absolute
+
+    def place_flex(self, container, entries, index, x, width, y, out, bold, budget):
+        # 段6bh: display:flex の限定対応。直接の子を flex アイテムとして並べる。アイテムの中身は
+        # 表のセルと同様に独立した配置領域として置き、主軸の位置と大きさ（flex-basis・grow・shrink・
+        # gap・justify-content・wrap）は先に決める。交差軸の位置揃えは描画位置だけを動かす。
+        spec = container.flex
+        scale = self.zoom // 100
+        unit = 16 * scale
+        groups, absolute = self.flex_groups(entries, index)
 
         def horizontal(frame):
             if frame is None:
@@ -4621,6 +4725,245 @@ class Document(PageParser):
                 y += line_h + row_gap
             if lines:
                 y -= row_gap
+        # 上限を超えたアイテムは通常の流れのように縦に積む。
+        for item in rest:
+            if y > start_y:
+                y += row_gap
+            _, y = put(item, x, width, y)
+        # 絶対・固定配置の子はアイテムにせず、コンテナの内容領域を包含ブロックとして置く。
+        for frame, group in absolute:
+            blocks = [self.rebase_entry(e, index + 1, frame, True) for e in group]
+            self.place(blocks, x, width, start_y, out, bold, budget=budget)
+        return y
+
+    def place_grid(self, container, entries, index, x, width, y, out, bold, budget):
+        # 段6bi: display:grid の限定対応。直接の子を grid アイテムとして格子に置く。列の幅は先に決め
+        # （長さ・%・fr・auto）、行の高さは中身で決める。アイテム内は place_flex と同じく独立した配置領域。
+        # セル内の位置揃え（align / justify）と行の余りの配分は、描画位置だけを動かす。
+        spec = container.flex
+        scale = self.zoom // 100
+        unit = 16 * scale
+        groups, absolute = self.flex_groups(entries, index)
+
+        def horizontal(frame):
+            if frame is None:
+                return 0
+            box = Box(frame.edges, width, unit, scale)
+            return box.inset[1] + box.inset[3]
+
+        def make(frame, group):
+            neutral = (frame._replace(widths=(None, None, None), float=None, clear=None, item=None)
+                       if frame is not None else
+                       Frame(EMPTY_EDGES, (None, None, None), (None, None, None), False, None))
+            info = frame.item if frame is not None and isinstance(frame.item, GridItem) else \
+                GridItem(0, None, None, (None, 1), (None, 1))
+            return dict(frame=frame, neutral=neutral, info=info, sides=horizontal(frame),
+                        blocks=[self.rebase_entry(e, index + 1, neutral, frame is not None) for e in group])
+
+        items = [make(frame, group) for frame, group, _ in groups[:MAX_GRID_ITEMS]]
+        rest = [make(frame, group) for frame, group, _ in groups[MAX_GRID_ITEMS:]]
+        items.sort(key=lambda item: item["info"].order)
+        row_gap = 0 if (isinstance(spec.row_gap, tuple) and spec.row_gap[1] and not isinstance(spec.row_gap, Relative)) \
+            else max(0, pixels(spec.row_gap, width, scale))
+        column_gap = max(0, pixels(spec.column_gap, width, scale))
+        start_y = y
+        base = len(out)
+        number = 0
+
+        def put(item, ix, iw, iy):
+            nonlocal number
+            first = len(out)
+            bottom = self.place(item["blocks"], ix, iw, iy, out, bold, budget=budget)
+            number += 1
+            for row in out[first:]:
+                if not row.get("fixed"):
+                    row.setdefault("copy_line", (base, number, row["y"]))
+            return first, bottom
+
+        # --- 自動配置（行方向に詰める。明示指定は開始行・長さの範囲で扱い、暗黙の列は作らない）---
+        columns = spec.columns or (("auto",),)
+        count = len(columns)
+        taken = set()
+
+        def free(row, col, rows, cols):
+            return all((r, c) not in taken for r in range(row, row + rows) for c in range(col, col + cols))
+
+        def claim(item, row, col, rows, cols):
+            for r in range(row, row + rows):
+                for c in range(col, col + cols):
+                    taken.add((r, c))
+            item["cell"] = (row, col, rows, cols)
+
+        def spans(item):
+            (c0, cl), (r0, rl) = item["info"].column, item["info"].row
+            cols = min(cl, count)
+            return (None if c0 is None else max(1, min(c0, count - cols + 1))), cols, r0, rl
+
+        pending = []
+        for item in items:
+            c0, cols, r0, rows = spans(item)
+            if c0 is not None and r0 is not None:
+                claim(item, r0 - 1, c0 - 1, rows, cols)
+            else:
+                pending.append((item, c0, cols, r0, rows))
+        rest_pending = []
+        for item, c0, cols, r0, rows in pending:
+            if r0 is not None:
+                col = next((c for c in range(count - cols + 1) if free(r0 - 1, c, rows, cols)), 0)
+                claim(item, r0 - 1, col, rows, cols)
+            else:
+                rest_pending.append((item, c0, cols, rows))
+        cursor_row = cursor_col = 0
+        for item, c0, cols, rows in rest_pending:
+            if c0 is not None and c0 - 1 < cursor_col:
+                cursor_row += 1
+            if c0 is not None:
+                cursor_col = c0 - 1
+            while True:
+                if cursor_col + cols > count:
+                    cursor_row, cursor_col = cursor_row + 1, 0 if c0 is None else c0 - 1
+                    continue
+                if free(cursor_row, cursor_col, rows, cols):
+                    break
+                if c0 is None:
+                    cursor_col += 1
+                else:
+                    cursor_row += 1
+            claim(item, cursor_row, cursor_col, rows, cols)
+            cursor_col += cols
+        row_count = max([r + n for r, c, n, m in (item["cell"] for item in items)] + [0])
+
+        # --- 列の幅 ---
+        def natural(item):
+            return self.natural_width(item["blocks"], 0, 0, item["neutral"]) + item["sides"]
+
+        def floor(item):
+            return min(width, self.natural_width(item["blocks"], 0, 0, item["neutral"], True)) + item["sides"]
+
+        sizes = [0.0] * count
+        mins = [0.0] * count
+        for number_, track in enumerate(columns):
+            narrow = [item for item in items if item["cell"][1] == number_ and item["cell"][3] == 1]
+            if track[0] == "len":
+                sizes[number_] = mins[number_] = round(track[1] * scale)
+            elif track[0] == "pct":
+                sizes[number_] = mins[number_] = round(width * track[1] / 100)
+            else:
+                mins[number_] = max([floor(item) for item in narrow] + [0])
+                sizes[number_] = max([natural(item) for item in narrow] + [0]) if track[0] == "auto" else 0
+        fr = [track[1] if track[0] == "fr" else 0 for track in columns]
+        room = width - column_gap * (count - 1)
+        if sum(fr) > 0:
+            fixed = sum(size for size, track in zip(sizes, columns) if track[0] != "fr")
+            frozen = set()
+            for _ in range(count + 1):
+                active = [i for i in range(count) if fr[i] > 0 and i not in frozen]
+                left = room - fixed - sum(mins[i] for i in frozen)
+                total = sum(fr[i] for i in active)
+                if not active or total <= 0:
+                    break
+                low = [i for i in active if left * fr[i] / total < mins[i]]
+                if not low:
+                    for i in active:
+                        sizes[i] = max(0.0, left) * fr[i] / total
+                    break
+                for i in low:
+                    frozen.add(i)
+                    sizes[i] = mins[i]
+        else:
+            autos = [i for i, track in enumerate(columns) if track[0] == "auto"]
+            extra = room - sum(sizes)
+            if autos and extra > 0:
+                for i in autos:
+                    sizes[i] += extra / len(autos)
+            elif autos and extra < 0:
+                give = [max(0.0, sizes[i] - mins[i]) for i in autos]
+                if sum(give) > 0:
+                    cut = min(-extra, sum(give))
+                    for i, g in zip(autos, give):
+                        sizes[i] -= cut * g / sum(give)
+        widths_, carried = [], 0.0
+        for size in sizes:
+            carried += size
+            widths_.append(max(0, int(round(carried)) - sum(widths_)))
+        lefts = [x + sum(widths_[:i]) + column_gap * i for i in range(count)]
+
+        # --- 行の配置（高さは中身で決め、確定した height があれば余りを配る）---
+        rows_spec = list(spec.rows)[:max(row_count, 0)] if spec.rows else []
+        container_h = container.heights[0]
+        definite = round(container_h * scale) if container_h is not None else None
+        heights = [0] * row_count
+        tops = [0] * row_count
+        placed = []
+        by_row = {}
+        for item in items:
+            by_row.setdefault(item["cell"][0], []).append(item)
+        cursor = start_y
+        for r in range(row_count):
+            tops[r] = cursor
+            track = rows_spec[r] if r < len(rows_spec) else ("auto",)
+            for item in by_row.get(r, []):
+                _, col, _, cols = item["cell"]
+                cell_w = sum(widths_[col:col + cols]) + column_gap * (cols - 1)
+                frame = item["frame"]
+                align = item["info"].justify or spec.justify
+                if align == "stretch" and (frame is None or frame.widths[0] is None):
+                    iw, ix = cell_w, lefts[col]
+                else:
+                    if frame is not None and frame.widths[0] is not None:
+                        size = pixels(frame.widths[0], cell_w - item["sides"], scale) + item["sides"]
+                    else:
+                        size = natural(item)
+                    iw = max(1, min(cell_w, size))
+                    ix = lefts[col] + {"start": 0, "center": (cell_w - iw) // 2, "end": cell_w - iw,
+                                       "stretch": 0}[align]
+                first, bottom = put(item, ix, iw, cursor)
+                placed.append((item, first, len(out), bottom - cursor, ix, iw, cursor))
+                item["h"] = bottom - cursor
+            # この行で終わるアイテムの高さ（開始行から数えた不足分）で行の高さを決める。
+            need = 0
+            for item in items:
+                r0, _, n, _ = item["cell"]
+                if r0 + n - 1 == r and "h" in item:
+                    need = max(need, item["h"] - sum(heights[r0:r]) - row_gap * (r - r0))
+            if track[0] == "len":
+                heights[r] = round(track[1] * scale)
+            elif track[0] == "pct" and definite is not None:
+                heights[r] = round(definite * track[1] / 100)
+            else:
+                heights[r] = max(0, need)
+            cursor += heights[r] + row_gap
+        if row_count and definite is not None:
+            slack = definite - sum(heights) - row_gap * (row_count - 1)
+            frs = [(rows_spec[r][1] if r < len(rows_spec) and rows_spec[r][0] == "fr" else 0) for r in range(row_count)]
+            autos = [r for r in range(row_count)
+                     if r >= len(rows_spec) or rows_spec[r][0] == "auto"]
+            if slack > 0 and sum(frs) > 0:
+                for r in range(row_count):
+                    heights[r] += int(round(slack * frs[r] / sum(frs)))
+            elif slack > 0 and autos:
+                for r in autos:
+                    heights[r] += int(round(slack / len(autos)))
+        final = []
+        cursor = start_y
+        for r in range(row_count):
+            final.append(cursor)
+            cursor += heights[r] + row_gap
+        for item, first, stop, h, ix, iw, top in placed:
+            r0, _, n, _ = item["cell"]
+            cell_h = sum(heights[r0:r0 + n]) + row_gap * (n - 1)
+            align = item["info"].align or spec.align
+            delta = cell_h - h
+            shift = final[r0] - tops[r0]
+            if delta > 0 and align == "stretch" and item["frame"] is not None and item["frame"].heights[0] is None:
+                self.stretch_paint(out, first, stop, item["frame"], ix, iw, top, h, delta, scale, unit)
+            elif delta > 0 and align == "center":
+                shift += delta // 2
+            elif delta > 0 and align == "end":
+                shift += delta
+            if shift:
+                self.move_rows(out, first, 0, shift, stop)
+        y = start_y + sum(heights) + row_gap * max(0, row_count - 1)
         # 上限を超えたアイテムは通常の流れのように縦に積む。
         for item in rest:
             if y > start_y:
@@ -4876,7 +5219,8 @@ class Document(PageParser):
                 elif child.position not in ("absolute", "fixed"):
                     info = child.item
                     size = None
-                    if info is not None and info.basis is not None and not spec.direction.startswith("column"):
+                    if (isinstance(info, FlexItem) and info.basis is not None and isinstance(spec, FlexBox)
+                            and not spec.direction.startswith("column")):
                         size = info.basis
                     elif child.widths[0] is not None:
                         size = child.widths[0]
@@ -4888,6 +5232,14 @@ class Document(PageParser):
                 cursor = stop
             if not widths:
                 total = 0
+            elif isinstance(spec, GridBox):
+                count = max(1, len(spec.columns))
+                columns = []
+                for number in range(count):
+                    track = spec.columns[number] if spec.columns else ("auto",)
+                    fixed = round(track[1] * scale) if track[0] == "len" else None
+                    columns.append(fixed if fixed is not None else max(widths[number::count] or [0]))
+                total = sum(columns) + max(0, pixels(spec.column_gap, 0, scale)) * (count - 1)
             elif spec.direction.startswith("column") or (minimum and spec.wrap == "wrap"):
                 total = max(widths)
             else:

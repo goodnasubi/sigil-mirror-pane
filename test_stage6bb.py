@@ -158,7 +158,7 @@ class SelectionAndCombinationTests(unittest.TestCase):
             'style(unknown-prop: 1)',
             'not style(unknown-prop: 1)',
             'style(not (unknown-prop: 1))',
-            'style(display: grid)',
+            'style(display: inline-grid)',
             'style(content: "x")',
             'not style(content: "x")',
             'style(content: var(--c))',
