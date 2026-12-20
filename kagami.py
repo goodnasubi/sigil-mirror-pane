@@ -1096,9 +1096,176 @@ AREA_CELL = re.compile(r"\s+|(\.+)|((?:[A-Za-z_\u0080-\uffff]|-[A-Za-z_\u0080-\u
 GRID_AREA_RESERVED = frozenset(("initial", "inherit", "unset", "revert", "revert-layer", "span"))
 
 
+class TrackList(tuple):
+    # 行名つきのトラック一覧。`names[i]` は i 番目の線（0 起点。長さは トラック数 + 1）の名前の組。
+    # 比較と hash は名前も含める。行名がないときは names が None。
+    names = None
+
+    def __new__(cls, tracks=(), names=None):
+        self = super().__new__(cls, tracks)
+        self.names = names
+        return self
+
+    def __eq__(self, other):
+        return tuple.__eq__(self, other) and getattr(other, "names", None) == self.names
+
+    def __ne__(self, other):
+        return not self.__eq__(other)
+
+    def __hash__(self):
+        return hash((tuple(self), self.names))
+
+
+MAX_LINE_NAMES = 16
+MAX_CALC_TOKENS = 64
+MAX_CALC_DEPTH = 8
+CALC_NUMBER = re.compile(r"([0-9]*\.[0-9]+|[0-9]+)(px|em|rem|%)?")
+LINE_IDENT = re.compile(r"(?:[A-Za-z_\u0080-\uffff]|-[A-Za-z_\u0080-\uffff])[A-Za-z0-9_\-\u0080-\uffff]*")
+LINE_RESERVED = frozenset(("auto", "span", "none", "initial", "inherit", "unset", "revert", "revert-layer"))
+INTRINSIC_TRACKS = ("min-content", "max-content")
+
+
+def _calc_tokens(text):
+    # 数・演算子・括弧へ分ける。`+` `-` は前後に空白が要る（符号は数の直前のみ）。入れ子の `calc(` は括弧として扱う。
+    tokens, i, n = [], 0, len(text)
+    while i < n:
+        ch = text[i]
+        if ch.isspace():
+            i += 1
+            continue
+        if len(tokens) > MAX_CALC_TOKENS:
+            return None
+        if text.startswith("calc(", i):
+            tokens.append(("(",))
+            i += 5
+        elif ch in "()*/":
+            tokens.append((ch,))
+            i += 1
+        elif ch in "+-":
+            prev = tokens[-1] if tokens else None
+            sign = prev is None or prev[0] in ("(", "+", "-", "*", "/")
+            if sign and i + 1 < n and (text[i + 1].isdigit() or text[i + 1] == "."):
+                match = CALC_NUMBER.match(text, i + 1)
+                if not match:
+                    return None
+                value = float(match[1]) * (-1 if ch == "-" else 1)
+                tokens.append(("num", value, match[2]))
+                i = match.end()
+            elif not sign and i > 0 and text[i - 1].isspace() and i + 1 < n and text[i + 1].isspace():
+                tokens.append((ch,))
+                i += 1
+            else:
+                return None
+        else:
+            match = CALC_NUMBER.match(text, i)
+            if not match:
+                return None
+            tokens.append(("num", float(match[1]), match[2]))
+            i = match.end()
+    return tokens
+
+
+def parse_calc(text):
+    # calc() の中身を (px, pct) の一次式にする（長さ・% の加減算、数との乗除算）。不正・ゼロ除算・長さでない結果は None。
+    tokens = _calc_tokens(text)
+    if not tokens:
+        return None
+    pos = 0
+
+    def peek():
+        return tokens[pos][0] if pos < len(tokens) else None
+
+    # 値は (kind, number, px, pct)。kind は "n"（数）か "l"（長さ・%）。
+    def expr(depth):
+        nonlocal pos
+        left = term(depth)
+        while left is not None and peek() in ("+", "-"):
+            op = tokens[pos][0]
+            pos += 1
+            right = term(depth)
+            if right is None or right[0] != left[0]:
+                return None
+            sign = 1 if op == "+" else -1
+            left = (left[0], left[1] + sign * right[1], left[2] + sign * right[2], left[3] + sign * right[3])
+        return left
+
+    def term(depth):
+        nonlocal pos
+        left = factor(depth)
+        while left is not None and peek() in ("*", "/"):
+            op = tokens[pos][0]
+            pos += 1
+            right = factor(depth)
+            if right is None:
+                return None
+            if op == "*":
+                if left[0] == "n":
+                    left, right = right, left
+                if right[0] != "n":
+                    return None
+                k = right[1]
+                left = (left[0], left[1] * k, left[2] * k, left[3] * k)
+            else:
+                if right[0] != "n" or right[1] == 0:
+                    return None
+                k = right[1]
+                left = (left[0], left[1] / k, left[2] / k, left[3] / k)
+        return left
+
+    def factor(depth):
+        nonlocal pos
+        if depth > MAX_CALC_DEPTH or pos >= len(tokens):
+            return None
+        token = tokens[pos]
+        if token[0] == "(":
+            pos += 1
+            value = expr(depth + 1)
+            if value is None or peek() != ")":
+                return None
+            pos += 1
+            return value
+        if token[0] != "num":
+            return None
+        pos += 1
+        _, number, unit = token
+        if unit is None:
+            return ("n", number, 0.0, 0.0)
+        if unit == "%":
+            return ("l", 0.0, 0.0, number)
+        return ("l", 0.0, number * (16 if unit in ("em", "rem") else 1), 0.0)
+
+    result = expr(0)
+    if result is None or pos != len(tokens) or result[0] != "l":
+        return None
+    return result[2], result[3]
+
+
+def _calc_track(body):
+    value = parse_calc(body)
+    if value is None:
+        return None
+    px, pct = value
+    if px < 0 and pct == 0 or pct < 0 and px == 0 or px < 0 and pct < 0:
+        return None
+    px = min(1638400.0, px)
+    if pct == 0:
+        return ("len", px)
+    if px == 0:
+        return ("pct", min(1638400.0, pct))
+    return ("calc", px, min(1638400.0, pct))
+
+
+def _is_calc_word(word):
+    return word.startswith("calc(") and word.endswith(")")
+
+
 def grid_track(word):
     if word == "auto":
         return ("auto",)
+    if word in INTRINSIC_TRACKS:
+        return (word,)
+    if _is_calc_word(word):
+        return _calc_track(word[5:-1])
     match = TRACK_WORD.fullmatch(word)
     if not match or (not match[2] and float(match[1])):
         return None
@@ -1109,13 +1276,24 @@ def grid_track(word):
 
 
 def _split_grid_tokens(text):
-    tokens, depth, start = [], 0, None
+    # 空白で区切る。括弧の入れ子は 5 段まで。最上位の `[...]`（行名）は 1 語にする。
+    tokens, depth, start, bracket = [], 0, None, False
     for i, ch in enumerate(text):
-        if ch == "(":
+        if bracket:
+            if ch == "]":
+                tokens.append(text[start:i + 1])
+                start, bracket = None, False
+            elif ch in "[()":
+                return None
+        elif ch == "[" and depth == 0:
+            if start is not None:
+                return None
+            start, bracket = i, True
+        elif ch == "(":
             if start is None:
                 return None
             depth += 1
-            if depth > 2:
+            if depth > 5:
                 return None
         elif ch == ")":
             depth -= 1
@@ -1130,85 +1308,210 @@ def _split_grid_tokens(text):
                 start = None
         elif start is None:
             start = i
-    if depth != 0:
+    if depth != 0 or bracket:
         return None
     if start is not None:
         tokens.append(text[start:])
     return tokens
 
 
+def _split_top_comma(text):
+    parts, depth, begin = [], 0, 0
+    for i, ch in enumerate(text):
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth < 0:
+                return None
+        elif ch == "," and depth == 0:
+            parts.append(text[begin:i])
+            begin = i + 1
+    if depth != 0:
+        return None
+    parts.append(text[begin:])
+    return parts
+
+
 def _grid_track_item(token):
     if token.startswith("minmax(") and token.endswith(")"):
-        body = token[7:-1]
-        if "(" in body or ")" in body:
-            return None
-        parts = body.split(",")
-        if len(parts) != 2:
+        parts = _split_top_comma(token[7:-1])
+        if parts is None or len(parts) != 2:
             return None
         lo, hi = grid_track(parts[0].strip()), grid_track(parts[1].strip())
         if lo is None or hi is None or lo[0] == "fr":
             return None
         return ("minmax", lo, hi)
-    if "(" in token or ")" in token:
+    if token.startswith("fit-content(") and token.endswith(")"):
+        arg = grid_track(token[12:-1].strip())
+        if arg is None or arg[0] not in ("len", "pct", "calc"):
+            return None
+        return ("fit-content", arg)
+    if "(" in token and not _is_calc_word(token):
+        return None
+    if ")" in token and not _is_calc_word(token):
         return None
     return grid_track(token)
 
 
 def _is_fixed_track(track):
-    if track[0] in ("len", "pct"):
+    if track[0] in ("len", "pct", "calc"):
         return True
     if track[0] == "minmax":
-        return track[1][0] in ("len", "pct") or track[2][0] in ("len", "pct")
+        return track[1][0] in ("len", "pct", "calc") or track[2][0] in ("len", "pct", "calc")
     return False
 
 
+def _uses_new_grid_syntax(track):
+    # 段6bl で加えた書き方（calc()・min-content・max-content・fit-content()）を含むか。
+    if track[0] in ("calc", "min-content", "max-content", "fit-content"):
+        return True
+    return track[0] == "minmax" and (_uses_new_grid_syntax(track[1]) or _uses_new_grid_syntax(track[2]))
+
+
+def _line_names(token):
+    # `[a b]` の中身を名前の組にする。名前は大文字小文字を区別する識別子。不正は None。
+    names = tuple(token[1:-1].split())
+    if len(names) > MAX_LINE_NAMES:
+        return None
+    for name in names:
+        if not LINE_IDENT.fullmatch(name) or name.lower() in LINE_RESERVED:
+            return None
+    return names
+
+
 def grid_tracks(value):
-    # none | <トラック>+ 。トラックは長さ・%・fr・auto・minmax() と repeat(<回数|auto-fill|auto-fit>, <トラック>+)。
-    # 値の組み合わせが解釈できない・固定展開で MAX_GRID_TRACKS を超えるときは None（宣言を無視）。
-    if value == "none":
+    # none | <トラック>+ 。トラックは長さ・%・fr・auto・calc()・min-content・max-content・fit-content()・minmax() と
+    # repeat(<回数|auto-fill|auto-fit>, <トラック>+)。トラックの前後に行名 `[名前 ...]` を置ける（段6bl）。
+    # 値の組み合わせが解釈できないときは None（宣言を無視）。固定展開が MAX_GRID_TRACKS を超えるとき、
+    # 段6bl の書き方（行名・calc()・内在寸法）を含む宣言は 32 本で切り詰め、含まない宣言は従来どおり None。
+    text = value.strip()
+    if text.lower() == "none":
         return ()
-    tokens = _split_grid_tokens(value)
+    tokens = _split_grid_tokens(text)
     if not tokens:
         return None
     tracks = []
+    lines = [[]]          # 線ごとの名前（線 i は トラック i の前）
     auto_repeat = False
     fixed_count = 0
+    truncated = False
+    new_syntax = False
+    named = False
+
+    def add_names(names):
+        nonlocal named
+        if names:
+            named = True
+            lines[-1].extend(n for n in names if n not in lines[-1])
+
+    def add_track(track):
+        nonlocal fixed_count, new_syntax
+        if fixed_count >= MAX_GRID_TRACKS:
+            return False
+        new_syntax = new_syntax or _uses_new_grid_syntax(track)
+        fixed_count += 1
+        tracks.append(track)
+        lines.append([])
+        return True
+
     for token in tokens:
-        if token.startswith("repeat(") and token.endswith(")"):
+        if token.startswith("["):
+            names = _line_names(token)
+            if names is None:
+                return None
+            add_names(names)
+        elif token.lower().startswith("repeat(") and token.endswith(")"):
             body = token[7:-1]
             comma = body.find(",")
             if comma < 0:
                 return None
-            head, rest = body[:comma].strip(), body[comma + 1:].strip()
+            head, rest = body[:comma].strip().lower(), body[comma + 1:].strip()
             inner_tokens = _split_grid_tokens(rest)
             if not inner_tokens:
                 return None
-            inner = [_grid_track_item(word) for word in inner_tokens]
-            if None in inner:
+            inner = []       # ("N", 名前の組) か ("T", トラック) の並び
+            for word in inner_tokens:
+                if word.startswith("["):
+                    names = _line_names(word)
+                    if names is None:
+                        return None
+                    inner.append(("N", names))
+                else:
+                    item = _grid_track_item(word.lower())
+                    if item is None:
+                        return None
+                    inner.append(("T", item))
+            inner_tracks = [e[1] for e in inner if e[0] == "T"]
+            if not inner_tracks:
                 return None
             if head in ("auto-fill", "auto-fit"):
-                if auto_repeat or not all(_is_fixed_track(t) for t in inner):
+                if auto_repeat or not all(_is_fixed_track(t) for t in inner_tracks):
                     return None
+                if len(inner_tracks) != len(inner):
+                    return None  # 自動繰り返しの中の行名は対応外（宣言を無視）
                 auto_repeat = True
-                fixed_count += len(inner)
-                tracks.append((head, tuple(inner)))
-            elif re.fullmatch(r"[0-9]{1,3}", head) and 1 <= int(head) <= MAX_GRID_TRACKS:
+                new_syntax = new_syntax or any(_uses_new_grid_syntax(t) for t in inner_tracks)
+                fixed_count += len(inner_tracks)
+                tracks.append((head, tuple(inner_tracks)))
+                lines.append([])
+            elif re.fullmatch(r"[0-9]{1,3}", head) and int(head) >= 1:
                 count = int(head)
-                fixed_count += len(inner) * count
-                tracks.extend(inner * count)
+                if count > MAX_GRID_TRACKS and not (new_syntax or named or any(
+                        _uses_new_grid_syntax(t) for t in inner_tracks)
+                        or len(inner_tracks) != len(inner)):
+                    return None
+                for _ in range(min(count, MAX_GRID_TRACKS)):
+                    for kind, entry in inner:
+                        if kind == "T":
+                            if not add_track(entry):
+                                truncated = True
+                                break
+                        else:
+                            add_names(entry)
+                    if truncated:
+                        break
             else:
                 return None
         else:
-            track = _grid_track_item(token)
+            track = _grid_track_item(token.lower())
             if track is None:
                 return None
-            fixed_count += 1
-            tracks.append(track)
-        if fixed_count > MAX_GRID_TRACKS:
-            return None
-    if auto_repeat and any(t[0] not in ("auto-fill", "auto-fit") and not _is_fixed_track(t) for t in tracks):
+            if not add_track(track):
+                truncated = True
+        if truncated:
+            break
+    if truncated and not (new_syntax or named):
         return None
+    if auto_repeat and (named or any(t[0] not in ("auto-fill", "auto-fit") and not _is_fixed_track(t) for t in tracks)):
+        return None
+    if not tracks:
+        return None
+    if named:
+        return TrackList(tracks, tuple(tuple(names) for names in lines))
     return tuple(tracks)
+
+
+def concrete_track(track, base, scale):
+    # calc() を、% の基準（base。確定しないときは None）が分かった時点の長さへ直す。
+    # % を含む calc() は基準が未確定なら auto 扱い。結果が負なら 0 に切り上げる。
+    kind = track[0]
+    if kind == "calc":
+        if base is None:
+            return ("auto",)
+        return ("len", max(0.0, track[1] + base / scale * track[2] / 100))
+    if kind == "minmax":
+        return ("minmax", concrete_track(track[1], base, scale), concrete_track(track[2], base, scale))
+    if kind == "fit-content":
+        inner = concrete_track(track[1], base, scale)
+        return ("auto",) if inner[0] == "auto" else ("fit-content", inner)
+    if kind in ("auto-fill", "auto-fit"):
+        return (kind, tuple(concrete_track(t, base, scale) for t in track[1]))
+    return track
+
+
+def concrete_tracks(tracks, base, scale):
+    return tuple(concrete_track(t, base, scale) for t in tracks)
 
 
 def _fixed_track_size(track, avail, scale):
@@ -1307,7 +1610,7 @@ def grid_auto_flow(value):
 
 
 def grid_auto_tracks(value):
-    # <トラック>+（repeat()・calc()・min/max/fit-content は不可）。最大 MAX_GRID_TRACKS 個。
+    # <トラック>+（repeat() と行名は不可。calc()・min-content・max-content・fit-content()・minmax() は可）。最大 MAX_GRID_TRACKS 個。
     tokens = _split_grid_tokens(value)
     if not tokens or len(tokens) > MAX_GRID_TRACKS:
         return None
@@ -1317,18 +1620,41 @@ def grid_auto_tracks(value):
     return tuple(tracks)
 
 
+def _line_ident(word):
+    return word if LINE_IDENT.fullmatch(word) and word.lower() not in LINE_RESERVED else None
+
+
 def grid_line_edge(value):
-    # auto | <非ゼロ整数>（負の行番号を含む）| span <正の整数>。
-    # 有効な auto は None、不正値は False を返す。
+    # auto | <非ゼロ整数> | span <正の整数> | <名前> | <非ゼロ整数> <名前> | span <名前> | span <正の整数> <名前>。
+    # 名前は大文字小文字を区別する（auto・span などの予約語は不可）。有効な auto は None、不正値は False を返す。
     text = value.strip()
-    if text == "auto":
+    if text.lower() == "auto":
         return None
     if re.fullmatch(r"-?[1-9][0-9]{0,2}", text):
         num = int(text)
         return ("line", num) if -MAX_GRID_LINE <= num <= MAX_GRID_LINE else False
-    if (match := re.fullmatch(r"span\s+([1-9][0-9]?)", text)):
-        return ("span", int(match[1]))
+    words = text.split()
+    if words and words[0].lower() == "span":
+        rest = words[1:]
+        if not 1 <= len(rest) <= 2:
+            return False
+        counts = [w for w in rest if re.fullmatch(r"[1-9][0-9]?", w)]
+        names = [w for w in rest if w not in counts and _line_ident(w)]
+        if len(counts) > 1 or len(names) > 1 or len(counts) + len(names) != len(rest):
+            return False
+        count = int(counts[0]) if counts else 1
+        return ("spanname", names[0], count) if names else ("span", count)
+    if len(words) == 1 and _line_ident(words[0]):
+        return ("name", words[0], 1)
+    if len(words) == 2:
+        num, name = (words[0], words[1]) if re.fullmatch(r"-?[1-9][0-9]{0,2}", words[0]) else (words[1], words[0])
+        if re.fullmatch(r"-?[1-9][0-9]{0,2}", num) and _line_ident(name) and -MAX_GRID_LINE <= int(num) <= MAX_GRID_LINE:
+            return ("name", name, int(num))
     return False
+
+
+def _copy_name(edge):
+    return edge if edge is not None and edge[0] == "name" and edge[2] == 1 else None
 
 
 def grid_line_shorthand(axis, value):
@@ -1338,7 +1664,7 @@ def grid_line_shorthand(axis, value):
         start = grid_line_edge(parts[0])
         if start is False:
             return {}
-        return {f"{axis}-start": start, f"{axis}-end": None}
+        return {f"{axis}-start": start, f"{axis}-end": _copy_name(start)}
     if len(parts) == 2:
         start, end = grid_line_edge(parts[0]), grid_line_edge(parts[1])
         if start is False or end is False:
@@ -1362,21 +1688,22 @@ def grid_area(value):
             mark = ("area", parts[0])
             return {"grid-row-start": mark, "grid-column-start": mark,
                     "grid-row-end": mark, "grid-column-end": mark}
-        edge = grid_line_edge(low)
+        edge = grid_line_edge(parts[0])
         if edge is not False:
             return {"grid-row-start": edge, "grid-column-start": None,
                     "grid-row-end": None, "grid-column-end": None}
         return {}
     if not 2 <= len(parts) <= 4:
         return {}
-    edges = [grid_line_edge(part.lower()) for part in parts]
+    edges = [grid_line_edge(part) for part in parts]
     if any(edge is False for edge in edges):
         return {}
+    # 省いた終端は、対応する始端が名前なら同じ名前（`<名前>-end` を引く）、そうでなければ auto。
     return {
         "grid-row-start": edges[0],
         "grid-column-start": edges[1],
-        "grid-row-end": edges[2] if len(edges) >= 3 else None,
-        "grid-column-end": edges[3] if len(edges) == 4 else None,
+        "grid-row-end": edges[2] if len(edges) >= 3 else _copy_name(edges[0]),
+        "grid-column-end": edges[3] if len(edges) == 4 else _copy_name(edges[1]),
     }
 FLOATS = ("left", "right", "none")
 CLEARS = ("left", "right", "both", "none")
@@ -1471,6 +1798,17 @@ def parse_value(name, value):
         return {name: areas} if areas is not None else {}
     if name == "grid-area":
         return grid_area(value)
+    if name in ("grid-template-columns", "grid-template-rows"):
+        tracks = grid_tracks(value)
+        return {name: tracks} if tracks is not None else {}
+    if name in ("grid-auto-columns", "grid-auto-rows"):
+        tracks = grid_auto_tracks(value.lower())
+        return {name: tracks} if tracks is not None else {}
+    if name in ("grid-column-start", "grid-column-end", "grid-row-start", "grid-row-end"):
+        edge = grid_line_edge(value)
+        return {name: edge} if edge is not False else {}
+    if name in ("grid-column", "grid-row"):
+        return grid_line_shorthand(name, value)
     value = value.lower()
     result = {}
     if name == "gap":
@@ -1583,21 +1921,9 @@ def parse_value(name, value):
         result[name] = FLEX_ALIGN[value]
     elif name == "align-self" and (value == "auto" or value in FLEX_ALIGN):
         result[name] = None if value == "auto" else FLEX_ALIGN[value]
-    elif name in ("grid-template-columns", "grid-template-rows"):
-        if (tracks := grid_tracks(value)) is not None:
-            result[name] = tracks
     elif name == "grid-auto-flow":
         if (flow := grid_auto_flow(value)) is not None:
             result[name] = flow
-    elif name in ("grid-auto-columns", "grid-auto-rows"):
-        if (tracks := grid_auto_tracks(value)) is not None:
-            result[name] = tracks
-    elif name in ("grid-column-start", "grid-column-end", "grid-row-start", "grid-row-end"):
-        edge = grid_line_edge(value)
-        if edge is not False:
-            result[name] = edge
-    elif name in ("grid-column", "grid-row"):
-        return grid_line_shorthand(name, value)
     elif name == "justify-items" and value in GRID_JUSTIFY:
         result[name] = GRID_JUSTIFY[value]
     elif name == "justify-self" and (value == "auto" or value in GRID_JUSTIFY):
@@ -5112,25 +5438,31 @@ class Document(PageParser):
         # --- 自動配置（grid-auto-flow: row/column + dense、領域名・個別指定・負行番号・暗黙トラック対応）---
         area_rows = spec.areas[0] if spec.areas else 0
         area_cols = spec.areas[1] if spec.areas else 0
-        area_map = {name: (r0, rn, c0, cn) for name, r0, rn, c0, cn in spec.areas[2]} if spec.areas else {}
-        expanded_cols, col_fit_indices = expand_grid_tracks(spec.columns, width, column_gap, scale)
+        area_map_entries = spec.areas[2] if spec.areas else ()
+        area_map = {name: (r0, rn, c0, cn) for name, r0, rn, c0, cn in area_map_entries}
+        col_names = getattr(spec.columns, "names", None)
+        row_names = getattr(spec.rows, "names", None)
+        spec_auto_columns = concrete_tracks(spec.auto_columns, width, scale)
+        expanded_cols, col_fit_indices = expand_grid_tracks(concrete_tracks(spec.columns, width, scale),
+                                                            width, column_gap, scale)
         explicit_col_count = min(MAX_GRID_TRACKS, max(len(expanded_cols), area_cols))
-        auto_cols = spec.auto_columns or (("auto",),)
+        auto_cols = spec_auto_columns or (("auto",),)
         columns = list(expanded_cols)
         if area_cols > len(columns):
             for idx in range(len(columns), explicit_col_count):
-                columns.append(auto_cols[(idx - len(expanded_cols)) % len(auto_cols)] if spec.auto_columns else ("auto",))
+                columns.append(auto_cols[(idx - len(expanded_cols)) % len(auto_cols)] if spec_auto_columns else ("auto",))
         if not columns:
             columns = [auto_cols[0]]
 
         container_h = container.heights[0]
         definite = round(container_h * scale) if container_h is not None else None
-        rows_spec, row_fit_indices = expand_grid_tracks(spec.rows, definite, row_gap, scale)
+        rows_spec, row_fit_indices = expand_grid_tracks(concrete_tracks(spec.rows, definite, scale),
+                                                        definite, row_gap, scale)
         explicit_row_count = min(MAX_GRID_TRACKS, max(len(rows_spec), area_rows))
-        auto_rows = spec.auto_rows or (("auto",),)
+        auto_rows = concrete_tracks(spec.auto_rows, definite, scale) or (("auto",),)
 
         flow_dir, is_dense = spec.auto_flow
-        allow_implicit_cols = (flow_dir == "column") or bool(spec.auto_columns)
+        allow_implicit_cols = (flow_dir == "column") or bool(spec_auto_columns)
         neg_col_base = max(1, explicit_col_count)
         neg_row_base = max(1, explicit_row_count)
         col_limit = MAX_GRID_TRACKS if allow_implicit_cols else len(columns)
@@ -5153,8 +5485,45 @@ class Document(PageParser):
             line = neg_base + 2 + num if num < 0 else num
             return max(1, min(MAX_GRID_TRACKS + 1, line))
 
+        def line_map(names, count, is_col):
+            # 名前 -> 線番号（1 起点、昇順）。領域は `<名>-start` `<名>-end` を暗黙の名前として足す。
+            found = {}
+            for idx, group in enumerate(names or ()):
+                if idx + 1 <= MAX_GRID_TRACKS + 1:
+                    for ident in group:
+                        found.setdefault(ident, []).append(idx + 1)
+            for aname, r0_, rn_, c0_, cn_ in area_map_entries:
+                a0, an = (c0_, cn_) if is_col else (r0_, rn_)
+                found.setdefault(aname + "-start", []).append(a0)
+                found.setdefault(aname + "-end", []).append(a0 + an)
+            return {key: sorted(set(nums)) for key, nums in found.items()}
+
+        col_lines = line_map(col_names, explicit_col_count, True)
+        row_lines = line_map(row_names, explicit_row_count, False)
+
+        def named_line(lines, spec_, is_start):
+            # 名前の指定を線番号へ。整数なしの名前は先に `<名>-start`（終端側は `<名>-end`）の暗黙の線を探し、
+            # なければ同名の線の最初。整数つきは同名の線の n 番目（負は後ろから）。見つからなければ None（auto 扱い）。
+            _, ident, n = spec_
+            nums = None
+            if n == 1:
+                nums = lines.get(ident + ("-start" if is_start else "-end"))
+            if not nums:
+                nums = lines.get(ident)
+            if not nums:
+                return None
+            if n > 0:
+                return nums[n - 1] if n <= len(nums) else None
+            return nums[n] if -n <= len(nums) else None
+
         def resolve_axis(start_spec, end_spec, is_col):
             neg_base = neg_col_base if is_col else neg_row_base
+            lines = col_lines if is_col else row_lines
+            # 領域名が見つからないときは、同名の線として引き直す（領域が先、線は後）。
+            if start_spec is not None and start_spec[0] == "area" and start_spec[1] not in area_map:
+                start_spec = ("name", start_spec[1], 1)
+            if end_spec is not None and end_spec[0] == "area" and end_spec[1] not in area_map:
+                end_spec = ("name", end_spec[1], 1)
             # 領域名指定が片側だけ残った場合も対応する線へ展開する。
             if start_spec is not None and start_spec[0] == "area":
                 area = area_map.get(start_spec[1])
@@ -5172,6 +5541,29 @@ class Document(PageParser):
                 else:
                     a0, an = (area[2], area[3]) if is_col else (area[0], area[1])
                     end_spec = ("line", a0 + an)
+            # 名前つきの指定を線番号・span へ直す。
+            if start_spec is not None and start_spec[0] == "name":
+                num = named_line(lines, start_spec, True)
+                start_spec = ("line", num) if num is not None else None
+            if end_spec is not None and end_spec[0] == "name":
+                num = named_line(lines, end_spec, False)
+                end_spec = ("line", num) if num is not None else None
+            if start_spec is not None and start_spec[0] == "spanname":
+                _, ident, k = start_spec
+                start_spec = ("span", k)
+                if end_spec is not None and end_spec[0] == "line":
+                    e_num = resolve_line_num(end_spec[1], neg_base)
+                    before = [n for n in lines.get(ident, ()) if n < e_num]
+                    if len(before) >= k:
+                        start_spec = ("span", e_num - before[-k])
+            if end_spec is not None and end_spec[0] == "spanname":
+                _, ident, k = end_spec
+                end_spec = ("span", k)
+                if start_spec is not None and start_spec[0] == "line":
+                    s_num = resolve_line_num(start_spec[1], neg_base)
+                    after = [n for n in lines.get(ident, ()) if n > s_num]
+                    if len(after) >= k:
+                        end_spec = ("span", after[k - 1] - s_num)
             sk = start_spec[0] if start_spec is not None else None
             ek = end_spec[0] if end_spec is not None else None
             if sk == "line" and ek == "line":
@@ -5316,7 +5708,7 @@ class Document(PageParser):
         needed_cols = max([c + m for _, c, _, m in (item["cell"] for item in items)] + [len(columns)])
         needed_cols = min(MAX_GRID_TRACKS, needed_cols)
         if needed_cols > len(columns):
-            base_explicit = len(expanded_cols) if spec.auto_columns else explicit_col_count
+            base_explicit = len(expanded_cols) if spec_auto_columns else explicit_col_count
             for idx in range(len(columns), needed_cols):
                 columns.append(auto_cols[(idx - base_explicit) % len(auto_cols)])
         count = len(columns)
@@ -5358,20 +5750,39 @@ class Document(PageParser):
                 mins[number_] = max([floor(item) for item in narrow] + [0])
                 fr[number_] = track[1]
                 sizes[number_] = mins[number_] if track[1] == 0 else 0.0
+            elif track[0] == "min-content":
+                # 段6bl: 中身の最小幅（折り返せる限り縮めた幅）。伸びない。
+                sizes[number_] = mins[number_] = max([floor(item) for item in narrow] + [0])
+            elif track[0] == "max-content":
+                # 段6bl: 中身の自然な幅。伸びないが、足りないときは最小幅まで縮む。
+                mins[number_] = max([floor(item) for item in narrow] + [0])
+                sizes[number_] = max([natural(item) for item in narrow] + [0])
+            elif track[0] == "fit-content":
+                # 段6bl: min(max-content, max(min-content, 上限))。伸びない。
+                limit = track[1]
+                limit_v = round(limit[1] * scale) if limit[0] == "len" else round(width * limit[1] / 100)
+                mins[number_] = max([floor(item) for item in narrow] + [0])
+                nat_v = max([natural(item) for item in narrow] + [0])
+                sizes[number_] = min(nat_v, max(mins[number_], limit_v))
             elif track[0] == "minmax":
                 lo, hi = track[1], track[2]
-                c_min = max([floor(item) for item in narrow] + [0]) if lo[0] == "auto" else 0
-                c_nat = max([natural(item) for item in narrow] + [0]) if (lo[0] == "auto" or hi[0] == "auto") else 0
+                lo_in = lo[0] in ("auto", "min-content", "max-content")
+                c_min = max([floor(item) for item in narrow] + [0]) if (lo_in or hi[0] == "min-content") else 0
+                c_nat = max([natural(item) for item in narrow] + [0]) if (
+                    lo[0] in ("auto", "max-content") or hi[0] in ("auto", "max-content")) else 0
                 lo_v = (round(lo[1] * scale) if lo[0] == "len" else
-                        round(width * lo[1] / 100) if lo[0] == "pct" else c_min)
+                        round(width * lo[1] / 100) if lo[0] == "pct" else
+                        c_nat if lo[0] == "max-content" else c_min)
                 mins[number_] = lo_v
                 if hi[0] == "fr":
                     fr[number_] = hi[1]
                     sizes[number_] = lo_v if hi[1] == 0 else 0.0
-                elif hi[0] in ("len", "pct"):
-                    hi_v = max(lo_v, round(hi[1] * scale) if hi[0] == "len" else round(width * hi[1] / 100))
+                elif hi[0] in ("len", "pct", "min-content", "max-content"):
+                    hi_v = max(lo_v, round(hi[1] * scale) if hi[0] == "len" else
+                               round(width * hi[1] / 100) if hi[0] == "pct" else
+                               c_min if hi[0] == "min-content" else c_nat)
                     maxs[number_] = hi_v
-                    sizes[number_] = min(hi_v, max(lo_v, c_nat)) if lo[0] == "auto" else lo_v
+                    sizes[number_] = min(hi_v, max(lo_v, c_nat)) if lo_in else lo_v
                 else:
                     sizes[number_] = max(lo_v, c_nat)
                     auto_grow[number_] = True
@@ -5488,6 +5899,18 @@ class Document(PageParser):
                 heights[r] = round(track[1] * scale)
             elif track[0] == "pct" and definite is not None:
                 heights[r] = round(definite * track[1] / 100)
+            elif track[0] in ("min-content", "max-content"):
+                # 段6bl: 行では中身の高さ（折り返し後）。伸びない。
+                heights[r] = max(0, need)
+            elif track[0] == "fit-content":
+                # 段6bl: min(中身の高さ, 上限)。上限の % は高さが確定しているときだけ、確定しなければ中身の高さ。
+                limit = track[1]
+                if limit[0] == "len":
+                    heights[r] = min(max(0, need), round(limit[1] * scale))
+                elif definite is not None:
+                    heights[r] = min(max(0, need), round(definite * limit[1] / 100))
+                else:
+                    heights[r] = max(0, need)
             elif track[0] == "fr":
                 heights[r] = max(0, need)
                 if definite is not None:
@@ -5498,7 +5921,9 @@ class Document(PageParser):
                 lo, hi = track[1], track[2]
                 lo_v = (round(lo[1] * scale) if lo[0] == "len" else
                         round(definite * lo[1] / 100) if lo[0] == "pct" and definite is not None else max(0, need))
-                if hi[0] == "len":
+                if hi[0] in ("min-content", "max-content"):
+                    heights[r] = max(lo_v, need)
+                elif hi[0] == "len":
                     hi_v = max(lo_v, round(hi[1] * scale))
                     heights[r] = min(hi_v, max(lo_v, need))
                     row_maxs[r] = hi_v
@@ -5930,10 +6355,11 @@ class Document(PageParser):
                 else:
                     iw = self.natural_width(rebased, 0, 0, neutral, minimum) + c_sides
                 item_ws.append(iw)
-            expanded, fit_indices = expand_grid_tracks(spec.columns, avail, col_gap, scale)
+            expanded, fit_indices = expand_grid_tracks(concrete_tracks(spec.columns, avail, scale),
+                                                       avail, col_gap, scale)
             area_rows = spec.areas[0] if spec.areas else 0
             area_cols = spec.areas[1] if spec.areas else 0
-            auto_cols = spec.auto_columns or (("auto",),)
+            auto_cols = concrete_tracks(spec.auto_columns, avail, scale) or (("auto",),)
             cols = list(expanded)
             if area_cols > len(cols):
                 for idx in range(len(cols), min(MAX_GRID_TRACKS, area_cols)):
@@ -5961,6 +6387,9 @@ class Document(PageParser):
                     col_ws.append(round(track[1] * scale))
                 elif track[0] == "pct":
                     col_ws.append(round(avail * track[1] / 100))
+                elif track[0] == "fit-content":
+                    lim = track[1]
+                    col_ws.append(min(nat, round(lim[1] * scale) if lim[0] == "len" else round(avail * lim[1] / 100)))
                 elif track[0] == "minmax":
                     lo_t, hi_t = track[1], track[2]
                     lo_px = (round(lo_t[1] * scale) if lo_t[0] == "len" else

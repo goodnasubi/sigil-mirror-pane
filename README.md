@@ -2041,3 +2041,64 @@ Tk を模擬に置き換えた状態でだけ通過を確認し、実際の Tk �
 `test_stage6be.py`・`test_stage6bh.py`・`test_stage6bi.py`・`test_stage6bj.py` は本段でも未対応の値へ差し替え、関連試験
 （計121件）の通過を確認した。全量試験は CI に任せる。
 
+
+## 段6bl　grid 残り補完3（行名・`calc()` トラック・`min-content` / `max-content` / `fit-content()`）
+
+段6bi〜6bk の `display: grid` / `inline-grid` に、実ページで頻出する行名・`calc()` によるトラック寸法・内在寸法キーワードを
+限定範囲で補完する。`subgrid` は本段でも未対応。
+
+- 対応するプロパティと値（追加分）:
+  - 行名（`grid-template-columns` / `grid-template-rows`）:
+    - トラックの前後に `[名前]`・`[名前1 名前2]`（複数名、1 本の線に最大 16 名）を置ける。`[a] 1fr [b]` のように並べ、同じ線に
+      続けて書いた `[a] [b]` はまとめて 1 つの線の名前になる。名前は大文字小文字を区別する識別子で、`auto`・`span`・`none` などの
+      予約語・数字始まり・閉じない括弧は不正（宣言を無視）。
+    - `repeat(<整数>, ...)` の中の行名は回数ぶん展開し、継ぎ目の名前は同じ線にまとめる。`repeat(auto-fill|auto-fit, ...)` の中の行名と、
+      自動繰り返しを含む宣言の行名は対応外（宣言を無視）。
+    - 配置側（`grid-column(-start/-end)`・`grid-row(-start/-end)`・`grid-area`）で次の形を使える: `<名前>`、`<整数> <名前>`（同名の線の
+      n 番目。負は後ろから）、`span <名前>`、`span <整数> <名前>`（`<名前> <整数>` の順も可）。`grid-column: <名前>` のように終端を省くと
+      始端が名前のとき終端も同じ名前になる（`grid-area: a / b` の省略も同様）。
+    - 整数なしの `<名前>` は、まず領域名から作る暗黙の線 `<名前>-start`（終端側は `<名前>-end`）を探し、なければ同名の線の最初を使う。
+      `grid-template-areas` の領域 `x` は `x-start`・`x-end` の線を暗黙に持つ。
+    - `grid-area: <名前>` は領域名が先、同名の線は後（領域と同名の行名があっても領域へ置く）。領域がなければ同名の線で 4 辺を決める。
+    - 存在しない名前、序数が同名の線の数を超える指定は `auto`（自動配置）とみなす。`span <名前>` は、もう一方の端が線で、その先（始端側なら手前）に
+      同名の線が必要数あればその線までのスパン、なければ `span <整数>`（整数がなければ 1）。もう一方が `auto` のときも同様。
+  - `calc()` トラック:
+    - `grid-template-columns`/`rows`・`grid-auto-columns`/`rows`・`minmax()` の引数・`fit-content()` の上限・`repeat(auto-fill|auto-fit, ...)` の
+      中で使える。長さ（`px`・`em`・`rem`）と `%` の加減算、数との乗除算（`*`・`/`）、括弧、入れ子の `calc()` に対応（括弧 8 段・64 語まで）。
+      `+`・`-` の前後には空白が要る。
+    - 次は不正で、宣言だけを無視する: ゼロ除算、長さ同士の乗算、長さと数の加減算、`fr` を含む式、空の式、`+`/`-` の前後に空白がない式、
+      長さだけ（`%` を含まない）で結果が負になる式。
+    - `%` を含む式は、列では格子コンテナの内容幅、行では高さが確定しているときの高さを基準に、配置時に長さへ直す。結果が負なら 0 に切り上げる。
+      行で高さが確定しないときの `%` を含む式は `auto` 扱い。
+  - 内在寸法キーワード:
+    - `min-content`・`max-content`・`fit-content(<長さ|%|calc()>)` を、トラック寸法と `minmax()` の引数（`fit-content()` を除く）に使える。
+      `grid-auto-columns`/`rows` でも使える。`repeat(auto-fill|auto-fit, ...)` の中は不可（宣言を無視）。
+    - 列: `min-content` は中身の最小幅（折り返せる限り縮めた幅）、`max-content` は 1 行に並べた幅、`fit-content(L)` は
+      `min(max-content, max(min-content, L))`。いずれも `auto` と違い余りで伸びない。幅が足りないときは最小幅まで縮む。
+      `minmax(min-content, X)` などは `auto` と同じく中身の幅から上限 X まで広がる。幅の計測は既存のテキスト計測（`natural_width`）を使う。
+    - 行: `min-content`・`max-content` は中身の高さ（折り返し後）、`fit-content(L)` は `min(中身の高さ, L)`（`%` は高さが確定したときだけ）。
+    - 中身の計測に使うのは、そのトラックだけを占める（スパン 1 の）アイテムだけ。複数トラックにまたがるアイテムは従来の `auto` と同じく計測に含めない。
+- 上限: 行名・`calc()`・内在寸法を含む宣言で生成するトラックが `MAX_GRID_TRACKS = 32` を超えるときは、宣言全体を無視せず 32 本で切り詰める
+  （名前は 33 本の線まで）。これらを含まない従来の宣言（`1fr 1fr ...` の 33 本以上、`repeat(33, ...)`）は従来どおり宣言ごと無視する。
+  `MAX_GRID_ITEMS = 64`・`MAX_STICKY = 64`・`MAX_FLEX_ITEMS = 64`・全体10秒・転送5回・本文64 KiB・配置2秒・メモリ128 MiB は変えていない。
+- 未対応（宣言を無視し、`@supports` も偽）: `subgrid`、`repeat(auto-fill|auto-fit, ...)` の中の行名・内在寸法、`grid-template` 短縮形、
+  `fit-content()` を `minmax()` の引数にすること、`display: inline-flex`。
+- `@supports`・`@container style()`・カスケード:
+  - 上記の行名・`calc()`・内在寸法・名前つきの配置指定は `@supports` で真、`@container style()` で比較できる。不正値・未対応は偽。
+  - 宣言の扱い（詳細度・出現順序・`!important`・`@media`・継承しない）は段6bi〜6bk と同じ。行名と配置側の名前は大文字小文字を保つ
+    （それ以外のキーワードは大文字小文字を区別しない）。
+  - 段6bi〜6bk の配置（固定・`%`・`fr`・`auto`・`minmax()`・`auto-fill`/`auto-fit`・領域・自動/明示配置・`span`・`order`・`justify`/`align`・
+    `inline-grid`・`grid-auto-flow`・個別指定・負行番号）、float・`position`・flex・表・リスト・行内要素・リンク・非表示、
+    検索・コピー・見出し・リンク一覧、拡大率100%・200%は変えていない。信頼境界（HTTPS のみ、プライベート／ループバック／リンクローカル拒否、
+    HTTP 転送拒否、サブリソース・Cookie なし、JS 既定無効、隔離、WebMCP 読み取り専用）は変えていない。
+
+### 実ページの確認（段6bl）
+
+この実装環境（クラウド実装セッション）は外部へ直接接続できないため、`fetch.fetch` による実ページの取得は行っていない。固定の試験ページ
+（`test_stage6bl.py` 23件）で、行名の定義・名前参照・序数（負を含む）・複数名・存在しない名前と範囲外の auto 扱い・`span <名前>`・
+領域名と同名の線の優先順位・暗黙の `-start`/`-end`・行方向の名前・大文字小文字の区別、`calc()` の演算と不正式の無視・負値の 0 切り上げ・
+拡大率追従・`minmax()`/`grid-auto-*`/`repeat(auto-fill, ...)` 内の `calc()`・行（高さ確定／未確定）、`min-content`/`max-content`/`fit-content()` の
+列幅・行高・`minmax()` 内・`grid-auto-*`、32 本での切り詰めと従来宣言の上限超過、6bi〜6bk の配置・`inline-grid`・flex・float・`position` との共存、
+`@supports` / `@container style()` の真偽一致、カスケード、非表示と検索・コピー・見出し一覧・リンク一覧の一致、拡大率100%・200%を確認した。
+従来 `min-content`・`max-content`・`fit-content()` を未対応代表値として検証していた `test_stage6bj.py`・`test_stage6bk.py` の期待は、
+未対応の値（`subgrid`・`fit-content(1fr)`・閉じない `[main` など）へ差し替えた。全量試験は CI に任せる。
