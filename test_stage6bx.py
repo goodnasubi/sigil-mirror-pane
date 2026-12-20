@@ -149,6 +149,15 @@ class ColumnLimitTests(unittest.TestCase):
                     '<tr><td>a</td><td>b</td><td>c</td></tr></table>')
         self.assertEqual((at(got, "b")[0], at(got, "c")[0]), (0, 96))
 
+    def test_zero_min_width_still_shrinks_to_fit(self):
+        # min-width: 0 だけの指定は実効値がないので、従来の縮小で幅に収める（レビュー指摘 P2）。
+        for html in ('<table><tr><td style="min-width:0">aaaaaaaaaa</td><td>bbbbbbbbbb</td></tr></table>',
+                     '<table><col style="min-width:0"><col>'
+                     '<tr><td>aaaaaaaaaa</td><td>bbbbbbbbbb</td></tr></table>'):
+            got = spots(html, width=160)
+            self.assertEqual(at(got, "bbbb")[0], 96, html)
+            self.assertTrue(all(x < 160 for _, x, _ in got), html)
+
 
 class RowspanValignTests(unittest.TestCase):
     HTML = ('<table><tr><td rowspan="2" style="vertical-align:%s">a</td><td>b</td></tr>'

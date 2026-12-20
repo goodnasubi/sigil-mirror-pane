@@ -8017,12 +8017,14 @@ class Document(PageParser):
                 natural[column + span - 1] += max(0, need - have)
             # 段6bx: またがるセルの拡張後も min-width / max-width を守る。
             self.apply_column_limits(table, rows, natural, room, size, scale)
-        if sum(natural) > room and any(limit[0] is not None for limit in table.col_limits) or (
-                sum(natural) > room and any(cell.min_width is not None
-                                            for cells in rows for cell, _, span in cells if span == 1)):
-            # 段6bx: 収まらないときも min-width は下げず、他の列から引く（合計が room を超えることはある）。
-            self.apply_column_limits(table, rows, natural, room, size, scale, room)
-        elif sum(natural) > room:
+        # 段6bx: 収まらないときも min-width は下げず、他の列から引く（合計が room を超えることはある）。
+        # min-width: 0 のような実効値のない指定だけのときは apply_column_limits が False を返すので、
+        # その場合は従来の縮小へ落とす（レビュー指摘 P2）。
+        if sum(natural) > room and not (
+                (any(limit[0] is not None for limit in table.col_limits) or
+                 any(cell.min_width is not None
+                     for cells in rows for cell, _, span in cells if span == 1)) and
+                self.apply_column_limits(table, rows, natural, room, size, scale, room)):
             # 狭い列は自然な幅のまま残し、残りの幅を広い列で等しく分ける。
             rest, left = room, count
             for w in sorted(natural):
