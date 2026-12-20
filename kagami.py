@@ -229,6 +229,11 @@ class Table:
         self.caption_bottom = False
         # 段6bw: <tr height> 属性（px）。次のセルへ引き継ぐ。
         self.row_height = None
+        # 段6bx: 列ごとの min-width / max-width（列要素）と、表自身の width / height 系。
+        # 表自身の寸法は作成時に写す（flex / grid の子では配置時に枠の幅が中和されるため）。
+        self.col_limits = []
+        self.own_widths = (None, None, None)
+        self.own_heights = (None, None, None)
 
 
 class CssTable:
@@ -248,6 +253,9 @@ class Cell:
         self.rowspan = rowspan
         self.valign = valign
         self.width = None
+        # 段6bx: セルの min-width / max-width。
+        self.min_width = None
+        self.max_width = None
         self.hide_empty = False
         self.fixed_height = False
         # 段6bw: height 属性（px）。CSS の height があれば CSS を優先して使わない。
@@ -272,12 +280,14 @@ def legacy_width(text):
     return min(16384.0, float(match[1])), bool(match[2])
 
 
-def add_columns(table, spec, count, collapsed=False):
+def add_columns(table, spec, count, collapsed=False, limits=(None, None)):
     # 列要素 1 つ分（span 列）の幅指定を表の列へ追加する。列数は MAX_COLS まで。
     room = MAX_COLS - len(table.cols)
     if room > 0:
         start = len(table.cols)
         table.cols.extend([spec] * min(count, room))
+        # 段6bx: min-width / max-width も列ごとに並べる。
+        table.col_limits.extend([limits] * min(count, room))
         if collapsed:
             table.collapsed.update(range(start, len(table.cols)))
 
@@ -292,21 +302,23 @@ def own_width(style):
     return len(style.boxes) > style.container and style.boxes[style.container].widths[0] is not None
 
 
-def table_frame(table):
-    # 段6bw: 表自身の枠。HTML の <table> は自身の枠、display: table は親（その要素）の最後の枠。なければ None。
-    style = table.style
-    if table.css:
-        frame = style.boxes[-1] if style.boxes else None
-        if frame is not None and isinstance(frame.flex, BlockBox) and frame.flex.kind == "table":
-            return frame
-        return None
-    return style.boxes[style.container] if len(style.boxes) > style.container else None
+def own_frame(style):
+    # 段6bx: その要素自身の枠（作成時に追加された枠）。なければ None。
+    return style.boxes[-1] if len(style.boxes) > style.container else None
+
+
+def set_own_size(table, style):
+    # 段6bx: 表自身の width / height 系を作成時の枠から写す。
+    frame = own_frame(style)
+    if frame is not None:
+        table.own_widths = frame.widths
+        table.own_heights = frame.heights
 
 
 def own_table_width(table):
     # 段6bw: 表自身の width（HTML の <table>・display: table とも）が指定されているか。auto・未指定・% 以外の不明は偽。
-    frame = table_frame(table)
-    return frame is not None and frame.widths[0] is not None
+    # 段6bx: inline-table・float・絶対配置・flex / grid の子・非ブロック要素の display: table でも同じ。
+    return table.own_widths[0] is not None
 
 
 def frame_height(boxes):
@@ -335,6 +347,8 @@ def collapse_columns(table, rows, count):
             out.append(cells)
     view = copy.copy(table)
     view.cols = [spec for column, spec in enumerate(table.cols) if column not in table.collapsed]
+    view.col_limits = [limits for column, limits in enumerate(table.col_limits)
+                       if column not in table.collapsed]
     return out, len(keep), view
 
 
@@ -623,9 +637,9 @@ def valid_display(value):
 Rule = namedtuple("Rule", "style identifiers")
 Style = namedtuple("Style", "color size background displayed visible reduced script weight italic align decoration leading family boxes inline lang "
                    "indent letter word transform opacity ink paper container definite enlarged flexc valign table_role "
-                   "tlay bcoll bspace cwid cside ecells",
+                   "tlay bcoll bspace cwid cside ecells disp cmin cmax",
                    defaults=(None, None, 0, 0, "none", 1, "#000000", "#ffffff", 0, None, False, False, None, None,
-                             None, None, None, None, None, None))
+                             None, None, None, None, None, None, None, None, None))
 DEFAULT_STYLE = Style("#000000", None, None, True, True, False, 0, None, None, "left", None, None, None, (), None)
 
 
@@ -4026,6 +4040,9 @@ class Stylesheet:
         row_collapsed = (visible is COLLAPSE and parent.visible is not COLLAPSE
                          and (table_role in ROW_PARTS or (table_role is None and tag in ROW_PARTS
                                                           and disp_val is None)))
+        # 段6bx: 非ブロック要素の display: table / inline-table も表自身の枠を持つ。
+        is_table_disp = (disp_val in ("table", "block table", "inline-table", "inline table")
+                         and tag not in ("html", "body") and tag not in TABLE_TAGS)
         is_table_cell = table_role == "td"
         is_table_caption = table_role == "caption"
         is_table_struct = table_role is not None and not is_table_cell and not is_table_caption
@@ -4034,7 +4051,7 @@ class Stylesheet:
         else:
             edges = box_edges(props, color, parent, opacity, cq,
                               (tag in BLOCKS and (tag not in TABLE_TAGS or tag == "table"))
-                              or is_table_cell or is_table_caption)
+                              or is_table_cell or is_table_caption or is_table_disp)
             if is_table_cell and edges:
                 edges = tuple(edge._replace(margin=0, auto=False) for edge in edges)
                 if edges == EMPTY_EDGES:
@@ -4054,7 +4071,7 @@ class Stylesheet:
                                 else disp_val in ("inline-block", "inline flow-root", "inline-table", "inline table")))
         is_inline_box = is_inline_grid or is_inline_flex or is_inline_block
         is_grid_child = parent.flexc == "grid" and tag not in ("html", "body") and tag not in TABLE_TAGS
-        if tag in BLOCKS or tag in ("html", "body") or is_inline_box or is_grid_child or table_role is not None:
+        if tag in BLOCKS or tag in ("html", "body") or is_inline_box or is_grid_child or table_role is not None or is_table_disp:
             container = len(boxes)
             if tag in ("html", "body"):
                 # 余白・枠は従来どおり無視する。body の左右の margin:auto（中央寄せ）の印だけ残す（段6bo）。
@@ -4075,7 +4092,7 @@ class Stylesheet:
                 definite = max(low or 0, min(definite, high if high is not None else definite))
             sized = any(v is not None for v in heights)
             floating = clear = offset = position = z_index = flex = item = None
-            if tag in BLOCKS and tag not in TABLE_TAGS and table_role is None:
+            if ((tag in BLOCKS and tag not in TABLE_TAGS) or is_table_disp) and table_role is None:
                 # 段6bc/6bd/6be: 表の内部・html・body・行内要素の指定は無視する。非表示の要素は浮動・絶対・固定・粘着・重なり順の対象にしない。
                 pos = props.get("position")
                 if pos == "relative":
@@ -4131,7 +4148,7 @@ class Stylesheet:
                         "absolute", "fixed") and not floating and disp_val in ("flow-root", "block flow-root"):
                     # 段6bp: 浮動要素を内包するブロック。
                     flex = BlockBox(False, "flow-root")
-                elif tag in BLOCKS and tag not in TABLE_TAGS and visible and not parent.flexc and position not in (
+                elif tag not in TABLE_TAGS and visible and not parent.flexc and position not in (
                         "absolute", "fixed") and not floating and disp_val in ("table", "block table"):
                     # 段6bp: 収縮幅のブロック（表の部品を含むときは段6bsで表配置へ接続する）。
                     flex = BlockBox(False, "table")
@@ -4139,7 +4156,7 @@ class Stylesheet:
                     item = GridItem(props.get("order", 0), props.get("align-self"), props.get("justify-self"),
                                     props.get("grid-column-start"), props.get("grid-column-end"),
                                     props.get("grid-row-start"), props.get("grid-row-end"))
-                elif tag in BLOCKS and parent.flexc and position not in ("absolute", "fixed"):
+                elif (tag in BLOCKS or is_table_disp) and parent.flexc and position not in ("absolute", "fixed"):
                     basis = props.get("flex-basis")
                     item = FlexItem(props.get("order", 0), props.get("flex-grow", 0.0),
                                     props.get("flex-shrink", 1.0),
@@ -4175,7 +4192,7 @@ class Stylesheet:
             inline = edges
         if is_inline_box or tag in CELLS or is_table_cell:
             valign = va
-        elif tag in BLOCKS or tag in ("html", "body") or is_grid_child or table_role is not None:
+        elif tag in BLOCKS or tag in ("html", "body") or is_grid_child or table_role is not None or is_table_disp:
             valign = None
         else:
             valign = va if va is not None else parent.valign
@@ -4194,7 +4211,9 @@ class Stylesheet:
                      flexc, valign, table_role, props.get("table-layout"),
                      props.get("border-collapse", parent.bcoll), props.get("border-spacing", parent.bspace),
                      props.get("width"), props.get("caption-side", parent.cside),
-                     props.get("empty-cells", parent.ecells))
+                     props.get("empty-cells", parent.ecells), disp_val,
+                     props.get("min-width")._replace(cq=cq) if isinstance(props.get("min-width"), Relative) else props.get("min-width"),
+                     props.get("max-width")._replace(cq=cq) if isinstance(props.get("max-width"), Relative) else props.get("max-width"))
 
 
 class Disclosure:
@@ -4616,6 +4635,7 @@ class Document(PageParser):
                             table.rows.append((table.group, table.group_id, table.current_row))
                             ct.implicit_row = True
                         cell = Cell(False, 1, 1, style.visible, None)
+                        cell.min_width, cell.max_width = style.cmin, style.cmax
                         cell.hide_empty = style.ecells == "hide"
                         # 段6bw: 表の外側の祖先の枠は、通常のセルと同じく数えない。
                         cell.fixed_height = fixed_height(style.boxes[ct.base_boxes_len:])
@@ -4659,6 +4679,7 @@ class Document(PageParser):
                             ct.implicit_row = True
                         cell = Cell(False, 1, 1, style.visible, style.valign)
                         cell.width = style.cwid
+                        cell.min_width, cell.max_width = style.cmin, style.cmax
                         cell.hide_empty = style.ecells == "hide"
                         table.current_row.append(cell)
                         drop = ct.base_boxes_len if len(self.stack) - 1 == ct.parent_depth else 0
@@ -4682,7 +4703,7 @@ class Document(PageParser):
                         # 列グループの collapse は、子の列が visible でも優先する（HTML の <col> と同じ）。
                         collapsed = (grouped and self.colgroups[-1][4]) or (
                             style.visible is COLLAPSE and parent.visible is not COLLAPSE)
-                        add_columns(table, style.cwid, 1, collapsed)
+                        add_columns(table, style.cwid, 1, collapsed, (style.cmin, style.cmax))
                         self.css_parts.append((len(self.stack) - 1, "col", ct, False))
                     elif role == "colgroup":
                         # 内容は表示しない。子の table-column だけは列の指定として拾う（下の role の判定）。
@@ -4690,7 +4711,8 @@ class Document(PageParser):
                         self.stack[-1] = (tag, trimmed, pre)
                         style = trimmed
                         self.colgroups.append([table, 1, style.cwid, False,
-                                               style.visible is COLLAPSE and parent.visible is not COLLAPSE])
+                                               style.visible is COLLAPSE and parent.visible is not COLLAPSE,
+                                               (style.cmin, style.cmax)])
                         self.css_parts.append((len(self.stack) - 1, "colgroup", ct, False))
                     elif role == "caption":
                         table.current_row = None
@@ -4791,6 +4813,7 @@ class Document(PageParser):
                 self.add_text(marker)
             elif tag == "table":
                 table = Table(style)
+                set_own_size(table, style)
                 # 表全体の枠は外側で配置済み。セル内では数え直す。
                 self.stack[-1] = (tag, style._replace(boxes=()), pre)
                 if style.displayed:
@@ -4801,7 +4824,8 @@ class Document(PageParser):
                 spec = style.cwid if style.cwid is not None else legacy_width(attributes.get("width"))
                 parent_visible = self.stack[-2][1].visible if len(self.stack) > 1 else True
                 self.colgroups.append([self.tables[-1], colspan(attributes.get("span")), spec, False,
-                                       style.visible is COLLAPSE and parent_visible is not COLLAPSE])
+                                       style.visible is COLLAPSE and parent_visible is not COLLAPSE,
+                                       (style.cmin, style.cmax)])
             elif tag == "caption":
                 self.enter_container(self.tables[-1].caption)
                 self.tables[-1].caption_bottom = style.cside == "bottom"
@@ -4820,6 +4844,7 @@ class Document(PageParser):
                             colspan(values.get("rowspan")), style.visible, style.valign)
                 self.stack[-1] = (tag, style._replace(valign=None), pre)
                 cell.width = style.cwid if style.cwid is not None else legacy_width(values.get("width"))
+                cell.min_width, cell.max_width = style.cmin, style.cmax
                 cell.hide_empty = style.ecells == "hide"
                 cell.fixed_height = fixed_height(style.boxes)
                 # 段6bw: 最低限の高さ。CSS の height（空のセルでも行を伸ばす）があればそれを使い、なければ height 属性（td・th と、その行の tr）。
@@ -4940,7 +4965,7 @@ class Document(PageParser):
         grouped = bool(self.colgroups and self.colgroups[-1][0] is self.tables[-1])
         collapsed = (grouped and self.colgroups[-1][4]) or (
             props.get("visibility") is COLLAPSE and self.stack[-1][1].visible is not COLLAPSE)
-        add_columns(self.tables[-1], spec, count, collapsed)
+        add_columns(self.tables[-1], spec, count, collapsed, (props.get("min-width"), props.get("max-width")))
 
     def ensure_css_table(self, parent, stack_depth):
         cur_depth = len(self.containers)
@@ -4949,6 +4974,14 @@ class Document(PageParser):
         if len(self.tables) >= MAX_TABLE_DEPTH:
             return None
         table = Table(parent, css=True)
+        # 段6bx: 表自身の寸法は、行グループ等を挟んでも display: table / inline-table の要素から写す。
+        # 表の部品でない要素を挟んだ匿名表には、外側の表の寸法を及ぼさない。
+        for _, ancestor, _ in reversed(self.stack[:-1]):
+            if ancestor.disp in ("table", "block table", "inline-table", "inline table"):
+                set_own_size(table, ancestor)
+                break
+            if ancestor.table_role is None:
+                break
         self.add_block(table)
         self.tables.append(table)
         ct = CssTable(stack_depth, cur_depth, table, len(parent.boxes))
@@ -5133,9 +5166,9 @@ class Document(PageParser):
                 ct.table.current_row = None
                 self.current = None
             elif role == "colgroup" and self.colgroups:
-                table, count, spec, has_cols, collapsed = self.colgroups.pop()
+                table, count, spec, has_cols, collapsed, limits = self.colgroups.pop()
                 if not has_cols:
-                    add_columns(table, spec, count, collapsed)
+                    add_columns(table, spec, count, collapsed, limits)
         if closed == "select":
             selection = self.selections.pop()
             if selection.choice:
@@ -5147,9 +5180,9 @@ class Document(PageParser):
         elif closed in CELLS or closed == "caption":
             self.containers.pop()
         elif closed == "colgroup" and self.colgroups:
-            table, count, spec, has_cols, collapsed = self.colgroups.pop()
+            table, count, spec, has_cols, collapsed, limits = self.colgroups.pop()
             if not has_cols and style.displayed:
-                add_columns(table, spec, count, collapsed)
+                add_columns(table, spec, count, collapsed, limits)
         elif closed in GROUPS and style.displayed:
             self.tables[-1].group_id += 1
             self.tables[-1].group = None
@@ -7851,6 +7884,9 @@ class Document(PageParser):
                 for column, span, need in spanning:
                     have = sum(natural[column:column + span]) + (span - 1) * gap
                     natural[column + span - 1] += max(0, need - have)
+                # 段6bx: 収縮幅でも列・セルの min-width / max-width を数える（% は基準がないため除く）。
+                if count:
+                    self.apply_column_limits(view, rows, natural, 0, 16 * (self.zoom // 100), self.zoom // 100)
                 width = sum(natural) + (count - 1) * gap if count else 0
                 if block.caption:
                     # 段6bv: キャプションの幅も収縮幅（自然な幅）に数える。
@@ -7878,10 +7914,48 @@ class Document(PageParser):
 
     def place_table(self, table, x, width, y, out, bold):
         # 段6bu: caption-side: bottom のキャプションは行の後ろに置く。
+        start = y
+        caption_start = None
         if table.caption_bottom and table.caption:
-            y = self.place_table_rows(table, x, width, y, out, bold, False)
-            return self.place(table.caption, x, width, y, out, True)
-        return self.place_table_rows(table, x, width, y, out, bold, True)
+            y, info = self.place_table_rows(table, x, width, y, out, bold, False)
+            caption_start = len(out)
+            y = self.place(table.caption, x, width, y, out, True)
+        else:
+            y, info = self.place_table_rows(table, x, width, y, out, bold, True)
+        if info is not None and info[0]:
+            row_tops, row_ys, row_bottoms, spanned = info
+            scale = self.zoom // 100
+            height, low, high = table.own_heights
+            # 段6bx: height がなければ min-height を目標にし、max-height で抑え、min-height を優先する。
+            # キャプション（上下とも）の高さも数え、全体が目標に収まるようにする。
+            # border・padding は表の外側の箱が数えるため、ここでは内寸（内容の高さ）で配る。
+            target = height if height is not None else low
+            extra = 0
+            if target is not None:
+                if high is not None:
+                    target = min(target, high)
+                if low is not None:
+                    target = max(target, low)
+                extra = round(target * scale) - (y - start)
+            share = extra // len(row_tops) if extra > 0 else 0
+            if extra > 0:
+                # 段6bw: 余りを行の高さへ等しく配る（端数は最後の行。下のキャプションは全体分ずらす）。
+                for position in range(1, len(row_tops)):
+                    self.move_rows(out, row_tops[position], 0, share)
+                if caption_start is not None:
+                    self.move_rows(out, caption_start, 0, extra - share * (len(row_tops) - 1))
+                y += extra
+            # 段6bx: rowspan を跨ぐセルの vertical-align（middle / bottom）は、跨ぐ行全体の高さで揃える。
+            for cell, first, last, content, index in spanned:
+                end_row = min(len(row_tops) - 1, index + cell.rowspan - 1)
+                top = row_ys[index] + share * index
+                bottom = row_bottoms[end_row] + (
+                    extra if end_row == len(row_tops) - 1 else share * (end_row + 1)) if extra > 0 else row_bottoms[end_row]
+                area = bottom - top
+                dy = max(0, (area - content) // 2 if cell.valign == "middle" else area - content)
+                if dy:
+                    self.move_rows(out, first, 0, dy, stop=last)
+        return y
 
     def blocks_empty(self, blocks):
         # 段6bu: empty-cells: hide の「内容のないセル」。空白だけ・子要素だけで文字のないものは空。
@@ -7916,7 +7990,7 @@ class Document(PageParser):
             for _, _, cells in ordered:
                 for cell in cells:
                     y = self.place(cell.blocks, x, width, y, out, bold or cell.header)
-            return y
+            return y, None
         if table.collapsed:
             rows, count, table = grid
         else:
@@ -7941,7 +8015,16 @@ class Document(PageParser):
             for column, span, need in spanning:
                 have = sum(natural[column:column + span]) + (span - 1) * gap
                 natural[column + span - 1] += max(0, need - have)
-        if sum(natural) > room:
+            # 段6bx: またがるセルの拡張後も min-width / max-width を守る。
+            self.apply_column_limits(table, rows, natural, room, size, scale)
+        # 段6bx: 収まらないときも min-width は下げず、他の列から引く（合計が room を超えることはある）。
+        # min-width: 0 のような実効値のない指定だけのときは apply_column_limits が False を返すので、
+        # その場合は従来の縮小へ落とす（レビュー指摘 P2）。
+        if sum(natural) > room and not (
+                (any(limit[0] is not None for limit in table.col_limits) or
+                 any(cell.min_width is not None
+                     for cells in rows for cell, _, span in cells if span == 1)) and
+                self.apply_column_limits(table, rows, natural, room, size, scale, room)):
             # 狭い列は自然な幅のまま残し、残りの幅を広い列で等しく分ける。
             rest, left = room, count
             for w in sorted(natural):
@@ -7958,11 +8041,14 @@ class Document(PageParser):
             starts.append(starts[-1] + natural[column - 1] + gap if starts else 0)
         color = table.style.color
         row_tops = []
-        table_top = y
+        row_ys = []
+        row_bottoms = []
+        spanned = []
         for index, cells in enumerate(rows):
             bottom = y
             first_run = len(out)
             row_tops.append(first_run)
+            row_ys.append(y)
             heights = self.custom_heights
             edges = []
             cell_starts = []
@@ -8020,6 +8106,9 @@ class Document(PageParser):
                         bottom = max(bottom, y + ch + dy)
                 row_h = bottom - y
                 for c, s_idx, e_idx, ch in cell_info:
+                    if c.rowspan > 1 and c.valign in ("middle", "bottom"):
+                        # 段6bx: 跨ぐ行全体で揃えるため、最初の行ではずらさない（place_table で処理）。
+                        continue
                     if c.valign == "middle":
                         dy = max(0, (row_h - ch) // 2)
                     elif c.valign == "bottom":
@@ -8028,6 +8117,9 @@ class Document(PageParser):
                         dy = 0
                     if dy:
                         self.move_rows(out, s_idx, 0, dy, stop=e_idx)
+            row_bottoms.append(bottom)
+            spanned.extend((c, s_idx, e_idx, ch, index) for c, s_idx, e_idx, ch in cell_info
+                           if c.rowspan > 1 and c.valign in ("middle", "bottom"))
             # 行間に罫線だけの行を作ると、その分まで本文に混ざる。
             if any("copy_line" in run and not run.get("fixed") for run in out[first_run:]):
                 # 同じ高さに重なる行をセルごとに数え、他のセルと罫線にも同じ行番号を使う。
@@ -8062,16 +8154,7 @@ class Document(PageParser):
                                     size=size, color=color))
             y = bottom + row_gap
         y = y - row_gap if rows else y
-        frame = table_frame(table)
-        if rows and frame is not None and frame.heights[0] is not None:
-            # 段6bw: 表自身の height（px・calc() など）が行の合計より大きいときは、余りを行の高さへ等しく配る。
-            extra = round(frame.heights[0] * scale) - (y - table_top)
-            if extra > 0:
-                share = extra // len(rows)
-                for position in range(1, len(rows)):
-                    self.move_rows(out, row_tops[position], 0, share)
-                y += extra
-        return y
+        return y, (row_tops, row_ys, row_bottoms, spanned)
 
     def table_gaps(self, table):
         # 段6bt: border-spacing（separate のときだけ）。横は列の間隔（字数。最小 1）、縦は行の間の高さ。
@@ -8097,6 +8180,83 @@ class Document(PageParser):
         px = pixels(spec, 0, scale, None)
         return max(1, round(px / (16 * scale))) if px else 0
 
+    def column_limits(self, table, rows, room, size, scale):
+        # 段6bx: 列ごとの min-width / max-width（字数）。列要素とセルから集める。
+        # 固定配置では先頭行のセルだけ、自動配置では全行の単一列セルを見る。colspan のセルは見ない。
+        def chars(spec):
+            px = pixels(spec, max(0, room) * size, scale, None)
+            return None if not px else max(1, round(px / size))
+
+        mins, maxs = [], []
+
+        def ensure(column):
+            while len(mins) <= column:
+                mins.append(None)
+                maxs.append(None)
+
+        def merge(column, low, high):
+            ensure(column)
+            low, high = chars(low) if low is not None else None, chars(high) if high is not None else None
+            if low is not None:
+                mins[column] = low if mins[column] is None else max(mins[column], low)
+            if high is not None:
+                maxs[column] = high if maxs[column] is None else min(maxs[column], high)
+
+        for column, limits in enumerate(table.col_limits):
+            merge(column, limits[0], limits[1])
+        for cells in (rows[:1] if table.fixed else rows):
+            for cell, column, span in cells:
+                if span == 1:
+                    merge(column, cell.min_width, cell.max_width)
+        return mins, maxs
+
+    def apply_column_limits(self, table, rows, natural, room, size, scale, target=None):
+        # 段6bx: 列幅を min-width / max-width の範囲へ寄せる（min-width が優先）。
+        # target があるときは、寄せた分を上限・下限に達していない列で均して合計を target に近づける。
+        mins, maxs = self.column_limits(table, rows, room, size, scale)
+        mins += [None] * (len(natural) - len(mins))
+        maxs += [None] * (len(natural) - len(maxs))
+        if not any(v is not None for v in mins + maxs):
+            return False
+        for column in range(len(natural)):
+            if maxs[column] is not None:
+                natural[column] = min(natural[column], maxs[column])
+            if mins[column] is not None:
+                natural[column] = max(natural[column], mins[column])
+            natural[column] = max(1, natural[column])
+        if target is None:
+            return True
+        diff = target - sum(natural)
+        while diff > 0:
+            cand = [c for c in range(len(natural)) if maxs[c] is None or natural[c] < maxs[c]]
+            if not cand:
+                break
+            share, extra = divmod(diff, len(cand))
+            moved = 0
+            for position, column in enumerate(cand):
+                give = share + (position < extra)
+                if maxs[column] is not None:
+                    give = min(give, maxs[column] - natural[column])
+                natural[column] += give
+                moved += give
+            if not moved:
+                break
+            diff -= moved
+        while diff < 0:
+            cand = [c for c in range(len(natural)) if natural[c] > max(1, mins[c] or 1)]
+            if not cand:
+                break
+            share, extra = divmod(-diff, len(cand))
+            moved = 0
+            for position, column in enumerate(cand):
+                take = min(share + (position < extra), natural[column] - max(1, mins[column] or 1))
+                natural[column] -= take
+                moved += take
+            if not moved:
+                break
+            diff += moved
+        return True
+
     def column_widths(self, table, rows, natural, room, size, scale):
         # 段6bt: 列要素・セルの width と table-layout。幅は字数（1 字 = size px）へ丸める。
         def chars(spec):
@@ -8112,6 +8272,8 @@ class Document(PageParser):
                     wanted[column] = chars(cell.width)
             own = own_table_width(table)
             if all(w is None for w in wanted) and not own:
+                # 段6bx: 表の幅がなくても列・セルの min-width / max-width は効かせる。
+                self.apply_column_limits(table, rows, natural, room, size, scale)
                 return
             fixed = sum(w for w in wanted if w is not None)
             blank = [c for c, w in enumerate(wanted) if w is None]
@@ -8130,11 +8292,16 @@ class Document(PageParser):
                 else:
                     natural[column] = max(1, share + (extra > 0))
                     extra -= 1
+            # 段6bx: 表の幅（または指定のない列の等分）で合計が決まる場合は、寄せた分を他の列で均す。
+            self.apply_column_limits(table, rows, natural, room, size, scale,
+                                     room if own or blank else None)
             return True
         else:
             for column, w in enumerate(wanted):
                 if w is not None:
                     natural[column] = max(natural[column], w)
+            # 段6bx: 自動配置でも列・セルの min-width / max-width で寄せる（合計は均さない）。
+            self.apply_column_limits(table, rows, natural, room, size, scale)
 
 
 def advance(cell, scale):
