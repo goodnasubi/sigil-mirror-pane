@@ -1644,3 +1644,62 @@ Tk を模擬に置き換えた状態でだけ通過を確認し、実際の Tk �
 `test_large_table_within_limits` は本環境で `origin/main` と同等の約1.95秒で2秒境界付近のため
 全量試験と合わせて CI に任せる）。
 
+
+## 段6be　`position: fixed` / `sticky` の一部と `z-index` 対応
+
+- `z-index` に対応する。`position` が `relative` / `absolute` / `fixed` / `sticky` の要素（および
+  `display: block` の `::before`・`::after` 生成文字）に整数値（`calc()` を含む。32ビット符号付き
+  整数範囲に丸め）が指定された場合、描画順（背景・枠線・引用線・文字・水平線）を `z-index` の昇順、
+  同値・`auto`（`0` 扱い）の場合は文書順で決める。負の値も扱い、配置済みでない（`static`）要素の
+  `z-index` は無視する。
+  - 重なり文脈（stacking context）の入れ子: 親の整数 `z-index` は `z-index: auto` の子孫へ層を
+    引き継ぐが、重なり文脈の入れ子による遮断（親の `z-index` の内側に子の整数 `z-index` を閉じ込める
+    扱い）は行わず、配置済みの子孫が独自の整数 `z-index` を持つ場合はその数値の層で描く。
+  - 描画は `z` の層ごとに背景・枠線・引用線を先に描き、その上に文字・水平線を描く。検索・コピー・
+    見出し一覧・リンク一覧の対象と順序は描画順の変更で変えない。
+- `position: fixed` に対応する。対象要素は通常フローから外し（段6bdの `absolute` と同様、後続要素の
+  配置・行の高さ・親ボックスや表のセルの高さを押し広げない。`float`・`clear` は無視する）、包含ブロック
+  は表示領域（ビューポート相当。`kagami.layout(..., viewport_height=...)` で渡し、省略時は既定
+  `600px × 拡大率`）とする。
+  - `top`・`right`・`bottom`・`left` のオフセット・両方向指定による引き伸ばし・全 `auto`（静的開始位置）・
+    幅/高さ制約・`overflow: hidden/clip` の扱いは段6bdの規則と一貫させる。祖先の `position: relative`
+    によるずらしや `overflow: hidden` による切り捨ては受けない。
+  - 文書の高さ・スクロール範囲: 固定要素は原則として文書全体の高さ・スクロール範囲に含めない。
+- `position: sticky` に対応する。対象要素は通常フロー上の位置を基本とし、後続要素の配置・親ボックスの
+  高さは通常フローどおりとする。
+  - 粘着の方向: `top` 指定のみ対応する（`bottom` / `left` / `right` の粘着は本段では未対応。`top: auto`
+    の場合はスクロール時に粘着しないが、`absolute` の包含ブロックと `z-index` の対象にはなる）。
+  - 留まる範囲: 直近の囲む枠（寸法・余白・枠線・背景・配置等を持つ親ボックス）のコンテンツ領域下端まで
+    とし、囲む枠がない場合は文書全体の高さまでとする。
+  - スクロール位置に依存する描画の契機: 閲覧器（`viewer.py`）では初回描画時、および Tk Canvas の
+    スクロール通知（`yscrollcommand`）や `yview_moveto`（スクロールバー・ホイール・キー操作・アンカー
+    移動・検索・タブ切り替え・履歴移動）のたびに固定・粘着要素の Canvas 項目を差分移動して追従させる。
+    ウィンドウ高さ変更時に固定・粘着要素がある場合は再配置する。
+- 包含ブロック・`@supports`・`@container style()`・未対応範囲:
+  - `position: fixed` / `sticky` 要素のパディングボックスを `position: absolute` 子孫の包含ブロックとし、
+    スクロール時も一緒に追従する（段6bdの除外扱いを更新）。
+  - `@supports` と `@container style()` で `position: fixed` / `sticky` と `z-index` を真とする。
+  - flex / grid 配置は本段でも未対応で、従来どおり無視する。
+- 範囲の限定・個数上限:
+  - 表の要素（`table`・行・セル等）、`html`・`body`、行内要素の `position: fixed` / `sticky` と
+    `z-index` は無視し、既存の表・行内配置を壊さない（段6bdと一貫）。セル内のブロック要素の
+    `position: fixed` は表示領域基準で配置し、セル高さや表罫線 `│` に影響させない。
+  - 枠の入れ子は従来どおり8段まで。固定配置（`position: fixed`）は文書ごとに最大64個（`MAX_FIXED = 64`）、
+    粘着配置（`position: sticky`）は配置領域（文書・表のセル）ごとに最大64個（`MAX_STICKY = 64`）までとし、
+    超えた分は通常の流れで置く。
+- カスケード・詳細度・出現順序・インライン指定・`!important`・CSS変数（`var()`）・`@media`・
+  `@supports`・`@container`（`style()` を含む）内の指定と一貫する。`position`・オフセット・`z-index` は
+  継承しない。不正な値・未知の値は宣言だけを無視し、後続の規則・要素を壊さない。
+- 非表示（`display:none` / `visibility:hidden` / `hidden`）の要素は固定・粘着・重なり順の対象にせず、
+  検索・コピー・見出し一覧・リンク一覧の対象の一致を保つ。拡大率100%・200%の両方で追従する。
+- 上限（全体10秒、転送5回、本文64 KiB、配置2秒、メモリ128 MiB）と信頼境界は変えていない。
+
+### 実ページの確認（段6be、agy）
+
+`fetch.fetch("https://example.com/")` で実ページを取得し、拡大率100%・200%（幅640px/1280px）で
+`kagami.layout` と `viewer.document_text` を実行して6行・高さ120/240・タイトル `Example Domain`・
+本文161文字が正常に配置されることを確認した。また、CPython 3.12・実 Tk（`xvfb-run`）環境で
+`test_stage6be.py`（実 Tk の `ViewerCanvasTests` を含む19件）および関連試験（`test_stage6bc.py` 24件・
+`test_stage6bd.py` 26件・`test_viewer.py` 14件）の通過を確認した。全量試験は CI に任せる。
+
+

@@ -81,6 +81,21 @@ def draw_y(row):
     return row["y"] + row.get("dy", 0)
 
 
+def sticky_shift(row, scroll_y):
+    sticky = row.get("sticky")
+    if not sticky:
+        return 0
+    base, offset, limit = sticky
+    return max(0, min(limit, scroll_y + offset - base))
+
+
+def scroll_draw_y(row, scroll_y=0):
+    y = draw_y(row)
+    if row.get("fixed"):
+        return y + scroll_y
+    return y + sticky_shift(row, scroll_y)
+
+
 def find_matches(rows, query):
     if not query:
         return
@@ -113,7 +128,7 @@ def document_text(rows):
     return "\n".join(text for _, _, text in display_lines(rows))
 
 
-Cell = namedtuple("Cell", "x y size item color")
+Cell = namedtuple("Cell", "x y size item color row", defaults=(None,))
 
 
 class BodySelection:
@@ -123,24 +138,51 @@ class BodySelection:
         self.cells = []
         self.lines = []
         self.tops = []
+        self.line_rows = []
         self.marks = {}
         self.anchor = self.cursor = None
+        self.has_scroll_rows = any(r.get("fixed") or r.get("sticky") for r in rows)
         text = []
         for y, line, line_text in display_lines(rows):
             self.lines.append(len(self.cells))
             self.tops.append(y)
+            self.line_rows.append(line[0])
             text.append(line_text)
             for row in line:
                 size = row["size"]
                 for i, item in enumerate(items[id(row)]):
                     x = row["x"] + i * row.get("advance", size)
-                    self.cells.append(Cell(x, draw_y(row), size, item, row["color"]))
+                    self.cells.append(Cell(x, draw_y(row), size, item, row["color"], row))
             last = self.cells[-1]
-            self.cells.append(Cell(last.x + last.size, last.y, last.size, None, None))
+            self.cells.append(Cell(last.x + last.size, last.y, last.size, None, None, last.row))
         self.text = "\n".join(text)
 
-    def position(self, x, y):
-        line = max(0, bisect_right(self.tops, y) - 1)
+    @staticmethod
+    def cell_y(cell, scroll_y=0):
+        if cell.row is None:
+            return cell.y
+        return scroll_draw_y(cell.row, scroll_y)
+
+    @staticmethod
+    def _scroll_y(canvas):
+        top = canvas.canvasy(0)
+        return max(0, round(top)) if isinstance(top, (int, float)) else 0
+
+    def position(self, x, y, scroll_y=None):
+        if scroll_y is not None and self.has_scroll_rows and self.line_rows:
+            hits = []
+            nearest = (float("inf"), 0)
+            for idx, row in enumerate(self.line_rows):
+                cy = scroll_draw_y(row, scroll_y)
+                h = row["size"] * 5 // 4
+                if cy <= y < cy + h:
+                    hits.append((row.get("z", 0), idx))
+                dist = min(abs(y - cy), abs(y - (cy + h)))
+                if dist < nearest[0]:
+                    nearest = (dist, idx)
+            line = max(hits)[1] if hits else nearest[1]
+        else:
+            line = max(0, bisect_right(self.tops, y) - 1)
         start = self.lines[line]
         stop = self.lines[line + 1] if line + 1 < len(self.lines) else len(self.cells)
         return min(range(start, stop), key=lambda i: abs(self.cells[i].x - x))
@@ -163,29 +205,47 @@ class BodySelection:
 
     def move(self, canvas, pos):
         # ドラッグ中は前回から変化した文字だけを反転する。
+        scroll_y = self._scroll_y(canvas)
         if self.anchor is None:
             self.anchor = self.cursor = pos
         start, stop = sorted((self.cursor, pos))
         for i in range(start, stop):
-            x, y, size, item, color = self.cells[i]
-            if item is None:
+            cell = self.cells[i]
+            if cell.item is None:
                 continue
             if i in self.marks:
                 canvas.delete(self.marks.pop(i))
-                canvas.itemconfigure(item, fill=color)
+                canvas.itemconfigure(cell.item, fill=cell.color)
             else:
+                cy = self.cell_y(cell, scroll_y)
                 mark = canvas.create_rectangle(
-                    x, y, x + size, y + size * 5 // 4, fill="#184c93",
+                    cell.x, cy, cell.x + cell.size, cy + cell.size * 5 // 4, fill="#184c93",
                     outline="", state="disabled", tags="selection")
-                canvas.tag_lower(mark, item)
-                canvas.itemconfigure(item, fill="white")
+                canvas.tag_lower(mark, cell.item)
+                canvas.itemconfigure(cell.item, fill="white")
                 self.marks[i] = mark
         self.cursor = pos
+        self._draw_carets(canvas, scroll_y)
+
+    def _draw_carets(self, canvas, scroll_y):
         canvas.delete("caret")
-        for i, color in ((self.anchor, "#db6900"), (pos, "#007668")):
+        if self.anchor is None:
+            return
+        for i, color in ((self.anchor, "#db6900"), (self.cursor, "#007668")):
             cell = self.cells[i]
-            canvas.create_line(cell.x, cell.y, cell.x, cell.y + cell.size * 5 // 4,
+            cy = self.cell_y(cell, scroll_y)
+            canvas.create_line(cell.x, cy, cell.x, cy + cell.size * 5 // 4,
                                fill=color, width=2, state="disabled", tags="caret")
+
+    def refresh_marks(self, canvas, scroll_y):
+        if self.anchor is None:
+            return
+        for i, mark in self.marks.items():
+            cell = self.cells[i]
+            if cell.row is not None and (cell.row.get("fixed") or cell.row.get("sticky")):
+                cy = self.cell_y(cell, scroll_y)
+                canvas.coords(mark, cell.x, cy, cell.x + cell.size, cy + cell.size * 5 // 4)
+        self._draw_carets(canvas, scroll_y)
 
 
 MAX_TABS = 8
@@ -208,6 +268,7 @@ class Document:
     history: deque = field(default_factory=new_history)
     future: list = field(default_factory=list)
     layout_width: int | None = None
+    layout_height: int | None = None
     error_reason: str | None = None
     rows: list = field(default_factory=list)
     toggled: set = field(default_factory=set)
@@ -218,11 +279,12 @@ class Document:
     metadata: dict = field(default_factory=dict)
 
 
-def layout_document(doc, width, zoom):
+def layout_document(doc, width, zoom, viewport_height=None):
     doc.rows = layout(doc.data, width, zoom, links=doc.links, controls=doc.controls,
                       anchors=doc.anchors, headings=doc.headings, metadata=doc.metadata,
-                      toggled=doc.toggled)
+                      toggled=doc.toggled, viewport_height=viewport_height)
     doc.layout_width = width
+    doc.layout_height = viewport_height
     doc.error_reason = None
 
 
@@ -244,6 +306,10 @@ class Viewer:
     copy_target = None
     hovered_link = None
     link_status = None
+    viewport_height = None
+    scroll_groups = ()
+    row_items = ()
+    link_box_rows = ()
 
     def __init__(self, root):
         self.root = root
@@ -342,6 +408,7 @@ class Viewer:
 
         def scrolled(first, last):
             scroll.set(first, last)
+            self.update_scroll_positions()
             self.update_hover()
 
         self.canvas.configure(yscrollcommand=scrolled)
@@ -495,7 +562,9 @@ class Viewer:
             self.refresh_tabs()
             self.entry.focus_set()
         else:
-            if self.layout_width != self.width:
+            if (self.layout_width != self.width
+                    or (self.layout_height != self.current_viewport_height()
+                        and any(r.get("fixed") or r.get("sticky") for r in self.rows))):
                 self.reflow()
                 if self.data is None:
                     self.entry.focus_set()
@@ -504,6 +573,7 @@ class Viewer:
                 self.display_layout()
             self.root.update_idletasks()
             self.canvas.yview_moveto(tab.position)
+            self.update_scroll_positions()
             self.canvas.focus_set()
 
     def link_tab(self, index):
@@ -949,17 +1019,25 @@ class Viewer:
         self.find_status.configure(text=f"{len(self.matches)}件中{self.match_index + 1}件目")
         spans = self.matches[self.match_index]
         self.canvas.delete("match")
+        if not spans[0][0].get("fixed"):
+            self.canvas.yview_moveto(spans[0][0]["y"] / max(1, self.height))
+            self.update_scroll_positions()
+        top = self.canvas.canvasy(0)
+        scroll_y = max(0, round(top)) if isinstance(top, (int, float)) else 0
         for row, start, end in spans:
             if row.get("clipped"):
                 continue
             size = row["size"]
-            x, y = row["x"], draw_y(row)
+            x, y = row["x"], scroll_draw_y(row, scroll_y)
             highlight = self.canvas.create_rectangle(
                 x + start * row.get("advance", size), y,
                 x + (end - 1) * row.get("advance", size) + size, y + size * 5 // 4,
                 fill="#ffe680", outline="", tags="match")
-            self.canvas.tag_raise(highlight, "paper")
-        self.canvas.yview_moveto(spans[0][0]["y"] / max(1, self.height))
+            row_items = self.row_items.get(id(row)) if isinstance(self.row_items, dict) else None
+            if row_items and row_items[0] is not None:
+                self.canvas.tag_lower(highlight, row_items[0])
+            else:
+                self.canvas.tag_raise(highlight, "paper")
 
     def init_history(self):
         self.toggled = set()
@@ -1011,6 +1089,7 @@ class Viewer:
         if self.url:
             self.address.set(self.url + fragment)
         self.canvas.yview_moveto(y / max(1, self.height))
+        self.update_scroll_positions()
 
     def navigate(self, target, reload=False):
         if self.go.instate(["disabled"]):
@@ -1071,6 +1150,7 @@ class Viewer:
         self.address.set(self.url + self.fragment if self.url else "")
         self.reflow()
         self.canvas.yview_moveto(position)
+        self.update_scroll_positions()
 
     def body_key(self, event):
         key = event.keysym
@@ -1098,6 +1178,7 @@ class Viewer:
     def scroll_to(self, y):
         limit = max(0, self.height - self.canvas.winfo_height())
         self.canvas.yview_moveto(max(0, min(limit, y)) / max(1, self.height))
+        self.update_scroll_positions()
 
     def select_link(self, direction):
         # 表などで描画順が異なっても、開閉操作をリンクの文書順に挟む。
@@ -1110,17 +1191,37 @@ class Viewer:
         self.selected_link = order[index % len(order)]
         self.focus_target()
 
-    def focus_target(self, *, scroll=True):
+    def _draw_link_focus(self, scroll_y):
         canvas = self.canvas
         canvas.delete("link_focus")
+        if self.selected_link is None or self.selected_link not in self.link_boxes:
+            return None
         boxes = self.link_boxes[self.selected_link]
-        for box in boxes:
-            canvas.create_rectangle(*box, outline="#0046bb", width=2,
+        rows = (self.link_box_rows.get(self.selected_link)
+                if isinstance(self.link_box_rows, dict) else None)
+        first_box = None
+        first_row = None
+        for i, box in enumerate(boxes):
+            row = rows[i] if rows and i < len(rows) else None
+            shift = (scroll_draw_y(row, scroll_y) - draw_y(row)) if row is not None else 0
+            coords = (box[0], box[1] + shift, box[2], box[3] + shift)
+            canvas.create_rectangle(*coords, outline="#0046bb", width=2,
                                     state="disabled", tags="link_focus")
-        _, y, _, bottom = boxes[0]
+            if first_box is None:
+                first_box, first_row = coords, row
+        return first_box, first_row
+
+    def focus_target(self, *, scroll=True):
+        canvas = self.canvas
         top = canvas.canvasy(0)
-        if scroll and (y < top or bottom > top + canvas.winfo_height()):
-            self.scroll_to(y)
+        scroll_y = max(0, round(top)) if isinstance(top, (int, float)) else 0
+        drawn = self._draw_link_focus(scroll_y)
+        if drawn is not None:
+            (_, y, _, bottom), first_row = drawn
+            if (scroll and not (first_row is not None and first_row.get("fixed"))
+                    and isinstance(top, (int, float))
+                    and (y < top or bottom > top + canvas.winfo_height())):
+                self.scroll_to(y)
         self.show_target()
 
     def clear_link_selection(self):
@@ -1228,8 +1329,9 @@ class Viewer:
             self.press_point = (event.x, event.y)
             self.dragged = False
             if self.selection.cells:
+                scroll_y = BodySelection._scroll_y(self.canvas)
                 self.selection.move(self.canvas, self.selection.position(
-                    event.x, self.canvas.canvasy(event.y)))
+                    event.x, self.canvas.canvasy(event.y), scroll_y))
 
     def drag_body(self, event):
         self.hover_link(event)
@@ -1240,7 +1342,8 @@ class Viewer:
             self.dragged = True
             if not self.selection.cells:
                 return
-            pos = self.selection.position(event.x, self.canvas.canvasy(event.y))
+            scroll_y = BodySelection._scroll_y(self.canvas)
+            pos = self.selection.position(event.x, self.canvas.canvasy(event.y), scroll_y)
             if pos != self.selection.cursor:
                 self.selection.move(self.canvas, pos)
 
@@ -1256,13 +1359,15 @@ class Viewer:
         if not sel or not sel.cells:
             return
         top = self.canvas.canvasy(0)
+        scroll_y = max(0, round(top)) if isinstance(top, (int, float)) else 0
         if sel.anchor is None:
-            sel.move(self.canvas, sel.position(0, top))
+            sel.move(self.canvas, sel.position(0, top, scroll_y))
         sel.move(self.canvas, sel.step(event.keysym))
         cell = sel.cells[sel.cursor]
-        bottom = cell.y + cell.size * 5 // 4
-        if cell.y < top or bottom > top + self.canvas.winfo_height():
-            self.scroll_to(cell.y)
+        cy = sel.cell_y(cell, scroll_y)
+        bottom = cy + cell.size * 5 // 4
+        if not (cell.row is not None and cell.row.get("fixed")) and (cy < top or bottom > top + self.canvas.winfo_height()):
+            self.scroll_to(cy)
         return "break"
 
     def click(self, event):
@@ -1348,10 +1453,50 @@ class Viewer:
             for widget in (self.open_button, self.entry, self.go, self.back_button):
                 widget.state(["disabled"])
 
+    def current_viewport_height(self):
+        vh = self.viewport_height
+        if type(vh) is int and 1 <= vh <= 16384:
+            return vh
+        h = self.canvas.winfo_height()
+        return h if type(h) is int and 1 < h <= 16384 else None
+
+    def update_scroll_positions(self):
+        if not self.scroll_groups:
+            return
+        top = self.canvas.canvasy(0)
+        if not isinstance(top, (int, float)):
+            return
+        scroll_y = max(0, round(top))
+        moved = False
+        for group in self.scroll_groups:
+            spec, group_items, cur = group
+            if spec == "fixed":
+                target = scroll_y
+            else:
+                base, offset, limit = spec
+                target = max(0, min(limit, scroll_y + offset - base))
+            delta = target - cur
+            if delta:
+                moved = True
+                for item in group_items:
+                    self.canvas.move(item, 0, delta)
+                group[2] = target
+        if moved:
+            if self.selected_link is not None:
+                self._draw_link_focus(scroll_y)
+            if self.selection is not None:
+                self.selection.refresh_marks(self.canvas, scroll_y)
+
     def resize(self, event):
         self.message.configure(wraplength=max(1, event.width - 12))
+        height = getattr(event, "height", None)
+        height_changed = type(height) is int and 1 < height <= 16384 and height != self.viewport_height
+        if height_changed:
+            self.viewport_height = height
         if event.width != self.width:
             self.width = event.width
+            self.reflow()
+        elif height_changed and any(r.get("fixed") or r.get("sticky") for r in self.rows):
             self.reflow()
 
     def reflow(self):
@@ -1361,7 +1506,7 @@ class Viewer:
         try:
             self.headings = []
             self.metadata = {}
-            layout_document(self, self.width, self.zoom.get())
+            layout_document(self, self.width, self.zoom.get(), self.current_viewport_height())
         except ViewerError as exc:
             self.error(str(exc), disable=str(exc) == DISABLED)
             return
@@ -1403,102 +1548,140 @@ class Viewer:
         canvas.delete("all")
         self.canvas_links.clear()
         self.link_boxes = {}
+        self.link_box_rows = {}
         self.detail_order = {}
+        self.scroll_groups = []
         canvas.create_rectangle(0, 0, self.width, height, fill="white", outline="", tags="paper")
-        # 検索の一致は paper の直上、文字・下線・選択枠の下に置く。
+        # 段6be: z-index の昇順、同値・auto は文書順で層ごとに背景・枠線→文字を描く。
+        layers = {}
         for row in self.rows:
-            for left, top, right, bottom, color in row.get("fills", ()):
-                canvas.create_rectangle(left, top, right, bottom, fill=color,
-                                        outline="", tags=("paper", "background"))
-            for left, top, right, bottom, lines in row.get("borders", ()):
-                for side, width, style, color in lines:
-                    half = width / 2
-                    coords = ((left, top + half, right, top + half),
-                              (right - half, top, right - half, bottom),
-                              (left, bottom - half, right, bottom - half),
-                              (left + half, top, left + half, bottom))[side]
-                    dash = {"dotted": (width, width), "dashed": (3 * width, 2 * width)}
-                    canvas.create_line(*coords, width=width, fill=color,
-                                       dash=dash.get(style), tags=("paper", "border"))
-            for left, top, bottom, thickness, *colors in row.get("quotes", ()):
-                canvas.create_rectangle(left, top, left + thickness, bottom,
-                                        fill=colors[0] if colors else "#657589",
-                                        outline="", tags=("paper", "quote"))
-            if row.get("clipped"):
-                continue
-            if row.get("background"):
-                x, y, size = row["x"], draw_y(row), row["size"]
-                count = len(row.get("decoration", row["text"]))
-                width = row.get("rule", (count - 1) * row.get("advance", size) + size)
-                canvas.create_rectangle(x, y, x + width, y + size * 5 // 4,
-                                        fill=row["background"], outline="", tags=("paper", "background"))
-            elif "code" in row and not self.code_family:
-                size = row["size"]
-                for i, code in enumerate(row["code"]):
-                    if code:
-                        x, y = row["x"] + i * row.get("advance", size), draw_y(row)
-                        canvas.create_rectangle(x, y, x + size, y + size * 5 // 4,
-                                                fill=row.get("code_background", "#e8eef5"),
-                                                outline="", tags=("paper", "background"))
+            layers.setdefault(row.get("z", 0), []).append(row)
         items = {}
-        for row in self.rows:
-            if row.get("clipped"):
-                items[id(row)] = [None] * len(row["text"])
-                continue
-            items[id(row)] = []
-            size = row["size"]
-            if "rule" in row:
-                x, y = row["x"], row["y"] + size * 5 // 8
-                canvas.create_line(x, y, x + row["rule"], y, fill=row["color"], width=max(1, size // 16))
-                continue
-            # リンク番号は非負。開閉操作には文書内の details 番号を負に写す。
-            detail = -1 - row["detail"] if "detail" in row else None
-            if "preceding_links" in row:
-                self.detail_order[detail] = row["preceding_links"]
-            previous = None
-            for i, char in enumerate(row.get("decoration", row["text"])):
-                link = row["links"][i] if "links" in row else None
-                code = "code" in row and row["code"][i]
-                family = row.get("family")
-                if family == "monospace":
-                    name = self.code_family or "monospace"
-                elif family == "serif":
-                    name = "Noto Serif CJK JP"
-                elif family is None and code and self.code_family:
-                    name = self.code_family
-                else:
-                    name = HOST[2]
-                face = (name, -size)
-                if row.get("bold", code and not self.code_family and "background" in row):
-                    face += ("bold",)
-                if row.get("italic"):
-                    face += ("italic",)
-                if row.get("strike"):
-                    face += ("overstrike",)
-                if link is not None and row.get("link_decoration", True):
-                    face += ("underline",)
-                x, y = row["x"] + i * row.get("advance", size), draw_y(row)
-                item = canvas.create_text(x, y, anchor="nw",
-                                          text=char, fill=row["color"], font=face)
-                items[id(row)].append(item)
-                target = link if link is not None else detail
-                if row.get("underline"):
-                    thickness = max(1, size // 16)
-                    baseline = y + size * 5 // 4 - 2 * thickness
-                    line = canvas.create_line(x, baseline, x + size, baseline, fill=row["color"],
-                                              width=thickness, dash=(thickness, 2 * thickness))
-                    if target is not None:
-                        self.canvas_links[line] = target
-                if target is not None:
-                    self.canvas_links[item] = target
-                    # 折り返しをまたぐリンクは行ごとに枠を分ける。
-                    boxes = self.link_boxes.setdefault(target, [])
-                    if previous == target:
-                        boxes[-1][2] = x + size
+        for z in sorted(layers):
+            layer_rows = layers[z]
+            row_groups = {}
+            bg_paper = ("paper",) if z <= 0 else ()
+            for row in layer_rows:
+                group_items = None
+                if row.get("fixed") or row.get("sticky"):
+                    group_items = []
+                    spec = "fixed" if row.get("fixed") else tuple(row["sticky"])
+                    row_groups[id(row)] = group_items
+                    self.scroll_groups.append([spec, group_items, 0])
+                for left, top, right, bottom, color in row.get("fills", ()):
+                    item = canvas.create_rectangle(left, top, right, bottom, fill=color,
+                                                   outline="", tags=bg_paper + ("background",))
+                    if group_items is not None:
+                        group_items.append(item)
+                for left, top, right, bottom, lines in row.get("borders", ()):
+                    for side, width, style, color in lines:
+                        half = width / 2
+                        coords = ((left, top + half, right, top + half),
+                                  (right - half, top, right - half, bottom),
+                                  (left, bottom - half, right, bottom - half),
+                                  (left + half, top, left + half, bottom))[side]
+                        dash = {"dotted": (width, width), "dashed": (3 * width, 2 * width)}
+                        item = canvas.create_line(*coords, width=width, fill=color,
+                                                  dash=dash.get(style), tags=bg_paper + ("border",))
+                        if group_items is not None:
+                            group_items.append(item)
+                for left, top, bottom, thickness, *colors in row.get("quotes", ()):
+                    item = canvas.create_rectangle(left, top, left + thickness, bottom,
+                                                   fill=colors[0] if colors else "#657589",
+                                                   outline="", tags=bg_paper + ("quote",))
+                    if group_items is not None:
+                        group_items.append(item)
+                if row.get("clipped"):
+                    continue
+                if row.get("background"):
+                    x, y, size = row["x"], draw_y(row), row["size"]
+                    count = len(row.get("decoration", row["text"]))
+                    width = row.get("rule", (count - 1) * row.get("advance", size) + size)
+                    item = canvas.create_rectangle(x, y, x + width, y + size * 5 // 4,
+                                                   fill=row["background"], outline="",
+                                                   tags=bg_paper + ("background",))
+                    if group_items is not None:
+                        group_items.append(item)
+                elif "code" in row and not self.code_family:
+                    size = row["size"]
+                    for i, code in enumerate(row["code"]):
+                        if code:
+                            x, y = row["x"] + i * row.get("advance", size), draw_y(row)
+                            item = canvas.create_rectangle(x, y, x + size, y + size * 5 // 4,
+                                                           fill=row.get("code_background", "#e8eef5"),
+                                                           outline="", tags=bg_paper + ("background",))
+                            if group_items is not None:
+                                group_items.append(item)
+            for row in layer_rows:
+                group_items = row_groups.get(id(row))
+                if row.get("clipped"):
+                    items[id(row)] = [None] * len(row["text"])
+                    continue
+                items[id(row)] = []
+                size = row["size"]
+                if "rule" in row:
+                    x, y = row["x"], row["y"] + size * 5 // 8
+                    item = canvas.create_line(x, y, x + row["rule"], y, fill=row["color"],
+                                              width=max(1, size // 16))
+                    if group_items is not None:
+                        group_items.append(item)
+                    continue
+                # リンク番号は非負。開閉操作には文書内の details 番号を負に写す。
+                detail = -1 - row["detail"] if "detail" in row else None
+                if "preceding_links" in row:
+                    self.detail_order[detail] = row["preceding_links"]
+                previous = None
+                for i, char in enumerate(row.get("decoration", row["text"])):
+                    link = row["links"][i] if "links" in row else None
+                    code = "code" in row and row["code"][i]
+                    family = row.get("family")
+                    if family == "monospace":
+                        name = self.code_family or "monospace"
+                    elif family == "serif":
+                        name = "Noto Serif CJK JP"
+                    elif family is None and code and self.code_family:
+                        name = self.code_family
                     else:
-                        boxes.append([x, y, x + size, y + size * 5 // 4])
-                previous = target
+                        name = HOST[2]
+                    face = (name, -size)
+                    if row.get("bold", code and not self.code_family and "background" in row):
+                        face += ("bold",)
+                    if row.get("italic"):
+                        face += ("italic",)
+                    if row.get("strike"):
+                        face += ("overstrike",)
+                    if link is not None and row.get("link_decoration", True):
+                        face += ("underline",)
+                    x, y = row["x"] + i * row.get("advance", size), draw_y(row)
+                    item = canvas.create_text(x, y, anchor="nw",
+                                              text=char, fill=row["color"], font=face)
+                    items[id(row)].append(item)
+                    if group_items is not None:
+                        group_items.append(item)
+                    target = link if link is not None else detail
+                    if row.get("underline"):
+                        thickness = max(1, size // 16)
+                        baseline = y + size * 5 // 4 - 2 * thickness
+                        line = canvas.create_line(x, baseline, x + size, baseline, fill=row["color"],
+                                                  width=thickness, dash=(thickness, 2 * thickness))
+                        if group_items is not None:
+                            group_items.append(line)
+                        if target is not None:
+                            self.canvas_links[line] = target
+                    if target is not None:
+                        self.canvas_links[item] = target
+                        # 折り返しをまたぐリンクは行ごとに枠を分ける。
+                        boxes = self.link_boxes.setdefault(target, [])
+                        box_rows = self.link_box_rows.setdefault(target, [])
+                        if previous == target:
+                            boxes[-1][2] = x + size
+                        else:
+                            boxes.append([x, y, x + size, y + size * 5 // 4])
+                            box_rows.append(row)
+                    previous = target
+        self.row_items = items
         self.selection = BodySelection(self.rows, items)
+        self.update_scroll_positions()
 
 
 if __name__ == "__main__":

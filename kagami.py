@@ -74,9 +74,11 @@ def document_codec(data, charset):
 
 
 def layout(document: bytes, width: int, zoom: int = 100, *, links=None, controls=None,
-           anchors=None, headings=None, metadata=None, toggled=()) -> list[dict]:
+           anchors=None, headings=None, metadata=None, toggled=(),
+           viewport_height=None) -> list[dict]:
     return _process(document, width, zoom, links, False, controls,
-                    anchors=anchors, headings=headings, metadata=metadata, toggled=toggled)
+                    anchors=anchors, headings=headings, metadata=metadata, toggled=toggled,
+                    viewport_height=viewport_height)
 
 
 def check_https_document(document: bytes, charset="") -> bytes:
@@ -84,12 +86,15 @@ def check_https_document(document: bytes, charset="") -> bytes:
 
 
 def _process(document, width, zoom, links, check_https, controls=None, charset="",
-             anchors=None, headings=None, metadata=None, toggled=()):
+             anchors=None, headings=None, metadata=None, toggled=(), viewport_height=None):
     if len(document) > MAX_BYTES:
         raise ViewerError("入力が64 KiBを超えています")
     if not (type(width) is int and 1 <= width <= 16384
             and type(zoom) is int and zoom in (100, 200)):
         raise ViewerError("幅または拡大率が対象外です")
+    if viewport_height is not None and not (type(viewport_height) is int and 1 <= viewport_height <= 16384):
+        raise ViewerError("幅または拡大率が対象外です")
+    vh = DEFAULT_VIEWPORT_HEIGHT * (zoom // 100) if viewport_height is None else viewport_height
     if sys.platform != HOST[0]:
         raise ViewerError(DISABLED)
     if isinstance(document, CheckedDocument):
@@ -97,7 +102,8 @@ def _process(document, width, zoom, links, check_https, controls=None, charset="
     try:
         worker = subprocess.run(
             [sys.executable, "-I", "-S", str(Path(__file__).resolve()),
-             str(width), str(zoom), str(int(check_https)), charset, json.dumps(sorted(toggled))],
+             str(width), str(zoom), str(int(check_https)), charset, json.dumps(sorted(toggled)),
+             str(vh)],
             input=document, capture_output=True, timeout=SECONDS,
             env={}, cwd="/", start_new_session=True,
         )
@@ -752,7 +758,7 @@ def clip_rows(rows, first, bottom, skip_ids=None):
     # Tk の文字は一字単位。収まらない文字もコピー用の行順とリンクを保つ。
     for i in range(first, len(rows)):
         row = rows[i]
-        if skip_ids and id(row) in skip_ids:
+        if (skip_ids and id(row) in skip_ids) or row.get("fixed"):
             continue
         if row["y"] + row.get("dy", 0) + row["size"] * 5 // 4 > bottom:
             row["clipped"] = True
@@ -787,10 +793,13 @@ class Box:
                                 padding=box_px(e.padding, width / scale)) for e in edges]
         horizontal = sum((e.margin + e.padding + e.width) * scale
                          for e in (edges[1], edges[3]))
-        # 段6bc/6bd: 浮動の向き・絶対配置の状態・包含ブロックの幅・未解決の絶対配置子要素。
+        # 段6bc/6bd/6be: 浮動・絶対・固定・粘着の状態、包含ブロックの幅、未解決の子要素。
         self.floating = None
         self.absolute = False
+        self.fixed = False
+        self.sticky = False
         self.pending_absolutes = None
+        self.pending_stickies = None
         self.containing = width
         self.inset = []
         self.margin = []
@@ -1042,11 +1051,16 @@ POSITIONS = ("static", "relative", "absolute", "fixed", "sticky")
 MAX_FLOATS = 64
 # 段6bd: 配置領域（文書・表のセル）ごとに絶対配置とする要素の上限。
 MAX_ABSOLUTES = 64
+# 段6be: 固定配置（文書ごと）・粘着配置（配置領域ごと）の上限と既定表示領域高さ。
+MAX_FIXED = 64
+MAX_STICKY = 64
+DEFAULT_VIEWPORT_HEIGHT = 600
 BoxStart = namedtuple("BoxStart", "style")
-# float は "left"・"right"、clear は "left"・"right"・"both"、offset は position:relative /
-# absolute の (top, right, bottom, left)、position は "relative"・"absolute"。いずれも継承しない。
-Frame = namedtuple("Frame", "edges widths heights clip background float clear offset position",
-                   defaults=(None, None, None, None))
+# float は "left"・"right"、clear は "left"・"right"・"both"、offset は position の
+# (top, right, bottom, left)、position は "relative"・"absolute"・"fixed"・"sticky"、
+# z_index は配置済み要素の整数値。いずれも継承しない。
+Frame = namedtuple("Frame", "edges widths heights clip background float clear offset position z_index",
+                   defaults=(None, None, None, None, None))
 EMPTY_EDGES = (Edge(0, 0, 0, "none", "transparent"),) * 4
 
 
@@ -1091,7 +1105,7 @@ def parse_value(name, value):
     value = value.lower()
     result = {}
     if MATH_OPEN.match(value) and not BOX_PROPERTY.fullmatch(name):
-        scalar = name == "opacity"
+        scalar = name in ("opacity", "z-index")
         parsed = calculate(value, None if scalar else 16)
         if not parsed:
             return result
@@ -1113,7 +1127,10 @@ def parse_value(name, value):
                     result[name] = Relative(value)
             return result
         if scalar:
-            result[name] = max(0, min(1, number))
+            if name == "opacity":
+                result[name] = max(0, min(1, number))
+            elif not length:
+                result[name] = max(-2147483648, min(2147483647, round(number)))
         elif name == "font-weight" and not length and 100 <= number <= 900 and number % 100 == 0:
             result[name] = number >= 600
         elif name == "line-height":
@@ -1170,8 +1187,12 @@ def parse_value(name, value):
     elif name == "clear" and value in CLEARS:
         result[name] = value
     elif name == "position" and value in POSITIONS:
-        # absolute・fixed・sticky はカスケードでは勝つが、配置では従来どおり無視する。
         result[name] = value
+    elif name == "z-index":
+        if value == "auto":
+            result[name] = None
+        elif re.fullmatch(r"[+-]?[0-9]+", value):
+            result[name] = max(-2147483648, min(2147483647, int(value)))
     elif name == "text-align" and value in ("left", "center", "right", "justify"):
         result[name] = value
     elif name == "text-decoration":
@@ -1654,7 +1675,7 @@ VARIABLE_PROPERTIES = set(LENGTH_KEYS) | set("""
 content display overflow visibility font-weight font-style text-transform opacity text-indent
 letter-spacing word-spacing text-align text-decoration line-height font-size
 color background-color font-family container-type container-name container
-float clear position
+float clear position z-index
 """.split())
 SUPPORTS_TERM = re.compile(r"([\w-]*)\(")
 SUPPORTS_OPERATOR = re.compile(r"\s+(and|or)\s+", re.I | re.ASCII)
@@ -1688,9 +1709,6 @@ def supports_declaration(name, value):
         value = "".join("var(--x)" if isinstance(p, tuple) else p for p in parts)
     # display の受理だけでは flex・grid 等の配置には対応していない。
     if name == "display" and value not in ("none", "block", "inline"):
-        return False
-    # position は static・relative・absolute を配置に反映する。
-    if name == "position" and value not in ("static", "relative", "absolute"):
         return False
     return bool(parse_value(name, value))
 
@@ -2741,9 +2759,9 @@ class Stylesheet:
             if definite is not None:
                 definite = max(low or 0, min(definite, high if high is not None else definite))
             sized = any(v is not None for v in heights)
-            floating = clear = offset = position = None
+            floating = clear = offset = position = z_index = None
             if tag in BLOCKS and tag not in TABLE_TAGS:
-                # 段6bc/6bd: 表の内部・html・body・行内要素の指定は無視する。非表示の要素は浮動・絶対配置にしない。
+                # 段6bc/6bd/6be: 表の内部・html・body・行内要素の指定は無視する。非表示の要素は浮動・絶対・固定・粘着・重なり順の対象にしない。
                 pos = props.get("position")
                 if pos == "relative":
                     position = "relative"
@@ -2751,26 +2769,36 @@ class Stylesheet:
                                    for v in (props.get(key) for key in OFFSET_KEYS))
                     if not any(v is not None for v in offset):
                         offset = None
-                elif pos == "absolute" and visible:
-                    position = "absolute"
+                elif pos in ("absolute", "fixed") and visible:
+                    position = pos
                     offset = tuple(v._replace(cq=cq) if isinstance(v, Relative) else v
                                    for v in (props.get(key) for key in OFFSET_KEYS))
-                if position != "absolute":
+                elif pos == "sticky" and visible:
+                    position = "sticky"
+                    offset = tuple(v._replace(cq=cq) if isinstance(v, Relative) else v
+                                   for v in (props.get(key) for key in OFFSET_KEYS))
+                    if not any(v is not None for v in offset):
+                        offset = None
+                if visible and position is not None and props.get("z-index") is not None:
+                    z_index = props["z-index"]
+                if position not in ("absolute", "fixed"):
                     if visible and props.get("float") in ("left", "right"):
                         floating = props["float"]
                     if props.get("clear") in ("left", "right", "both"):
                         clear = props["clear"]
+            out_of_flow = position in ("absolute", "fixed")
             real_frame = bool(edges or any(limits) or sized or floating or clear or offset
-                              or position == "absolute")
+                              or out_of_flow or z_index is not None)
             real_count = sum(1 for f in boxes
                              if f.edges is not EMPTY_EDGES or any(f.widths)
                              or any(v is not None for v in f.heights)
-                             or f.float or f.clear or f.offset or f.position == "absolute")
-            if (real_frame and real_count < 8) or (position == "relative" and not real_frame and len(boxes) < 64):
-                clip = (sized or position == "absolute") and props.get("overflow") in ("hidden", "clip")
-                frame_bg = background if (sized or position == "absolute") else None
+                             or f.float or f.clear or f.offset
+                             or f.position in ("absolute", "fixed") or f.z_index is not None)
+            if (real_frame and real_count < 8) or (position in ("relative", "sticky") and not real_frame and len(boxes) < 64):
+                clip = (sized or out_of_flow) and props.get("overflow") in ("hidden", "clip")
+                frame_bg = background if (sized or out_of_flow) else None
                 boxes += (Frame(edges or EMPTY_EDGES, limits, heights, clip, frame_bg,
-                                floating, clear, offset, position),)
+                                floating, clear, offset, position, z_index),)
         elif edges:
             inline = edges
         return Style(color, props.get("font-size", parent.size),
@@ -3175,7 +3203,7 @@ class Document(PageParser):
                 # 本文のないブロックでも高さと背景を確保する。
                 if (tag not in TABLE_TAGS and tag != "hr" and len(style.boxes) > style.container
                         and (any(v is not None for v in style.boxes[-1].heights)
-                             or (style.boxes[-1].position == "absolute"
+                             or (style.boxes[-1].position in ("absolute", "fixed")
                                  and style.boxes[-1].offset[0] is not None
                                  and style.boxes[-1].offset[2] is not None))):
                     self.add_block(BoxStart(style))
@@ -3678,10 +3706,14 @@ class Document(PageParser):
                 previous = (char, link, code, color, effects, background, shift, size)
                 yield previous
 
-    def lines(self, width, zoom):
+    def lines(self, width, zoom, viewport_height=None):
         self.marked = set()
         self.custom_heights = self.box_count = 0
         self.zoom = zoom
+        self.viewport_width = width
+        self.viewport_height = (DEFAULT_VIEWPORT_HEIGHT * (zoom // 100)
+                                if viewport_height is None else viewport_height)
+        self.fixed_count = 0
         out = []
         self.height = self.place(self.blocks, 0, width, 0, out, False, root=True)
         used = {i for row in out for i in row.get("links", ()) if i is not None}
@@ -3732,6 +3764,12 @@ class Document(PageParser):
                 inner_bottom = max(inner_bottom,
                                    self.resolve_absolutes(abox.pending_absolutes, pad_l, pad_t,
                                                           pad_w, pad_h, scale, child_clip))
+            if abox.pending_stickies and not abox.fixed:
+                parent_bottom = final_h - abox.inset[2]
+                for srows, stop_y, sbot_y, top_px in abox.pending_stickies:
+                    max_shift = max(0, parent_bottom - sbot_y)
+                    for r in srows:
+                        r["sticky"] = [stop_y, top_px, max_shift]
             if arows:
                 if aframe.background and final_h > abox.margin[0] + abox.margin[2]:
                     mt, mr, mb, ml = abox.margin
@@ -3754,8 +3792,12 @@ class Document(PageParser):
             ay = max(-limit, min(limit, ay))
             if ax or ay:
                 for row in arows:
+                    if row.get("fixed"):
+                        continue
                     row["x"] += ax
                     row["y"] += ay
+                    if ay and "sticky" in row:
+                        row["sticky"][0] += ay
                     if "fills" in row:
                         row["fills"] = [(l + ax, t + ay, r + ax, b + ay, c)
                                         for l, t, r, b, c in row["fills"]]
@@ -3765,8 +3807,19 @@ class Document(PageParser):
                     if "quotes" in row:
                         row["quotes"] = [(l + ax, t + ay, b + ay, *rest)
                                          for l, t, b, *rest in row["quotes"]]
-            for row in arows:
-                row.setdefault("copy_line", (-1 - abox.abs_id, row["y"]))
+            if abox.fixed:
+                for row in arows:
+                    if not row.get("fixed"):
+                        row["fixed"] = True
+                        row.pop("sticky", None)
+                        row.setdefault("copy_line", (-1000 - abox.fixed_id, row["y"]))
+            else:
+                for row in arows:
+                    if not row.get("fixed"):
+                        row.setdefault("copy_line", (-1 - abox.abs_id, row["y"]))
+            if aframe.z_index is not None:
+                for row in arows:
+                    row.setdefault("z", aframe.z_index)
             if ay:
                 for key in self.anchor_order[a_start:a_end]:
                     self.anchors[key] += ay
@@ -3774,10 +3827,10 @@ class Document(PageParser):
                     tag, title, pos = self.headings[i]
                     self.headings[i] = tag, title, pos + ay
             bottom_y = ay + inner_bottom
-            if clip_bottom is not None:
+            if clip_bottom is not None and not abox.fixed:
                 clip_rows(arows, 0, clip_bottom)
                 bottom_y = min(bottom_y, clip_bottom)
-            if arows:
+            if arows and not abox.fixed:
                 max_bottom = max(max_bottom, bottom_y)
         return max_bottom
 
@@ -3788,11 +3841,13 @@ class Document(PageParser):
         active = []
         # 段6bc: この配置領域の浮動要素（向き、左端、右端、上端、下端）。
         floats = []
-        # 段6bd: 絶対配置要素の遅延解決用状態（出現時のみ確保）。
+        # 段6bd/6be: 絶対・固定・粘着配置の解決用状態（出現時のみ確保）。
         cur_out = out
         initial_y = y
         abs_count = 0
+        sticky_count = 0
         root_absolutes = None
+        root_stickies = None
         abs_row_ids = None
         max_abs_bottom = initial_y
 
@@ -3819,7 +3874,7 @@ class Document(PageParser):
             return y
 
         def close_boxes(count):
-            nonlocal y, previous, cur_out, max_abs_bottom, root_absolutes, abs_row_ids
+            nonlocal y, previous, cur_out, max_abs_bottom, root_absolutes, root_stickies, abs_row_ids
             while len(active) > count:
                 frame, box, x, top, width, first = active.pop()
                 start = top + box.inset[0]
@@ -3829,7 +3884,7 @@ class Document(PageParser):
                 if high is not None:
                     height = min(height, round(high * scale))
                 height = max(height, round((low or 0) * scale))
-                if box.absolute:
+                if box.absolute or box.fixed:
                     if height < natural and frame.clip:
                         bottom = start + height
                         clip_rows(cur_out, 0, bottom, abs_row_ids)
@@ -3861,7 +3916,11 @@ class Document(PageParser):
                              box.static_x, box.static_y,
                              box.first_anchor, len(self.anchor_order),
                              box.first_heading, len(self.headings))
-                    if box.cb_box is not None:
+                    if box.fixed:
+                        # 段6be: 固定配置要素はビューポート基準で即時解決し、文書高さには含めない。
+                        self.resolve_absolutes(
+                            [entry], 0, 0, self.viewport_width, self.viewport_height, scale)
+                    elif box.cb_box is not None:
                         if box.cb_box.pending_absolutes is None:
                             box.cb_box.pending_absolutes = []
                         box.cb_box.pending_absolutes.append(entry)
@@ -3882,7 +3941,8 @@ class Document(PageParser):
                     height = max(height, natural)
                 y = start + height + box.inset[2]
                 has_bg = bool(frame.background
-                              and (frame.position != "absolute" or any(v is not None for v in frame.heights)))
+                              and (frame.position not in ("absolute", "fixed")
+                                   or any(v is not None for v in frame.heights)))
                 if (first == len(cur_out) and y > top + box.margin[0] + box.margin[2]
                         and (has_bg or box.lines) and any(v is not None for v in frame.heights)):
                     cur_out.append(dict(tag="div", text="", x=x, y=top, size=unit, color="#000000"))
@@ -3904,8 +3964,32 @@ class Document(PageParser):
                     resolved_bottom = self.resolve_absolutes(
                         box.pending_absolutes, pad_l, pad_t, pad_w, pad_h, scale, clip_y)
                     max_abs_bottom = max(max_abs_bottom, resolved_bottom)
-                if frame.offset and frame.position != "absolute" and first < len(cur_out):
+                if box.pending_stickies:
+                    parent_bottom = start + height
+                    for srows, stop_y, sbot_y, top_px in box.pending_stickies:
+                        max_shift = max(0, parent_bottom - sbot_y)
+                        for r in srows:
+                            r["sticky"] = [stop_y, top_px, max_shift]
+                if box.sticky and frame.offset and frame.offset[0] is not None and first < len(cur_out):
+                    limit = 16384 * scale
+                    top_px = max(-limit, min(limit, pixels(frame.offset[0], self.viewport_height, scale)))
+                    srows = [r for r in cur_out[first:] if not r.get("fixed") and "sticky" not in r]
+                    if srows:
+                        sentry = (srows, top, y, top_px)
+                        if active:
+                            parent_box = active[-1][1]
+                            if parent_box.pending_stickies is None:
+                                parent_box.pending_stickies = []
+                            parent_box.pending_stickies.append(sentry)
+                        else:
+                            if root_stickies is None:
+                                root_stickies = []
+                            root_stickies.append(sentry)
+                if frame.offset and frame.position == "relative" and first < len(cur_out):
                     self.offset_rows(cur_out, first, frame.offset, box.containing)
+                if frame.z_index is not None and first < len(cur_out):
+                    for row in cur_out[first:]:
+                        row.setdefault("z", frame.z_index)
                 if box.floating:
                     # 浮動要素は通常の流れを進めず、置く前の位置から後続を回り込ませる。
                     floats.append((box.floating, x, x + width, top, y))
@@ -3943,7 +4027,7 @@ class Document(PageParser):
             # 段6bc: clear だけの空要素は節間の隙間を作らず、前の節として数えない。
             # 祖先の枠も同時に開く場合は、枠の内側に隙間が入らないよう通常どおり扱う。
             marker_only = (isinstance(block, BoxStart) and common >= len(style.boxes) - 1
-                           and style.boxes[-1].position != "absolute"
+                           and style.boxes[-1].position not in ("absolute", "fixed")
                            and not any(v is not None for v in style.boxes[-1].heights))
             if marker_only:
                 gap = 0
@@ -3952,24 +4036,35 @@ class Document(PageParser):
             containing = available
             for index, frame in enumerate(style.boxes):
                 if index >= common:
-                    if frame.position == "absolute" and abs_count < MAX_ABSOLUTES:
-                        abs_count += 1
-                        cb_entry = None
-                        for entry in reversed(active):
-                            if entry[0].position in ("relative", "absolute"):
-                                cb_entry = entry
-                                break
-                        if cb_entry is not None:
-                            cb_box, cb_w_outer = cb_entry[1], cb_entry[4]
-                            cb_width = max(0, cb_w_outer - cb_box.margin[1] - cb_box.margin[3]
-                                           - cb_box.border[1] - cb_box.border[3])
-                        else:
+                    if ((frame.position == "fixed" and self.fixed_count < MAX_FIXED)
+                            or (frame.position == "absolute" and abs_count < MAX_ABSOLUTES)):
+                        is_fixed = frame.position == "fixed"
+                        if is_fixed:
+                            self.fixed_count += 1
                             cb_box = None
-                            cb_width = available
+                            cb_width = self.viewport_width
+                        else:
+                            abs_count += 1
+                            cb_entry = None
+                            for entry in reversed(active):
+                                if entry[0].position in ("relative", "absolute", "fixed", "sticky"):
+                                    cb_entry = entry
+                                    break
+                            if cb_entry is not None:
+                                cb_box, cb_w_outer = cb_entry[1], cb_entry[4]
+                                cb_width = max(0, cb_w_outer - cb_box.margin[1] - cb_box.margin[3]
+                                               - cb_box.border[1] - cb_box.border[3])
+                            else:
+                                cb_box = None
+                                cb_width = available
                         preferred, minimum, maximum = frame.widths
                         box = Box(frame.edges, cb_width or available, reserve, scale)
-                        box.absolute = True
-                        box.abs_id = abs_count
+                        if is_fixed:
+                            box.fixed = True
+                            box.fixed_id = self.fixed_count
+                        else:
+                            box.absolute = True
+                            box.abs_id = abs_count
                         box.cb_box = cb_box
                         box.saved_out = cur_out
                         box.saved_floats = floats[:]
@@ -4019,6 +4114,9 @@ class Document(PageParser):
                         preferred, minimum, maximum = frame.widths
                         box = Box(frame.edges, width, reserve, scale)
                         box.floating, box.flow = floating, flow
+                        if frame.position == "sticky" and sticky_count < MAX_STICKY:
+                            sticky_count += 1
+                            box.sticky = True
                         if frame.clip:
                             box.first_anchor = len(self.anchor_order)
                             box.first_heading = len(self.headings)
@@ -4086,15 +4184,20 @@ class Document(PageParser):
                     # 空の表などは今回開いた枠と節間の隙間をまとめて戻す。
                     while len(active) > common:
                         _, rbox, *_ = active.pop()
-                        if rbox.absolute:
+                        if rbox.absolute or rbox.fixed:
                             cur_out = rbox.saved_out
                             floats[:] = rbox.saved_floats
                             previous = rbox.saved_previous
-                            abs_count -= 1
+                            if rbox.fixed:
+                                self.fixed_count -= 1
+                            else:
+                                abs_count -= 1
+                        elif rbox.sticky:
+                            sticky_count -= 1
                     y = before
                 else:
                     # 非表示の行は高さを持つ。節間の隙間だけを取り除く。
-                    if not any(active[i][1].absolute for i in range(common, len(active))):
+                    if not any(active[i][1].absolute or active[i][1].fixed for i in range(common, len(active))):
                         y -= gap
                         for i in range(common, len(active)):
                             edges, box, bx, by, bw, first = active[i]
@@ -4118,8 +4221,13 @@ class Document(PageParser):
                 root_absolutes, left, initial_y, available, max(0, y - initial_y), scale)
             max_abs_bottom = max(max_abs_bottom, resolved_bottom)
         if root:
-            # 段6bd: 文書全体の高さ・スクロール範囲には絶対配置要素の下端を含める。
+            # 段6bd: 文書全体の高さ・スクロール範囲には絶対配置要素の下端を含める（固定配置は含めない）。
             y = max(y, max_abs_bottom)
+        if root_stickies:
+            for srows, stop_y, sbot_y, top_px in root_stickies:
+                max_shift = max(0, y - sbot_y)
+                for r in srows:
+                    r["sticky"] = [stop_y, top_px, max_shift]
         return y
 
     def offset_rows(self, out, first, offset, containing):
@@ -4145,11 +4253,15 @@ class Document(PageParser):
         if not dx and not dy:
             return
         for row in out[first:]:
+            if row.get("fixed"):
+                continue
             row["x"] += dx
             if dy:
                 row["dy"] = row.get("dy", 0) + dy
                 if not row["dy"]:
                     del row["dy"]
+                if "sticky" in row:
+                    row["sticky"][0] += dy
             if "fills" in row:
                 row["fills"] = [(l + dx, t + dy, r + dx, b + dy, c) for l, t, r, b, c in row["fills"]]
             if "borders" in row:
@@ -4423,20 +4535,23 @@ class Document(PageParser):
                                                 bold or cell.header))
                 # セル上部の余白は描画位置に残し、先頭行のコピー位置を揃える。
                 if start < len(out) and before != self.box_count:
-                    first = out[start]["y"]
-                    if first > y:
+                    first_normal = next((r for r in out[start:] if not r.get("fixed")), None)
+                    if first_normal is not None and first_normal["y"] > y:
+                        first = first_normal["y"]
                         for run in out[start:]:
-                            if run["y"] == first:
+                            if not run.get("fixed") and run["y"] == first:
                                 run["dy"] = run.get("dy", 0) + first - y
                                 run["y"] = y
             # 行間に罫線だけの行を作ると、その分まで本文に混ざる。
-            if any("copy_line" in run for run in out[first_run:]):
+            if any("copy_line" in run and not run.get("fixed") for run in out[first_run:]):
                 # 同じ高さに重なる行をセルごとに数え、他のセルと罫線にも同じ行番号を使う。
                 lines = {}
                 cell_starts.append(len(out))
                 for start, stop in zip(cell_starts, cell_starts[1:]):
                     numbers = {}
                     for run in out[start:stop]:
+                        if run.get("fixed"):
+                            continue
                         pos = run["y"]
                         at_y = numbers.setdefault(pos, {})
                         key = tuple(run.get("copy_line", ()))
@@ -4452,7 +4567,7 @@ class Document(PageParser):
                 y = bottom
                 continue
             if heights != self.custom_heights:
-                tops = sorted({row["y"] for row in out[first_run:]})
+                tops = sorted({row["y"] for row in out[first_run:] if not row.get("fixed")})
             else:
                 tops = range(y, bottom, step)
             for line in tops:
@@ -4566,6 +4681,7 @@ def isolate(memory=MEMORY):
 
 def main():
     width, zoom, check_https = map(int, sys.argv[1:4])
+    viewport_height = int(sys.argv[6]) if len(sys.argv) > 6 else None
     for codec in set(CHARSETS.values()):
         codecs.lookup(codec)
     try:
@@ -4621,7 +4737,7 @@ def main():
         if legacy:
             controls = ["legacy"]
         output = (codec, source) if check_https else (
-            doc.lines(width, zoom), doc.targets, controls, doc.anchors, doc.headings,
+            doc.lines(width, zoom, viewport_height), doc.targets, controls, doc.anchors, doc.headings,
             "".join(doc.title_parts), codec, size, doc.height)
         sys.stdout.buffer.write(json.dumps(output).encode())
         return 0
