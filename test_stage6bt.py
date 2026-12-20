@@ -324,6 +324,36 @@ class ReviewFixTests(unittest.TestCase):
         self.assertEqual(at(got, "b")[0], 112)
 
 
+class SecondReviewFixTests(unittest.TestCase):
+    def test_html_colgroup_with_table_column_group_display_keeps_table(self):
+        html = ('<table><colgroup style="display:table-column-group"><col width="100"></colgroup>'
+                '<tr><td>a</td><td>b</td></tr></table>')
+        got = spots(html)
+        self.assertEqual((at(got, "a"), at(got, "b")), ((0, 0), (112, 0)))
+        got = spots('<table><colgroup style="display:table-column-group;width:100px"></colgroup>'
+                    '<tr><td>a</td><td>b</td></tr></table>')
+        self.assertEqual((at(got, "a"), at(got, "b")), ((0, 0), (112, 0)))
+
+    def test_natural_width_uses_cell_column_position_and_visual_first_row(self):
+        span = ('<table style="display:inline-table;table-layout:fixed"><tr><td colspan="2">a</td><td width="160">b</td></tr>'
+                '<tr><td>1</td><td>2</td><td>1234567890</td></tr></table><span>AFTER</span>')
+        cols = span.replace("<tr><td colspan", '<col><col><col width="160"><tr><td colspan', 1).replace(' width="160">b', ">b")
+        self.assertEqual(spots(span, width=400), spots(cols, width=400))
+        self.assertEqual(at(spots(span, width=400), "AFTER")[0], 224)
+        foot = ('<table style="display:inline-table;table-layout:fixed"><tfoot><tr><td width="200">f1</td><td>f2</td></tr></tfoot>'
+                '<tbody><tr><td width="64">b1</td><td>b2</td></tr></tbody></table><span>AFTER</span>')
+        got = spots(foot)
+        self.assertEqual(at(got, "b2")[0], 80)
+        self.assertEqual(at(got, "AFTER")[0], 112)
+
+    def test_col_hidden_attribute_is_ignored(self):
+        got = spots('<table><colgroup><col hidden width="100"></colgroup><tr><td>a</td><td>b</td></tr></table>')
+        self.assertEqual(at(got, "b")[0], 32)
+        got = spots('<table><col hidden width="100"><col width="64"><tr><td>a</td><td>b</td></tr></table>')
+        self.assertEqual(at(got, "a")[0], 0)
+        self.assertEqual(at(got, "b")[0], 80)
+
+
 class ExistingBehaviourTests(unittest.TestCase):
     def test_colspan_rowspan_caption_and_groups(self):
         html = ("<table><caption>cap</caption><tfoot><tr><td>f1</td><td>f2</td></tr></tfoot>"

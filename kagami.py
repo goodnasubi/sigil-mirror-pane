@@ -3927,7 +3927,8 @@ class Stylesheet:
         disp_val = props.get("display")
         table_role = None
         if (disp_val is not None and disp_val in TABLE_PART_DISPLAYS
-                and tag not in ("html", "body") and tag not in TABLE_TAGS and not parent.flexc):
+                and tag not in ("html", "body") and tag not in TABLE_TAGS and tag not in ("col", "colgroup")
+                and not parent.flexc):
             pos_val = props.get("position")
             if not (visible and (pos_val in ("absolute", "fixed") or props.get("float") in ("left", "right"))):
                 table_role = TABLE_PART_DISPLAYS[disp_val]
@@ -4778,7 +4779,8 @@ class Document(PageParser):
 
     def add_col(self, props, attributes):
         # 段6bt: <col>（span 列）。CSS の width を優先し、なければ width 属性（px・%）。非表示の列は幅を数えない。
-        if props.get("display") == "none" or not self.stack[-1][1].displayed:
+        if (props.get("display", "none" if "hidden" in attributes else None) == "none"
+                or not self.stack[-1][1].displayed):
             return
         spec = props.get("width")
         if spec is None:
@@ -7856,9 +7858,16 @@ class Document(PageParser):
         # 列要素の width（固定配置では先頭行のセルの width）を字数へ。割合は表の幅が定まる前なので 0 として扱う。
         spec = table.cols[index] if index < len(table.cols) else None
         if spec is None and table.fixed and table.rows:
-            first = table.rows[0][2]
-            if index < len(first) and first[index].span == 1:
-                spec = first[index].width
+            # 見た目の先頭行（thead・本体・tfoot の順）で、列の位置が index に一致する span 1 のセル。
+            first = min(table.rows, key=lambda row: {"thead": -1, "tfoot": 1}.get(row[0], 0))[2]
+            column = 0
+            for cell in first:
+                if column == index and cell.span == 1:
+                    spec = cell.width
+                    break
+                column += cell.span
+                if column > index:
+                    break
         if spec is None:
             return 0
         scale = self.zoom // 100
