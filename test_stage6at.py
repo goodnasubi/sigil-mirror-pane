@@ -15,9 +15,10 @@ class SupportsTests(unittest.TestCase):
                'selector(div > p:is(.a,#b))', 'selector([title=")"])',
                'selector(p:nth-child(2)) and (font-style:italic)',
                'unknown(x) or (color:red)',
-               'font-tech(color-COLRv1) or (visibility:hidden)']
+               'font-tech(color-COLRv1) or (visibility:hidden)',
+               '(position:fixed)']
         no = ['(height:none)', '(display:flex)', '(display:grid)', '(display:bad)',
-              '(width:-1px)', '(color:unknown)', '(position:fixed)',
+              '(width:-1px)', '(color:unknown)',
               '(unknown:var(--x))', '(color:red) and (height:none)',
               'selector(p::first-line)', 'selector(a:hover)',
               'selector(a,b)', 'font-format(woff2)',
