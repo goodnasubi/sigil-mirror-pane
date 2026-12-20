@@ -180,14 +180,34 @@ MAX_TABLE_DEPTH = 8
 SEPARATOR = "│"
 
 
+TABLE_PART_DISPLAYS = {
+    "table-row-group": "tbody",
+    "table-header-group": "thead",
+    "table-footer-group": "tfoot",
+    "table-row": "tr",
+    "table-cell": "td",
+    "table-caption": "caption",
+}
+
+
 class Table:
-    def __init__(self, style):
+    def __init__(self, style, css=False):
         self.style = style
+        self.css = css
         self.caption = []
         self.rows = []
         self.current_row = None
         self.group = None
         self.group_id = 0
+
+
+class CssTable:
+    def __init__(self, parent_depth, container_depth, table, base_boxes_len):
+        self.parent_depth = parent_depth
+        self.container_depth = container_depth
+        self.table = table
+        self.base_boxes_len = base_boxes_len
+        self.implicit_row = False
 
 
 class Cell:
@@ -493,8 +513,8 @@ def valid_display(value):
 
 Rule = namedtuple("Rule", "style identifiers")
 Style = namedtuple("Style", "color size background displayed visible reduced script weight italic align decoration leading family boxes inline lang "
-                   "indent letter word transform opacity ink paper container definite enlarged flexc valign",
-                   defaults=(None, None, 0, 0, "none", 1, "#000000", "#ffffff", 0, None, False, False, None))
+                   "indent letter word transform opacity ink paper container definite enlarged flexc valign table_role",
+                   defaults=(None, None, 0, 0, "none", 1, "#000000", "#ffffff", 0, None, False, False, None, None))
 DEFAULT_STYLE = Style("#000000", None, None, True, True, False, 0, None, None, "left", None, None, None, (), None)
 
 
@@ -2689,7 +2709,9 @@ SUPPORTS_OPERATOR = re.compile(r"\s+(and|or)\s+", re.I | re.ASCII)
 SUPPORTS_DECL = re.compile(rf"({IDENT})\s*:\s*")
 SUPPORTED_DISPLAYS = frozenset(("none", "block", "inline", "flex", "grid", "inline-grid", "block grid", "inline grid",
                                 "inline-flex", "inline flex", "inline-block", "inline flow-root", "flow-root", "block flow-root",
-                                "table", "block table", "inline-table", "inline table"))
+                                "table", "block table", "inline-table", "inline table",
+                                "table-row-group", "table-header-group", "table-footer-group",
+                                "table-row", "table-cell", "table-caption"))
 
 
 def supports_declaration(name, value):
@@ -3760,6 +3782,8 @@ class Stylesheet:
         names = props.get("container-name", frozenset())
         cq = self.container_sizes(state.context)
         style = self.style(tag, attributes, parent, props, cq)
+        if style.table_role is not None:
+            state.table = True
         if kind in ("size", "inline-size"):
             # 祖先と自身の様式は確定済み。子孫の照合前に寸法を1回だけ求める。
             style_sig, variables, style_props = 0, None, None
@@ -3844,14 +3868,32 @@ class Stylesheet:
         paper = background or parent.paper
         if background:
             background = composite(background, parent.paper, parent.background, opacity)
-        edges = box_edges(props, color, parent, opacity, cq, tag in BLOCKS and (tag not in TABLE_TAGS or tag == "table"))
+        disp_val = props.get("display")
+        table_role = None
+        if (disp_val is not None and disp_val in TABLE_PART_DISPLAYS
+                and tag not in ("html", "body") and tag not in TABLE_TAGS and not parent.flexc):
+            pos_val = props.get("position")
+            if not (visible and (pos_val in ("absolute", "fixed") or props.get("float") in ("left", "right"))):
+                table_role = TABLE_PART_DISPLAYS[disp_val]
+        is_table_cell = table_role == "td"
+        is_table_caption = table_role == "caption"
+        is_table_struct = table_role is not None and not is_table_cell and not is_table_caption
+        if is_table_struct:
+            edges = None
+        else:
+            edges = box_edges(props, color, parent, opacity, cq,
+                              (tag in BLOCKS and (tag not in TABLE_TAGS or tag == "table"))
+                              or is_table_cell or is_table_caption)
+            if is_table_cell and edges:
+                edges = tuple(edge._replace(margin=0, auto=False) for edge in edges)
+                if edges == EMPTY_EDGES:
+                    edges = None
         if edges and not visible:
             # 子が visible に戻っても、親の枠は幅だけを残す。
             edges = tuple(edge._replace(color="transparent") for edge in edges)
         indent, container = parent.indent, parent.container
         definite = parent.definite
         flexc = False
-        disp_val = props.get("display")
         is_inline_grid = (visible and tag not in ("html", "body") and tag not in TABLE_TAGS
                           and disp_val in ("inline-grid", "inline grid"))
         is_inline_flex = (visible and tag not in ("html", "body") and tag not in TABLE_TAGS
@@ -3861,7 +3903,7 @@ class Stylesheet:
                                 else disp_val in ("inline-block", "inline flow-root", "inline-table", "inline table")))
         is_inline_box = is_inline_grid or is_inline_flex or is_inline_block
         is_grid_child = parent.flexc == "grid" and tag not in ("html", "body") and tag not in TABLE_TAGS
-        if tag in BLOCKS or tag in ("html", "body") or is_inline_box or is_grid_child:
+        if tag in BLOCKS or tag in ("html", "body") or is_inline_box or is_grid_child or table_role is not None:
             container = len(boxes)
             if tag in ("html", "body"):
                 # 余白・枠は従来どおり無視する。body の左右の margin:auto（中央寄せ）の印だけ残す（段6bo）。
@@ -3882,7 +3924,7 @@ class Stylesheet:
                 definite = max(low or 0, min(definite, high if high is not None else definite))
             sized = any(v is not None for v in heights)
             floating = clear = offset = position = z_index = flex = item = None
-            if tag in BLOCKS and tag not in TABLE_TAGS:
+            if tag in BLOCKS and tag not in TABLE_TAGS and table_role is None:
                 # 段6bc/6bd/6be: 表の内部・html・body・行内要素の指定は無視する。非表示の要素は浮動・絶対・固定・粘着・重なり順の対象にしない。
                 pos = props.get("position")
                 if pos == "relative":
@@ -3909,7 +3951,7 @@ class Stylesheet:
                     if props.get("clear") in ("left", "right", "both"):
                         clear = props["clear"]
             # 段6bh/6bi/6bj/6bk: flex・grid・inline-grid コンテナと直接の子アイテム。
-            if tag not in ("html", "body") and tag not in TABLE_TAGS:
+            if tag not in ("html", "body") and tag not in TABLE_TAGS and table_role is None:
                 def flex_length(key):
                     v = props.get(key, (0.0, False))
                     return v._replace(cq=cq) if isinstance(v, Relative) else v
@@ -3940,7 +3982,7 @@ class Stylesheet:
                     flex = BlockBox(False, "flow-root")
                 elif tag in BLOCKS and tag not in TABLE_TAGS and visible and not parent.flexc and position not in (
                         "absolute", "fixed") and not floating and disp_val in ("table", "block table"):
-                    # 段6bp: 収縮幅のブロック（display:table は表の部品を持たない箱として近似する）。
+                    # 段6bp: 収縮幅のブロック（表の部品を含むときは段6bsで表配置へ接続する）。
                     flex = BlockBox(False, "table")
                 if parent.flexc == "grid" and position not in ("absolute", "fixed"):
                     item = GridItem(props.get("order", 0), props.get("align-self"), props.get("justify-self"),
@@ -3961,14 +4003,15 @@ class Stylesheet:
                 # 段6bp: 左右 margin:auto の表は、表の幅（収縮幅）に合わせて中央に寄せる。
                 flex = BlockBox(False, "table")
             out_of_flow = position in ("absolute", "fixed")
-            real_frame = bool(edges or any(limits) or sized or floating or clear or offset
-                              or out_of_flow or z_index is not None or flex or item)
+            real_frame = (not is_table_struct
+                          and bool(edges or any(limits) or sized or floating or clear or offset
+                                   or out_of_flow or z_index is not None or flex or item))
             real_count = sum(1 for f in boxes
                              if f.edges is not EMPTY_EDGES or any(f.widths)
                              or any(v is not None for v in f.heights)
                              or f.float or f.clear or f.offset or f.flex or f.item
                              or f.position in ("absolute", "fixed") or f.z_index is not None)
-            if (real_frame and real_count < 8) or (position in ("relative", "sticky") and not real_frame and len(boxes) < 64):
+            if (real_frame and real_count < 8) or (not is_table_struct and position in ("relative", "sticky") and not real_frame and len(boxes) < 64):
                 clip = (sized or out_of_flow) and props.get("overflow") in ("hidden", "clip")
                 frame_bg = background if (sized or out_of_flow or is_inline_box) else None
                 boxes += (Frame(edges or EMPTY_EDGES, limits, heights, clip, frame_bg,
@@ -3977,9 +4020,9 @@ class Stylesheet:
                          else "grid" if isinstance(flex, GridBox) else "flex")
         elif edges:
             inline = edges
-        if is_inline_box or tag in CELLS:
+        if is_inline_box or tag in CELLS or is_table_cell:
             valign = va
-        elif tag in BLOCKS or tag in ("html", "body") or is_grid_child:
+        elif tag in BLOCKS or tag in ("html", "body") or is_grid_child or table_role is not None:
             valign = None
         else:
             valign = va if va is not None else parent.valign
@@ -3995,7 +4038,7 @@ class Stylesheet:
                      props.get("letter-spacing", parent.letter),
                      props.get("word-spacing", parent.word),
                      props.get("text-transform", parent.transform), opacity, ink, paper, container, definite, enlarged,
-                     flexc, valign)
+                     flexc, valign, table_role)
 
 
 class Disclosure:
@@ -4189,6 +4232,8 @@ class Document(PageParser):
         self.clear_starts = {}
         self.inline_grids = []
         self.tables = []
+        self.css_tables = []
+        self.css_parts = []
         self.buffered_table = None
         self.before_depth = 0
         self.ignored = 0
@@ -4371,18 +4416,82 @@ class Document(PageParser):
                 key = "datetime" if tag == "time" else "title"
                 value = " ".join((attributes.get(key) or "").split())
                 self.notes.append((value, len(self.time_text)))
-            if tag == "br":
-                self.add_text(None)
-                self.pop_element()
-                return
-            if tag == "img":
-                self.add_text(alt)
+            if tag in ("br", "img"):
+                if (self.css_tables and len(self.containers) == self.css_tables[-1].container_depth
+                        and len(self.stack) - 1 == self.css_tables[-1].parent_depth):
+                    self.close_css_tables_at(len(self.stack) - 1)
+                self.add_text(None if tag == "br" else alt)
                 self.pop_element()
                 return
             is_inline_grid = (style.displayed and style.boxes
                               and isinstance(style.boxes[-1].flex, (GridBox, FlexBox, BlockBox))
                               and style.boxes[-1].flex.inline
                               and len(style.boxes) > len(parent.boxes))
+            role = style.table_role if (style.displayed and not is_inline_grid) else None
+            css_active = False
+            if role is None:
+                if self.css_tables and len(self.containers) == self.css_tables[-1].container_depth:
+                    if len(self.stack) - 1 == self.css_tables[-1].parent_depth:
+                        self.close_css_tables_at(len(self.stack) - 1)
+                    elif style.displayed and self.css_parts and self.css_parts[-1][1] in ("tr",) + GROUPS:
+                        ct = self.css_tables[-1]
+                        table = ct.table
+                        if table.current_row is None:
+                            table.current_row = []
+                            table.rows.append((table.group, table.group_id, table.current_row))
+                            ct.implicit_row = True
+                        cell = Cell(False, 1, 1, style.visible, None)
+                        table.current_row.append(cell)
+                        self.enter_container(cell.blocks)
+                        self.css_parts.append((len(self.stack) - 1, "anon_td", ct, True))
+                        self.current = None
+            else:
+                ct = self.ensure_css_table(parent, len(self.stack) - 1)
+                if ct is not None:
+                    css_active = True
+                    self.current = None
+                    table = ct.table
+                    if role in GROUPS:
+                        table.current_row = None
+                        ct.implicit_row = False
+                        table.group_id += 1
+                        table.group = role
+                        trimmed = style._replace(boxes=(), container=0)
+                        self.stack[-1] = (tag, trimmed, pre)
+                        style = trimmed
+                        self.css_parts.append((len(self.stack) - 1, role, ct, False))
+                    elif role == "tr":
+                        table.current_row = []
+                        table.rows.append((table.group, table.group_id, table.current_row))
+                        ct.implicit_row = False
+                        trimmed = style._replace(boxes=(), container=0)
+                        self.stack[-1] = (tag, trimmed, pre)
+                        style = trimmed
+                        self.css_parts.append((len(self.stack) - 1, "tr", ct, False))
+                    elif role == "td":
+                        if table.current_row is None:
+                            table.current_row = []
+                            table.rows.append((table.group, table.group_id, table.current_row))
+                            ct.implicit_row = True
+                        cell = Cell(False, 1, 1, style.visible, style.valign)
+                        table.current_row.append(cell)
+                        drop = ct.base_boxes_len if len(self.stack) - 1 == ct.parent_depth else 0
+                        trimmed = style._replace(valign=None, boxes=style.boxes[drop:],
+                                                 container=max(0, style.container - drop))
+                        self.stack[-1] = (tag, trimmed, pre)
+                        style = trimmed
+                        self.enter_container(cell.blocks)
+                        self.css_parts.append((len(self.stack) - 1, "td", ct, True))
+                    elif role == "caption":
+                        table.current_row = None
+                        ct.implicit_row = False
+                        drop = ct.base_boxes_len if len(self.stack) - 1 == ct.parent_depth else 0
+                        trimmed = style._replace(boxes=style.boxes[drop:],
+                                                 container=max(0, style.container - drop))
+                        self.stack[-1] = (tag, trimmed, pre)
+                        style = trimmed
+                        self.enter_container(table.caption)
+                        self.css_parts.append((len(self.stack) - 1, "caption", ct, True))
             if is_inline_grid:
                 saved_current = self.current
                 self.current = None
@@ -4398,25 +4507,29 @@ class Document(PageParser):
                 self.stack[-1] = (tag, inner_style, pre)
                 self.inline_grids.append((len(self.stack) - 1, style.boxes[-1], len(style.boxes) - 1,
                                           ig_blocks, saved_current, inner_style, ig_ids, ig_valign, ig_is_table))
+            css_struct = css_active and role in GROUPS + ("tr",)
             if tag in BLOCKS and style.displayed:
                 if not is_inline_grid:
                     self.current = None
-                if tag not in TABLE_PARTS:
+                if tag not in TABLE_PARTS and not css_struct:
                     self.text_blocks.append(tag)
                 if tag in SECTIONS:
                     self.sections.append(object())
                 # 本文のないブロックでも高さと背景を確保する。
-                if (tag not in TABLE_TAGS and tag != "hr" and len(style.boxes) > style.container
+                if (tag not in TABLE_TAGS and not css_struct and tag != "hr" and len(style.boxes) > style.container
                         and (any(v is not None for v in style.boxes[-1].heights)
                              or (style.boxes[-1].position in ("absolute", "fixed")
                                  and style.boxes[-1].offset[0] is not None
                                  and style.boxes[-1].offset[2] is not None))):
                     self.add_block(BoxStart(style))
-                elif (tag not in TABLE_TAGS and tag != "hr" and len(style.boxes) > style.container
+                elif (tag not in TABLE_TAGS and not css_struct and tag != "hr" and len(style.boxes) > style.container
                         and style.boxes[-1].clear and not style.boxes[-1].float):
                     # 段6bc: 本文のない要素の clear は閉じるときに印を置く（pop_element）。
                     blocks = self.containers[-1][0]
                     self.clear_starts[len(self.stack) - 1] = blocks, len(blocks)
+            elif css_active and role == "td" and len(style.boxes) > style.container and any(
+                    v is not None for v in style.boxes[-1].heights):
+                self.add_block(BoxStart(style))
             elif style.displayed and parent.flexc == "grid" and tag not in TABLE_TAGS and not is_inline_grid:
                 # grid / inline-grid の直接の子（span 等の非ブロック要素）も独立アイテムとして切る。
                 self.current = None
@@ -4577,6 +4690,24 @@ class Document(PageParser):
         elif tag == self.raw:
             self.raw = None
 
+    def ensure_css_table(self, parent, stack_depth):
+        cur_depth = len(self.containers)
+        if self.css_tables and self.css_tables[-1].container_depth == cur_depth:
+            return self.css_tables[-1]
+        if len(self.tables) >= MAX_TABLE_DEPTH:
+            return None
+        table = Table(parent, css=True)
+        self.add_block(table)
+        self.tables.append(table)
+        ct = CssTable(stack_depth, cur_depth, table, len(parent.boxes))
+        self.css_tables.append(ct)
+        return ct
+
+    def close_css_tables_at(self, depth):
+        while self.css_tables and self.css_tables[-1].parent_depth >= depth:
+            self.css_tables.pop()
+            self.tables.pop()
+
     def open_table_part(self, tag):
         # 表の開始タグ。省略された終了タグは表の内側だけ閉じ、表の外の要素には触れない。
         if self.ignored:
@@ -4594,7 +4725,7 @@ class Document(PageParser):
                 self.ignored = 1
                 return False
             return True
-        if not self.tables:
+        if not self.tables or self.tables[-1].css:
             return False
         if tag == "tr":
             stops = TABLE_PARTS[:-1]
@@ -4612,12 +4743,14 @@ class Document(PageParser):
         super().close()
         while self.buffered_table:
             self.flush_table(False)
-        # 文末まで閉じられなかった引用・ルビ・選択欄・注記・inline-grid も、内側から順に閉じる。
-        while self.positions["q"] or self.positions["rt"] or self.selections or self.notes or self.inline_grids:
+        # 文末まで閉じられなかった引用・ルビ・選択欄・注記・inline-grid・CSS表部品も、内側から順に閉じる。
+        while (self.positions["q"] or self.positions["rt"] or self.selections
+               or self.notes or self.inline_grids or self.css_parts):
             self.pop_element()
         if any(state.generated for state in self.selector_states):
             while self.stack:
                 self.pop_element()
+        self.close_css_tables_at(0)
 
     def same_time(self, start, value):
         # 長さが一致する場合だけ比較し、深い入れ子で本文を何度も走査しない。
@@ -4632,7 +4765,8 @@ class Document(PageParser):
     def generate(self, pseudo):
         state = self.selector_states[-1]
         parent = self.stack[-1][1]
-        if not state.generated or not parent.displayed or not parent.visible or not self.generated_left:
+        if (not state.generated or not parent.displayed or not parent.visible
+                or not self.generated_left or parent.table_role in ("thead", "tbody", "tfoot", "tr")):
             return
         matched, attrs = state.generated
         bits = matched & self.css.pseudos[pseudo]
@@ -4699,6 +4833,8 @@ class Document(PageParser):
                 self.current = None
         closed, style, _ = self.stack.pop()
         self.selector_states.pop()
+        if self.css_tables:
+            self.close_css_tables_at(len(self.stack) + 1)
         # 表示文字を持たずに閉じた要素の id だけを失効させる。
         if self.pending_ids and self.pending_ids[-1][0] == len(self.stack):
             _, identifier = self.pending_ids.pop()
@@ -4717,8 +4853,12 @@ class Document(PageParser):
             ig_done = self.inline_grids.pop()
             self.containers.pop()
             self.current = ig_done[4]
+        css_part = None
+        if self.css_parts and self.css_parts[-1][0] == len(self.stack):
+            css_part = self.css_parts.pop()
+        css_struct = css_part is not None and css_part[1] in GROUPS + ("tr",)
         if closed in BLOCKS and style.displayed:
-            if closed not in TABLE_PARTS:
+            if closed not in TABLE_PARTS and not css_struct:
                 self.text_blocks.pop()
             if closed in SECTIONS:
                 self.sections.pop()
@@ -4727,6 +4867,19 @@ class Document(PageParser):
         elif (ig_done is None and style.displayed and self.stack
               and self.stack[-1][1].flexc == "grid" and closed not in TABLE_TAGS):
             self.current = None
+        if css_part is not None:
+            _, role, ct, pushed_container = css_part
+            if pushed_container:
+                self.containers.pop()
+                self.current = None
+            elif role == "tr":
+                ct.table.current_row = None
+                self.current = None
+            elif role in GROUPS:
+                ct.table.group_id += 1
+                ct.table.group = None
+                ct.table.current_row = None
+                self.current = None
         if closed == "select":
             selection = self.selections.pop()
             if selection.choice:
@@ -4821,6 +4974,29 @@ class Document(PageParser):
                 data = unescape(data)
             if self.ignored and not data.isspace():
                 self.ignored_text = True
+            if self.css_tables and len(self.containers) == self.css_tables[-1].container_depth:
+                if not data.strip(" \t\n\r\f"):
+                    return
+                if len(self.stack) == self.css_tables[-1].parent_depth:
+                    self.close_css_tables_at(len(self.stack))
+                else:
+                    cur_style = self.stack[-1][1] if self.stack else DEFAULT_STYLE
+                    if not cur_style.displayed:
+                        return
+                    ct = self.css_tables[-1]
+                    table = ct.table
+                    if table.current_row is None:
+                        table.current_row = []
+                        table.rows.append((table.group, table.group_id, table.current_row))
+                        ct.implicit_row = True
+                    cell = Cell(False, 1, 1, cur_style.visible, None)
+                    table.current_row.append(cell)
+                    self.enter_container(cell.blocks)
+                    self.current = None
+                    self.add_text(data)
+                    self.containers.pop()
+                    self.current = None
+                    return
             self.add_text(data)
 
     def enter_container(self, blocks):

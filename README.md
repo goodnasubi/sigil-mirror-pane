@@ -2359,3 +2359,29 @@ Tk を模擬に置き換えた状態でだけ通過を確認し、実際の Tk �
 
 この実装環境（Antigravity Remote Agents）は外部への直接接続ができないため、`fetch.fetch` による実ページの取得は行っていない。固定の試験ページ（`test_stage6br.py` 19 件）で、行内要素の `baseline` / `top` / `middle` / `bottom` / `text-top` / `text-bottom` / `sub` / `super`・長さ・`%`・`calc()`・`line-height` 組み合わせ・入れ子・ブロック非適用、`inline-block` / `inline-table` / `inline-flex` / `inline-grid` のベースライン揃え（枠線・複数行・空箱・`overflow: hidden`）・上下揃え、表セル（`td` / `th`）の `top` / `middle` / `bottom` / `baseline` と行高拡張、カスケード（`var()`・`!important`・`@layer`）・`@supports`・`@container style()` の真偽一致・不正値無視、`vertical-align` 未使用ページの互換性、非表示・リンク・検索・コピー・拡大率 100%/200%・既存上限と配置時間を確認した。関連試験（`test_stage6bo`・`test_stage6bp`・`test_stage6bq`・`test_stage6bk`・`test_stage6bm`・`test_tables`・`test_stage6z`・`test_stage6aa`）も実行し、全量試験は CI に任せる。
 
+## 段6bs　表の部品 `display` 残り補完（`table-row`・`table-cell`・行グループ・`table-caption` の限定対応）
+
+段6bp で未対応としていた表の部品の `display` を、実ページで使われる範囲に限って補完する。表の部品 `display` を使わない既存ページの表示は変えない。
+
+- 対応する値（6 種）:
+  - `table-row-group`（`tbody` 相当）・`table-header-group`（`thead` 相当）・`table-footer-group`（`tfoot` 相当）・`table-row`（`tr` 相当）・`table-cell`（`td` 相当）・`table-caption`（`caption` 相当）。
+- 動作:
+  - `div`・`span` 等の非表要素に指定した場合、既存の表配置（`<table>` 要素の配置）へ接続し、行・セル・区切り線・行グループの並び替え（`table-header-group` → `table-row-group` → `table-footer-group`）・キャプション（先頭に太字）として配置する。
+  - `display: table`（`block table` を含む）の中に表の部品があるときは、表全体の収縮幅・`width`・`margin: auto`・枠線（セル内への二重描画なし）を保ったまま表配置へ接続する。表の部品を含まない `display: table` は段6bp と同じく収縮幅ブロックのまま。`display: inline-table`（`inline table` を含む）内の表の部品も行内の箱の中で表配置する。
+  - 匿名表オブジェクトの限定生成: 親に `display: table` がない連続する `table-cell` や `table-row` 等は暗黙の表（および暗黙の行）にまとめて配置し、表部品間の空白・改行では分断しない。同じ親レベルに通常要素や非空白テキストが現れたら暗黙の表を閉じる。`table-row` や行グループ直下の非表部品要素・非空白テキストは暗黙のセルに包む。
+  - セルの寸法・折り返し・拡大率・`vertical-align`: 既存の表と同じ文字幅ベースの列幅配分・折り返しを行い、拡大率 100%・200% の両方で追従する。`table-cell` の `padding` / `border` / `background-color` / `height` は反映し、`margin` は無視する。段6br の表セル内 `vertical-align`（`top` / `middle` / `bottom` / `baseline`）も同様に動作し、子要素へ漏れない。
+  - 適用外（ブロック化・既存優先）: `flex` / `grid` コンテナの直接の子、`float`、`position: absolute` / `fixed`、`html`・`body`、既存の HTML 表要素（`table`・`thead`・`tbody`・`tfoot`・`tr`・`td`・`th`・`caption`）。
+- 未対応:
+  - `table-column`・`table-column-group`（宣言を無視し、`@supports`・`@container style()` も偽）。
+  - CSS 仕様の厳密な匿名表オブジェクト生成規則全般（中間ラッパーを跨ぐ結合等）、列幅の明示指定（`table-layout: fixed`・`<col>` 相当の幅指定・`border-collapse` / `border-spacing`）、`colspan` / `rowspan` 相当のセル結合、HTML 表要素（`td`・`tr` 等）への `display` 上書き。
+- `@supports`・`@container style()`・カスケード・上限・信頼境界:
+  - `@supports` と `@container style()` は対応 6 種で真、`table-column`・`table-column-group`・不正値（`table-bogus`・`block table-cell` 等）は偽。不正値はその宣言だけを無視し、同じ規則の後続宣言・後続要素を壊さない。
+  - 詳細度・出現順序・継承・`!important`・CSS 変数 `var()`・`@layer`・`@media` は他のプロパティと同じ。
+  - 非表示（`display: none`・`visibility: hidden`・`hidden`）の要素は表示対象にせず、検索・コピー・見出し一覧・リンク一覧・リンク（`a`）の整合を保つ。
+  - 既存の上限（`MAX_TABLE_DEPTH = 8`・`MAX_SPAN = 1000`・`MAX_GRID_ITEMS = 64`・`MAX_GRID_TRACKS = 32`・`MAX_FLEX_ITEMS = 64`・`MAX_STICKY = 64`・`MAX_LAYERS = 64`・全体 10 秒・転送 5 回・本文 64 KiB・配置 2 秒・メモリ 128 MiB）を適用・維持し、信頼境界（HTTPS のみ・プライベート／ループバック／リンクローカル IP 拒否・HTTP 転送拒否・サブリソースなし・Cookie なし・JS 既定無効・隔離維持・WebMCP 読み取り専用維持）も変えていない。HTML `<table>` と CSS 表の混在入れ子でも `MAX_TABLE_DEPTH = 8` を超えない。
+
+### 実ページの確認（段6bs）
+
+この実装環境（Antigravity Remote Agents）は外部への直接接続ができないため、`fetch.fetch` による実ページの取得は行っていない。固定の試験ページ（`test_stage6bs.py` 16 件）で、`div`・`span` への `table-row` / `table-cell` / `table-row-group` / `table-header-group` / `table-footer-group` / `table-caption`、`display: table`（`margin: auto`・枠線非重複）および `display: inline-table` との組み合わせ、匿名表・匿名行・匿名セル、折り返しと拡大率 100%/200%、段6br 表セル内 `vertical-align` との組み合わせ、`table-column` / `table-column-group` と不正値の無視、`@supports`・`@container style()` の真偽一致、カスケード（`var()`・`!important`・`@layer`）、flex/grid/float/position でのブロック化、非表示・リンク・見出し・検索・コピー、入れ子上限 `MAX_TABLE_DEPTH = 8` と処理時間を確認した。従来 `table-cell`・`table-row` を未対応の代表値として検証していた `test_stage6at.py`・`test_stage6ax.py`・`test_stage6be.py`・`test_stage6bh.py`・`test_stage6bi.py`・`test_stage6bj.py`・`test_stage6bk.py`・`test_stage6bm.py`・`test_stage6bo.py`・`test_stage6bp.py` の期待は `table-column`・`table-column-group` へ差し替え、関連試験の通過を確認した。全量試験は CI に任せる。
+
+

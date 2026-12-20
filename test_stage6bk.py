@@ -173,7 +173,7 @@ class QueryCascadeAndCompatTests(unittest.TestCase):
             ("(display: inline-grid)", True),
             ("(display: inline grid)", True),
             ("(display: block grid)", True),
-            ("(display: table-cell)", False),
+            ("(display: table-column)", False),
             ("(grid-auto-flow: row)", True),
             ("(grid-auto-flow: column)", True),
             ("(grid-auto-flow: dense)", True),

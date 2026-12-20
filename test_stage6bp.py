@@ -120,10 +120,10 @@ class DisplayTableTests(unittest.TestCase):
         self.assertEqual(spots('<div style="display:table">shrink</div><p>n</p>'), [("shrink", 0, 0), ("n", 0, 20)])
 
     def test_table_parts_on_other_elements_are_unsupported(self):
-        # table-row / table-cell などは未対応（宣言を無視して通常のブロックのまま）。
-        got = spots('<div style="display:table-cell">A</div><div style="display:table-cell">B</div>')
+        # table-column / table-column-group などは未対応（table-row/table-cell等は段6bsで対応）。
+        got = spots('<div style="display:table-column">A</div><div style="display:table-column">B</div>')
         self.assertEqual([at(got, t) for t in "AB"], [(0, 0), (0, 20)])
-        for value in ("table-cell", "table-row", "table-row-group", "table-caption", "table-column", "inline block"):
+        for value in ("table-column", "table-column-group", "inline block"):
             with self.subTest(value=value):
                 self.assertIs(supports_matches(f"(display: {value})"), False)
 
@@ -217,9 +217,9 @@ class SupportsTests(unittest.TestCase):
             ("(display: flow-root)", True), ("(display: block flow-root)", True),
             ("(display: table)", True), ("(display: block table)", True),
             ("(display: inline-table)", True), ("(display: inline table)", True),
-            ("(display: table-cell)", False), ("(display: table-row)", False),
+            ("(display: table-column)", False), ("(display: table-column-group)", False),
             ("(display: flow)", False), ("(display: inline block)", False),
-            ("not (display: flow-root)", False), ("not (display: table-cell)", True),
+            ("not (display: flow-root)", False), ("not (display: table-column)", True),
         ]:
             with self.subTest(cond=cond):
                 self.assertIs(supports_matches(cond), expected)
