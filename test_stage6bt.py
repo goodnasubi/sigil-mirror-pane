@@ -441,6 +441,47 @@ class SixthReviewFixTests(unittest.TestCase):
         self.assertEqual(closed, omitted)
 
 
+def nested8(inner):
+    html = "<table><tr><td>" + inner + "</td><td>END8</td></tr></table>"
+    for _ in range(7):
+        html = "<table><tr><td>" + html + "</td></tr></table>"
+    return html
+
+
+class SeventhReviewFixTests(unittest.TestCase):
+    def test_spanning_cell_does_not_inflate_columns_with_col_width(self):
+        html = ('<table%s><col width="160"><col><tr><td colspan="2">1234567890</td></tr>'
+                '<tr><td>a</td><td>b</td></tr></table>')
+        block = spots(html % "", width=600)
+        self.assertEqual(at(block, "b")[0], 176)
+        shrink = spots((html % ' style="display:inline-table"') + "<span>AFTER</span>", width=600)
+        self.assertEqual((at(shrink, "a"), at(shrink, "b")), (at(block, "a"), at(block, "b")))
+        three = spots('<table><col width="160"><col><col><tr><td colspan="2">1234567890</td><td>c</td></tr>'
+                      '<tr><td>a</td><td>b</td><td>d</td></tr></table>', width=600)
+        self.assertEqual(at(three, "c")[0], 208)
+
+    def test_columns_in_ignored_deep_table_do_not_leak(self):
+        plain = spots(nested8("<table><tr><td>x</td></tr></table>"), width=600)
+        self.assertEqual(at(plain, "END8")[0], 32)
+        for inner in ('<table><col width="300"><tr><td>x</td></tr></table>',
+                      '<table><colgroup width="300"></colgroup><tr><td>x</td></tr></table>'):
+            self.assertEqual(spots(nested8(inner), width=600), plain)
+        got = spots(nested8("<table><colgroup hidden><tr><td>VIS</td></tr></table>AFTER9"), width=600)
+        self.assertTrue(any("VIS" in t for t, _, _ in got) and any("AFTER9" in t for t, _, _ in got))
+        got = spots(nested8('<div style="display:table"><div style="display:table-column">LEAK_COL</div>'
+                            '<div style="display:table-column-group">LEAK_CG</div></div>'), width=600)
+        self.assertFalse(any("LEAK" in t for t, _, _ in got))
+
+    def test_hidden_child_cols_still_override_colgroup_width(self):
+        got = spots('<table><colgroup style="width:200px"><col hidden><col width="48"></colgroup>'
+                    '<tr><td>a</td><td>b</td><td>c</td></tr></table>', width=600)
+        self.assertEqual(at(got, "b")[0], 64)
+        for col in ("<col hidden>", '<col style="display:none">'):
+            got = spots('<table><colgroup style="width:200px">%s</colgroup><tr><td>a</td><td>b</td></tr></table>' % col,
+                        width=600)
+            self.assertEqual(at(got, "b")[0], 32)
+
+
 class ExistingBehaviourTests(unittest.TestCase):
     def test_colspan_rowspan_caption_and_groups(self):
         html = ("<table><caption>cap</caption><tfoot><tr><td>f1</td><td>f2</td></tr></tfoot>"

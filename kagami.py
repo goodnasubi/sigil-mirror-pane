@@ -4370,7 +4370,7 @@ class Document(PageParser):
                 col_props, child_state = self.css.match(tag, dict(attrs), parent_state, position)
                 if tag in ("style", "script", "title"):
                     self.raw_state = child_state
-                elif tag == "col" and self.tables and not self.tables[-1].css and not self.https:
+                elif tag == "col" and self.tables and not self.ignored and not self.tables[-1].css and not self.https:
                     self.add_col(col_props, dict(attrs))
         if tag == "template":
             self.templates += 1
@@ -4408,6 +4408,8 @@ class Document(PageParser):
                     self.buffered_table = TableEvents(attrs, self.css, visibility, states[-1], position)
                     return
             if tag in TABLE_TAGS and not self.open_table_part(tag):
+                return
+            if tag == "colgroup" and self.ignored:
                 return
             if tag == "colgroup" and not self.ignored and self.tables and not self.tables[-1].css \
                     and not self.https:
@@ -4585,6 +4587,10 @@ class Document(PageParser):
                         style = trimmed
                         self.enter_container(table.caption)
                         self.css_parts.append((len(self.stack) - 1, "caption", ct, True))
+                elif role in ("col", "colgroup"):
+                    # 表の入れ子の上限で構造を作れないときも、列要素の内容は表示しない。
+                    style = style._replace(displayed=False, boxes=(), container=0)
+                    self.stack[-1] = (tag, style, pre)
             if is_inline_grid:
                 saved_current = self.current
                 self.current = None
@@ -4674,7 +4680,7 @@ class Document(PageParser):
                 if style.displayed:
                     self.add_block(table)
                 self.tables.append(table)
-            elif tag == "colgroup" and self.tables and not self.tables[-1].css and not self.https:
+            elif tag == "colgroup" and self.tables and not self.ignored and not self.tables[-1].css and not self.https:
                 # 段6bt: 子の <col> が無ければ、colgroup 自身の span 列と幅が列の指定になる。
                 spec = style.cwid if style.cwid is not None else legacy_width(attributes.get("width"))
                 self.colgroups.append([self.tables[-1], colspan(attributes.get("span")), spec, False])
@@ -4790,15 +4796,17 @@ class Document(PageParser):
 
     def add_col(self, props, attributes):
         # 段6bt: <col>（span 列）。CSS の width を優先し、なければ width 属性（px・%）。非表示の列は幅を数えない。
-        if (props.get("display", "none" if "hidden" in attributes else None) == "none"
-                or not self.stack[-1][1].displayed):
+        if not self.stack[-1][1].displayed:
+            return
+        if self.colgroups and self.colgroups[-1][0] is self.tables[-1]:
+            # 子の <col> がある colgroup は、子がすべて非表示でも自身の width・span を使わない。
+            self.colgroups[-1][3] = True
+        if props.get("display", "none" if "hidden" in attributes else None) == "none":
             return
         spec = props.get("width")
         if spec is None:
             spec = legacy_width(attributes.get("width"))
         count = colspan(attributes.get("span"))
-        if self.colgroups and self.colgroups[-1][0] is self.tables[-1]:
-            self.colgroups[-1][3] = True
         add_columns(self.tables[-1], spec, count)
 
     def ensure_css_table(self, parent, stack_depth):
@@ -7757,12 +7765,12 @@ class Document(PageParser):
                     natural[column] = max(natural[column], need)
                 else:
                     spanning.append((column, span, need))
-        # 複数列にまたがるセルが収まるよう、最後の列を広げる。
-        for column, span, need in spanning:
-            have = sum(natural[column:column + span]) + (span - 1) * gap
-            natural[column + span - 1] += max(0, need - have)
         room = available - (count - 1) * gap
-        self.column_widths(table, rows, natural, room, size, scale)
+        # 列の幅の指定を先に反映し、固定配置で幅が決まった表以外は、複数列にまたがるセルが収まるよう最後の列を広げる。
+        if not self.column_widths(table, rows, natural, room, size, scale):
+            for column, span, need in spanning:
+                have = sum(natural[column:column + span]) + (span - 1) * gap
+                natural[column + span - 1] += max(0, need - have)
         if sum(natural) > room:
             # 狭い列は自然な幅のまま残し、残りの幅を広い列で等しく分ける。
             rest, left = room, count
@@ -7920,6 +7928,7 @@ class Document(PageParser):
                 else:
                     natural[column] = max(1, share + (extra > 0))
                     extra -= 1
+            return True
         else:
             for column, w in enumerate(wanted):
                 if w is not None:
