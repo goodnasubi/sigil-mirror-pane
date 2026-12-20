@@ -119,8 +119,8 @@ class InlineBlockTests(unittest.TestCase):
 
     def test_supports_and_container_style(self):
         for cond, expected in [("(display: inline-block)", True), ("(display: inline flow-root)", True),
-                               ("(display: inline block)", False), ("(display: inline-table)", False),
-                               ("(display: flow-root)", False), ("not (display: inline-block)", False)]:
+                               ("(display: inline block)", False), ("(display: table-row)", False),
+                               ("(display: table-cell)", False), ("not (display: inline-block)", False)]:
             with self.subTest(cond=cond):
                 self.assertIs(supports_matches(cond), expected)
         html = ('<style>@supports (display: inline-block){.t{display:inline-block;border:1px solid red}}'
@@ -177,12 +177,13 @@ class BlockMarginAutoTests(unittest.TestCase):
         self.assertEqual(at(block("width:100px;margin:0 auto", zoom=200), "A")[0], 60)
 
     def test_unchanged_outside_normal_blocks(self):
-        # 浮動・絶対配置・flex アイテム以外の grid アイテム・表は、これまでどおり auto を 0 として扱う。
+        # 浮動・絶対配置・grid アイテムは、これまでどおり auto を 0 として扱う。
         self.assertEqual(block("width:100px;margin:0 auto;float:left"), [("A", 0, 0), ("n", 100, 0)])
         self.assertEqual(at(block("width:100px;margin:0 auto;position:absolute;left:0"), "A"), (0, 0))
         self.assertEqual(spots('<div style="display:grid"><div style="width:100px;margin-left:auto">A</div></div>'),
                          [("A", 0, 0)])
-        self.assertEqual(spots('<table style="width:100px;margin:0 auto"><tr><td>T</td></tr></table>'), [("T", 0, 0)])
+        # 表は段6bp で中央寄せに対応した。
+        self.assertEqual(spots('<table style="width:100px;margin:0 auto"><tr><td>T</td></tr></table>'), [("T", 110, 0)])
         # flex アイテムは段6bm のとおり余りを吸収する。
         self.assertEqual(spots('<div style="display:flex"><div style="width:100px;margin:0 auto">F</div></div>'),
                          [("F", 110, 0)])

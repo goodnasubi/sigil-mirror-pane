@@ -251,18 +251,18 @@ class SupportsAndContainerTests(unittest.TestCase):
     def test_supports(self):
         for cond, expected in [
             ("(display: inline-flex)", True), ("(display: inline flex)", True),
-            ("(display: inline-table)", False),
+            ("(display: table-cell)", False),
             ("(align-content: center)", True), ("(align-content: space-evenly)", True),
             ("(align-content: bogus)", False), ("(align-content: left)", False),
             ("(flex-wrap: wrap-reverse)", True), ("(flex-wrap: wrap-bogus)", False),
             ("(margin: auto)", True), ("(margin-left: auto)", True), ("(margin: 1px auto 2px)", True),
             ("(margin: auto bogus)", False), ("(margin: auto auto auto auto auto)", False),
-            ("not (display: inline-flex)", False), ("not (display: inline-table)", True),
+            ("not (display: inline-flex)", False), ("not (display: table-cell)", True),
         ]:
             with self.subTest(cond=cond):
                 self.assertIs(supports_matches(cond), expected)
         css = ('<style>@supports (display: inline-flex) and (flex-wrap: wrap-reverse){.s{display:flex;flex-wrap:wrap-reverse}}'
-               '@supports (display: inline-table){.t{display:flex;gap:8px}}</style>')
+               '@supports (display: table-cell){.t{display:flex;gap:8px}}</style>')
         self.assertEqual(spots(css + f'<div class="s">{WIDE}</div>'), [("C", 0, 0), ("A", 0, 20), ("B", 150, 20)])
         self.assertEqual(spots(css + f'<div class="t">{ABC}</div>'), [("A", 0, 0), ("B", 0, 20), ("C", 0, 40)])
 

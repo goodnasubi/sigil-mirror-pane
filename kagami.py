@@ -762,7 +762,8 @@ def box_edges(props, color, parent, opacity, cq=None, block_auto=False):
         # 段6bm/6bo: margin:auto は flex アイテムの辺と、通常の流れのブロック（block_auto）の左右だけが余りを吸収する。
         # それ以外では 0 のまま（従来どおり）。
         auto = bool(props.get(("auto", side), False)) and (
-            parent.flexc == "flex" or (block_auto and not parent.flexc and side in ("left", "right")))
+            parent.flexc == "flex" or (block_auto and not parent.flexc and side in ("left", "right")
+                                       and props.get("float") not in ("left", "right")))
         edges.append(Edge(margin, padding, width, style, ink, auto))
     return tuple(edges) if any(e.margin or e.padding or e.width or e.auto for e in edges) else None
 
@@ -1092,7 +1093,8 @@ GridBox = namedtuple("GridBox",
 GridItem = namedtuple("GridItem", "order align justify col_start col_end row_start row_end")
 InlineGrid = namedtuple("InlineGrid", "frame index blocks style")
 # 段6bo: display:inline-block の枠の印（flex の位置に置く）。中身は通常の流れ（ブロックの並び）で、行内の 1 つの箱になる。
-BlockBox = namedtuple("BlockBox", "inline")
+# kind: "inline"（行内の箱）・"flow-root"（浮動要素を内包するブロック）・"table"（収縮幅のブロック。display:table と、中央寄せする table 要素）。
+BlockBox = namedtuple("BlockBox", "inline kind", defaults=("inline",))
 MAX_GRID_TRACKS = 32
 MAX_GRID_ITEMS = 64
 MAX_GRID_LINE = 65
@@ -2663,7 +2665,8 @@ SUPPORTS_TERM = re.compile(r"([\w-]*)\(")
 SUPPORTS_OPERATOR = re.compile(r"\s+(and|or)\s+", re.I | re.ASCII)
 SUPPORTS_DECL = re.compile(rf"({IDENT})\s*:\s*")
 SUPPORTED_DISPLAYS = frozenset(("none", "block", "inline", "flex", "grid", "inline-grid", "block grid", "inline grid",
-                                "inline-flex", "inline flex", "inline-block", "inline flow-root"))
+                                "inline-flex", "inline flex", "inline-block", "inline flow-root", "flow-root", "block flow-root",
+                                "table", "block table", "inline-table", "inline table"))
 
 
 def supports_declaration(name, value):
@@ -3745,7 +3748,7 @@ class Stylesheet:
         paper = background or parent.paper
         if background:
             background = composite(background, parent.paper, parent.background, opacity)
-        edges = box_edges(props, color, parent, opacity, cq, tag in BLOCKS and tag not in TABLE_TAGS)
+        edges = box_edges(props, color, parent, opacity, cq, tag in BLOCKS and (tag not in TABLE_TAGS or tag == "table"))
         if edges and not visible:
             # 子が visible に戻っても、親の枠は幅だけを残す。
             edges = tuple(edge._replace(color="transparent") for edge in edges)
@@ -3757,8 +3760,8 @@ class Stylesheet:
                           and disp_val in ("inline-grid", "inline grid"))
         is_inline_flex = (visible and tag not in ("html", "body") and tag not in TABLE_TAGS
                           and disp_val in ("inline-flex", "inline flex"))
-        is_inline_block = (visible and tag not in ("html", "body") and tag not in TABLE_TAGS
-                           and disp_val in ("inline-block", "inline flow-root"))
+        is_inline_block = (visible and tag not in ("html", "body") and (tag not in TABLE_TAGS or tag == "table")
+                           and (disp_val in ("inline-block", "inline flow-root", "inline-table", "inline table")))
         is_inline_box = is_inline_grid or is_inline_flex or is_inline_block
         is_grid_child = parent.flexc == "grid" and tag not in ("html", "body") and tag not in TABLE_TAGS
         if tag in BLOCKS or tag in ("html", "body") or is_inline_box or is_grid_child:
@@ -3834,6 +3837,14 @@ class Stylesheet:
                 if is_inline_block and not parent.flexc and position not in ("absolute", "fixed") and not floating:
                     # 段6bo: 行内の箱。flex・grid の子、浮動、絶対・固定配置では（CSS と同じく）ブロック化して通常のブロックとして置く。
                     flex = BlockBox(True)
+                elif tag in BLOCKS and tag not in TABLE_TAGS and visible and not parent.flexc and position not in (
+                        "absolute", "fixed") and not floating and disp_val in ("flow-root", "block flow-root"):
+                    # 段6bp: 浮動要素を内包するブロック。
+                    flex = BlockBox(False, "flow-root")
+                elif tag in BLOCKS and tag not in TABLE_TAGS and visible and not parent.flexc and position not in (
+                        "absolute", "fixed") and not floating and disp_val in ("table", "block table"):
+                    # 段6bp: 収縮幅のブロック（display:table は表の部品を持たない箱として近似する）。
+                    flex = BlockBox(False, "table")
                 if parent.flexc == "grid" and position not in ("absolute", "fixed"):
                     item = GridItem(props.get("order", 0), props.get("align-self"), props.get("justify-self"),
                                     props.get("grid-column-start"), props.get("grid-column-end"),
@@ -3844,6 +3855,14 @@ class Stylesheet:
                                     props.get("flex-shrink", 1.0),
                                     basis._replace(cq=cq) if isinstance(basis, Relative) else basis,
                                     props.get("align-self"))
+            if (tag == "table" and is_inline_block and visible and not parent.flexc and not floating
+                    and position not in ("absolute", "fixed")):
+                # 段6bp: inline-table の表は、行内の箱に包んで置く（inline-block と同じ仕組み）。
+                flex = BlockBox(True)
+            elif (tag == "table" and flex is None and visible and not parent.flexc and not floating
+                    and position not in ("absolute", "fixed") and edges and (edges[1].auto or edges[3].auto)):
+                # 段6bp: 左右 margin:auto の表は、表の幅（収縮幅）に合わせて中央に寄せる。
+                flex = BlockBox(False, "table")
             out_of_flow = position in ("absolute", "fixed")
             real_frame = bool(edges or any(limits) or sized or floating or clear or offset
                               or out_of_flow or z_index is not None or flex or item)
@@ -5019,6 +5038,13 @@ class Document(PageParser):
                 frame, box, x, top, width, first = active.pop()
                 start = top + box.inset[0]
                 natural = y - start
+                if (isinstance(frame.flex, BlockBox) and frame.flex.kind == "flow-root"
+                        and not (box.absolute or box.fixed)):
+                    # 段6bp: 内側の浮動要素の下端まで高さに含め、外の流れには回り込ませない。
+                    inside = [f for f in floats if f[3] >= start]
+                    if inside:
+                        natural = max(natural, max(f[4] for f in inside) - start)
+                        floats[:] = [f for f in floats if f[3] < start]
                 preferred, low, high = frame.heights
                 height = natural if preferred is None else round(preferred * scale)
                 if high is not None:
@@ -5191,7 +5217,7 @@ class Document(PageParser):
                 floats[:] = [f for f in floats if f[4] > y]
             x, width = left, available
             # 段6bh: 新しく開く枠のうち最も外側の flex コンテナ。その内側は place_flex で並べる。
-            flex_index = next((i for i in range(common, len(style.boxes)) if style.boxes[i].flex), None)
+            flex_index = next((i for i in range(common, len(style.boxes)) if isinstance(style.boxes[i].flex, (FlexBox, GridBox))), None)
             gap = unit // 2 if previous is not None and previous is not section else 0
             # 段6bc: clear だけの空要素は節間の隙間を作らず、前の節として数えない。
             # 祖先の枠も同時に開く場合は、枠の内側に隙間が入らないよう通常どおり扱う。
@@ -5291,7 +5317,8 @@ class Document(PageParser):
                             box.first_heading = len(self.headings)
                         sides = box.inset[1] + box.inset[3]
                         natural = width
-                        if floating and preferred is None:
+                        shrink = isinstance(frame.flex, BlockBox) and frame.flex.kind == "table"
+                        if (floating or shrink) and preferred is None:
                             natural = self.natural_width(blocks, position, index, frame)
                         target = min(pixels(preferred, width, scale, natural),
                                      pixels(maximum, width, scale, width))
@@ -6683,7 +6710,7 @@ class Document(PageParser):
                 continue
             if len(style.boxes) <= level or style.boxes[level] is not frame:
                 break
-            index = next((k for k in range(level, len(style.boxes)) if style.boxes[k].flex), None)
+            index = next((k for k in range(level, len(style.boxes)) if isinstance(style.boxes[k].flex, (FlexBox, GridBox))), None)
             if index is None:
                 width = plain(depth, figures, block)
                 if not isinstance(block, Table):
