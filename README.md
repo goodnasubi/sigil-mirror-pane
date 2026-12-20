@@ -2328,3 +2328,34 @@ Tk を模擬に置き換えた状態でだけ通過を確認し、実際の Tk �
 ### 実ページの確認（段6bq）
 
 この環境では実ページの取得をしていないため、固定の試験ページ（`test_stage6bq.py` 47 件）で確認しました。レイヤーの順序・`!important` の反転・入れ子と匿名・条件規則との組み合わせ・不正規則の無視・上限・既存配置（flex）・非表示要素が検索とリンクに出ないこと・拡大率 200% を扱います。
+
+## 段6br　`vertical-align` 残り補完（行内要素・`inline-block` 等のベースライン揃え・表セル内 `vertical-align`）
+
+これまで無視していた `vertical-align` を、実ページで頻出する行内配置・行内の箱のベースライン揃え・表セルの上下揃えに限って補完する。`vertical-align` を使わない既存ページの表示は変えない。
+
+- 対応する値:
+  - キーワード: `baseline`・`top`・`middle`・`bottom`・`text-top`・`text-bottom`・`sub`・`super`（大文字小文字を区別しない）。
+  - 長さ・`%`・計算式: `px`・`em`・`rem`（1em/1rem = 16px）・単位なしの `0`・`%`（要素自身の `line-height` に対する割合）・`cq*`・`calc()` / `min()` / `max()` / `clamp()`（正はベースラインより上、負は下へ移動）。
+  - 不正な値（`center`・`auto`・`normal`・単位なしの非ゼロ・`10fr`・複数語・長さを返さない `calc(10)` 等）はその宣言だけを無視し、同じ規則の後続宣言・後続要素を壊さない。
+- 行内要素と行内の箱（`inline-block`・`inline-table`・`inline-flex`・`inline-grid`）:
+  - 行内に `vertical-align` 指定（`baseline` の明示を含む）がある行では、文字サイズ `s` の下端をベースライン（行送り `lh` のうち上側 `s`、下側 `lh - s`）とするモデルで行高と上下位置を計算する。`top` / `bottom` は他要素で行高を決めた後に 2 パスで行ボックスの上端・下端に揃える。
+  - `inline-block`・`inline-flex`・`inline-grid` のベースラインは最後のテキスト行のベースライン、`inline-table` は最初のテキスト行のベースラインとする。`overflow: hidden` / `clip` またはテキスト行がない箱は箱のマージン下端をベースラインとする。
+  - `vertical-align` は非継承。ブロック要素への指定は無視し、行内の箱や表セルの指定も中身へ引き継がない（行内要素の入れ子では親の行内要素と一緒に移動する）。`<sub>` / `<sup>` に `vertical-align` を明示すると既定の上下付きシフトを上書きする。
+  - 行の高さ・後続行・後続ブロックへの影響を一貫させ、拡大率 100%・200% の両方で比例追従する。`line-height`・`text-align` との組み合わせを保つ。
+  - 既存互換のため、`vertical-align` を 1 つも指定しない行は従来の配置（箱の上端揃え等）を維持する。
+- 表セル（`td` / `th`）内の `vertical-align`:
+  - `top`・`middle`・`bottom`・`baseline` に対応する（表セルに `sub` や長さ等を指定した場合は `baseline` 扱い）。
+  - `middle` は行高とセル高の差の半分、`bottom` は差の全量だけ描画位置を下げる。`baseline` は同じ行の `baseline` 対象セル（未指定セルを含む）の 1 行目ベースラインの最大値に揃え、はみ出しがあれば行高を広げて次行と重ならないようにする。
+  - 論理行頭（`y`）は維持するため、コピー・検索・罫線の整合を壊さない。
+- 未対応:
+  - `vertical-align` を指定しない行での `inline-block` / `inline-table` 等の暗黙ベースライン揃え（既存ページ互換のため未指定行は従来表示を維持）、`line-height` のフォント固有メトリクス（x-height・ascent/descent）による厳密計算、`rowspan` をまたぐ複数行セル全体の中央・下揃え、`vertical-align: first` / `last` 等の拡張構文。
+- `@supports`・`@container style()`・カスケード・上限・信頼境界:
+  - 対応するキーワード・長さ・`%`・`calc()`・`var()` は `@supports` で真、`@container style()` で比較できる（省略時は既定値 `baseline` として比較）。未対応・不正値は偽。
+  - 詳細度・出現順序・`!important`・CSS 変数 `var()`・`@layer`・`@media` は他のプロパティと同じ。
+  - 非表示（`display: none`・`visibility: hidden`・`hidden`）は表示対象にせず、検索・コピー・見出し一覧・リンク一覧・リンク（`a`）の動作を壊さない。
+  - 既存上限（`MAX_GRID_ITEMS = 64`・`MAX_GRID_TRACKS = 32`・`MAX_FLEX_ITEMS = 64`・`MAX_STICKY = 64`・`MAX_LAYERS = 64`・全体 10 秒・転送 5 回・本文 64 KiB・配置 2 秒・メモリ 128 MiB）と信頼境界（HTTPS のみ・プライベート／ループバック／リンクローカル IP 拒否・HTTP 転送拒否・サブリソースなし・Cookie なし・JS 既定無効・隔離維持・WebMCP 読み取り専用維持）は変えていない。
+
+### 実ページの確認（段6br）
+
+この実装環境（Antigravity Remote Agents）は外部への直接接続ができないため、`fetch.fetch` による実ページの取得は行っていない。固定の試験ページ（`test_stage6br.py` 19 件）で、行内要素の `baseline` / `top` / `middle` / `bottom` / `text-top` / `text-bottom` / `sub` / `super`・長さ・`%`・`calc()`・`line-height` 組み合わせ・入れ子・ブロック非適用、`inline-block` / `inline-table` / `inline-flex` / `inline-grid` のベースライン揃え（枠線・複数行・空箱・`overflow: hidden`）・上下揃え、表セル（`td` / `th`）の `top` / `middle` / `bottom` / `baseline` と行高拡張、カスケード（`var()`・`!important`・`@layer`）・`@supports`・`@container style()` の真偽一致・不正値無視、`vertical-align` 未使用ページの互換性、非表示・リンク・検索・コピー・拡大率 100%/200%・既存上限と配置時間を確認した。関連試験（`test_stage6bo`・`test_stage6bp`・`test_stage6bq`・`test_stage6bk`・`test_stage6bm`・`test_tables`・`test_stage6z`・`test_stage6aa`）も実行し、全量試験は CI に任せる。
+
