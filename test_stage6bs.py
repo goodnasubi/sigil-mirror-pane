@@ -208,8 +208,8 @@ class SupportsContainerCascadeAndInvalidTests(unittest.TestCase):
             "(display: TABLE-CELL)",
         ]
         unsupported = [
-            "(display: table-column)",
-            "(display: table-column-group)",
+            "(display: ruby-base-container)",
+            "(display: ruby-text-container)",
             "(display: table-bogus)",
             "(display: block table-cell)",
             "(display: inline table-row)",
@@ -228,7 +228,7 @@ class SupportsContainerCascadeAndInvalidTests(unittest.TestCase):
             '.r{container-type:inline-size;display:table-row}'
             '@container style(display: table-row){.ok{color:#ff0000}}'
             '@container style(display: table-cell){.ok{color:#00ff00}}'
-            '@container style(display: table-column){.ok{color:#0000ff}}'
+            '@container style(display: ruby-base-container){.ok{color:#0000ff}}'
             '</style>'
             '<div class="r"><div style="display:table-cell"><span class="ok">X</span></div></div>'
         )
@@ -242,7 +242,7 @@ class SupportsContainerCascadeAndInvalidTests(unittest.TestCase):
             '@layer base { .c { display: block !important; } }'
             '@layer over { .c { display: var(--c); } }'
             '.x { display: table-bogus; color: #ff0000; display: table-cell; }'
-            '.y { display: table-column; color: #0000ff; }'
+            '.y { display: ruby-base-container; color: #0000ff; }'
             '</style>'
             '<div class="x">A</div><div class="x">B</div>'
             '<div class="y">Y1</div><div class="y">Y2</div>'
@@ -254,7 +254,7 @@ class SupportsContainerCascadeAndInvalidTests(unittest.TestCase):
         self.assertEqual(at(got, "A")[1], at(got, "B")[1])
         self.assertLess(at(got, "A")[0], at(got, "B")[0])
         self.assertEqual(next(r for r in rows if r["text"] == "A")["color"], "#ff0000")
-        # .y: 未対応の table-column は無視され通常のブロックのまま、color は効く。
+        # .y: 未対応の ruby-base-container は無視され通常のブロックのまま、color は効く。
         self.assertGreater(at(got, "Y2")[1], at(got, "Y1")[1])
         self.assertEqual(next(r for r in rows if r["text"] == "Y1")["color"], "#0000ff")
         # .c: @layer の !important 反転で base の display:block !important が勝つ。

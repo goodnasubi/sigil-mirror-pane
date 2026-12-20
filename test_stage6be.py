@@ -241,9 +241,9 @@ class CascadeSupportsAndScopeTests(unittest.TestCase):
             ("(z-index: 1.5)", False),
             ("(z-index: 10px)", False),
             ("(display: flex)", True),
-            ("(display: table-column-group)", False),
+            ("(display: ruby-text-container)", False),
             ("(display: grid)", True),
-            ("(display: table-column)", False),
+            ("(display: ruby-base-container)", False),
         ]:
             with self.subTest(cond=cond):
                 self.assertIs(supports_matches(cond), expected)
@@ -286,9 +286,9 @@ class CascadeSupportsAndScopeTests(unittest.TestCase):
             '<table><tr><td>A</td><td>B</td></tr></table><p><span>In</span>Text</p>'
         )
         self.assertEqual(styled, plain)
-        # table-column は未対応で無視される（表の部品は段6bsで限定対応）。
+        # ruby-base-container は未対応で無視される（表の部品は段6bsで限定対応）。
         self.assertEqual(
-            place('<div style="display:table-column"><p>A</p><p>B</p></div>'),
+            place('<div style="display:ruby-base-container"><p>A</p><p>B</p></div>'),
             place('<div><p>A</p><p>B</p></div>'),
         )
         # セル内のブロック要素の fixed は表罫線 │ を増やさずセル高さも広げない。

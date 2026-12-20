@@ -120,10 +120,10 @@ class DisplayTableTests(unittest.TestCase):
         self.assertEqual(spots('<div style="display:table">shrink</div><p>n</p>'), [("shrink", 0, 0), ("n", 0, 20)])
 
     def test_table_parts_on_other_elements_are_unsupported(self):
-        # table-column / table-column-group などは未対応（table-row/table-cell等は段6bsで対応）。
-        got = spots('<div style="display:table-column">A</div><div style="display:table-column">B</div>')
+        # ruby-base-container / ruby-text-container などは未対応（table-row/table-cell等は段6bsで対応）。
+        got = spots('<div style="display:ruby-base-container">A</div><div style="display:ruby-base-container">B</div>')
         self.assertEqual([at(got, t) for t in "AB"], [(0, 0), (0, 20)])
-        for value in ("table-column", "table-column-group", "inline block"):
+        for value in ("ruby-base-container", "ruby-text-container", "inline block"):
             with self.subTest(value=value):
                 self.assertIs(supports_matches(f"(display: {value})"), False)
 
@@ -217,9 +217,9 @@ class SupportsTests(unittest.TestCase):
             ("(display: flow-root)", True), ("(display: block flow-root)", True),
             ("(display: table)", True), ("(display: block table)", True),
             ("(display: inline-table)", True), ("(display: inline table)", True),
-            ("(display: table-column)", False), ("(display: table-column-group)", False),
+            ("(display: ruby-base-container)", False), ("(display: ruby-text-container)", False),
             ("(display: flow)", False), ("(display: inline block)", False),
-            ("not (display: flow-root)", False), ("not (display: table-column)", True),
+            ("not (display: flow-root)", False), ("not (display: ruby-base-container)", True),
         ]:
             with self.subTest(cond=cond):
                 self.assertIs(supports_matches(cond), expected)

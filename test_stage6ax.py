@@ -39,7 +39,7 @@ class ImportantTests(unittest.TestCase):
     def test_conditions_and_boxes(self):
         for decl in ("color:red", "width:var(--w)", "height:calc(2px + 1em)"):
             self.assertTrue(supports_matches(f"({decl} ! IMPORTANT)"))
-        for decl in ("display:table-column", "color:bad", "height:-1px", "unknown:x"):
+        for decl in ("display:ruby-base-container", "color:bad", "height:-1px", "unknown:x"):
             self.assertFalse(supports_matches(f"({decl}!important)"))
         page = b"""<style>@media(min-width:300px){@supports (height:40px !important){
             p{--h:40px!important;height:calc(var(--h) + 2px)!important;

@@ -2372,8 +2372,8 @@ Tk を模擬に置き換えた状態でだけ通過を確認し、実際の Tk �
   - セルの寸法・折り返し・拡大率・`vertical-align`: 既存の表と同じ文字幅ベースの列幅配分・折り返しを行い、拡大率 100%・200% の両方で追従する。`table-cell` の `padding` / `border` / `background-color` / `height` は反映し、`margin` は無視する。段6br の表セル内 `vertical-align`（`top` / `middle` / `bottom` / `baseline`）も同様に動作し、子要素へ漏れない。
   - 適用外（ブロック化・既存優先）: `flex` / `grid` コンテナの直接の子、`float`、`position: absolute` / `fixed`、`html`・`body`、既存の HTML 表要素（`table`・`thead`・`tbody`・`tfoot`・`tr`・`td`・`th`・`caption`）。
 - 未対応:
-  - `table-column`・`table-column-group`（宣言を無視し、`@supports`・`@container style()` も偽）。
-  - CSS 仕様の厳密な匿名表オブジェクト生成規則全般（中間ラッパーを跨ぐ結合等）、列幅の明示指定（`table-layout: fixed`・`<col>` 相当の幅指定・`border-collapse` / `border-spacing`）、`colspan` / `rowspan` 相当のセル結合、HTML 表要素（`td`・`tr` 等）への `display` 上書き。
+  - `table-column`・`table-column-group`（段6bs 時点では宣言を無視。段6bt で対応）。
+  - CSS 仕様の厳密な匿名表オブジェクト生成規則全般（中間ラッパーを跨ぐ結合等）、列幅の明示指定（`table-layout: fixed`・`<col>` 相当の幅指定・`border-collapse` / `border-spacing`。段6bt で限定対応）、`colspan` / `rowspan` 相当のセル結合、HTML 表要素（`td`・`tr` 等）への `display` 上書き。
 - `@supports`・`@container style()`・カスケード・上限・信頼境界:
   - `@supports` と `@container style()` は対応 6 種で真、`table-column`・`table-column-group`・不正値（`table-bogus`・`block table-cell` 等）は偽。不正値はその宣言だけを無視し、同じ規則の後続宣言・後続要素を壊さない。
   - 詳細度・出現順序・継承・`!important`・CSS 変数 `var()`・`@layer`・`@media` は他のプロパティと同じ。
@@ -2385,3 +2385,27 @@ Tk を模擬に置き換えた状態でだけ通過を確認し、実際の Tk �
 この実装環境（Antigravity Remote Agents）は外部への直接接続ができないため、`fetch.fetch` による実ページの取得は行っていない。固定の試験ページ（`test_stage6bs.py` 16 件）で、`div`・`span` への `table-row` / `table-cell` / `table-row-group` / `table-header-group` / `table-footer-group` / `table-caption`、`display: table`（`margin: auto`・枠線非重複）および `display: inline-table` との組み合わせ、匿名表・匿名行・匿名セル、折り返しと拡大率 100%/200%、段6br 表セル内 `vertical-align` との組み合わせ、`table-column` / `table-column-group` と不正値の無視、`@supports`・`@container style()` の真偽一致、カスケード（`var()`・`!important`・`@layer`）、flex/grid/float/position でのブロック化、非表示・リンク・見出し・検索・コピー、入れ子上限 `MAX_TABLE_DEPTH = 8` と処理時間を確認した。従来 `table-cell`・`table-row` を未対応の代表値として検証していた `test_stage6at.py`・`test_stage6ax.py`・`test_stage6be.py`・`test_stage6bh.py`・`test_stage6bi.py`・`test_stage6bj.py`・`test_stage6bk.py`・`test_stage6bm.py`・`test_stage6bo.py`・`test_stage6bp.py` の期待は `table-column`・`table-column-group` へ差し替え、関連試験の通過を確認した。全量試験は CI に任せる。
 
 
+
+## 段6bt　表残り補完2（列要素・`table-layout`・`border-collapse` / `border-spacing` の限定対応）
+
+表の列幅と罫線まわりの指定を、実ページで使われる範囲に限って解釈します。これらを使わない表の表示は変わりません。表は文字の升目で並べるため、幅は 1 字（本文の 1 文字分）単位へ丸めます。
+
+- 列幅の指定（`<col>`・`<colgroup>`）:
+  - `<col>` の `width`（CSS の `width` が優先。属性は `100`（px）と `30%`）と `span`、`<colgroup>` の `span` と `width`（子の `<col>` があれば、子だけが列の指定になる）。長さは `px`・`em`・`rem`・`%`・`calc()`。不正な値（負・不正な文字列など）は幅の指定なしとして扱い、他の列を壊さない。
+  - 既定（`table-layout: auto`）では、列要素の幅は列の最小幅（内容がそれより広ければ内容が優先）。割合は表の使える幅に対する比。表より多い列要素は無視。`display: none` の `<col>` は数えない。
+- `display: table-column` / `table-column-group`:
+  - `div`・`span` 等に指定すると、段6bs の CSS 表（`display: table` 等）の列・列グループとして、`<col>` / `<colgroup>` と同じ列幅の指定になる（グループは、子の列が無ければ 1 列分）。内容（テキスト・列以外の子要素・`::before` / `::after`）は表示しない（表の外に置いても表示しない）。`display: none` の列グループ内の列は数えない。
+- `table-layout`: `auto`（既定）と `fixed`。
+  - `fixed` では、列要素の幅、なければ先頭行のセルの `width`（CSS または `width` 属性。`colspan` 付きのセルは対象外）から列幅を決め、指定のない列は残りの幅を等しく分ける（内容の広さで決めない）。指定が 1 つもなければ `auto` と同じ。合計が表の幅を超えるときは既存の縮小規則に従う。`auto` ではセルの `width` は使わない。
+- `border-collapse` / `border-spacing`:
+  - `border-spacing` は 1 値（縦横共通）または 2 値（横 縦）で、`px`・`em`・`rem` の非負の長さ（4096px で打ち切る）。横は列の間隔（字数。最小 1 字。各列に最低 1 字は残るよう、列が多いときは間隔を縮める）、縦は行の間の高さ（行の高さ単位に丸める。行のない表では効かない）に反映する。`border-collapse` と `border-spacing` は継承する。
+  - `border-collapse: collapse` のときは `border-spacing` を無効にする（隣り合うセルの罫線の重ね合わせ描画は行わない）。`separate`（既定）では `border-spacing` を使う。
+  - 不正な値（負・`%`・3 値以上・単位なしの 0 以外・未対応の単位）はその宣言だけを無視する。
+- 上限（本段で追加）: 列要素による列の指定は表ごとに 64 列まで（`MAX_COLS`。超える分は無視）。既存の上限（`MAX_TABLE_DEPTH = 8`・`MAX_SPAN = 1000`・`MAX_GRID_ITEMS`・`MAX_GRID_TRACKS`・`MAX_FLEX_ITEMS`・`MAX_STICKY`・`MAX_LAYERS` など）と、全体 10 秒・転送 5 回・本文 64 KiB・配置 2 秒・メモリ 128 MiB は変えていません。
+- 未対応: 列要素への背景・罫線の描画、`visibility: collapse` の列、隣り合うセルの罫線の重ね合わせ（`border-collapse: collapse` の罫線の統合）、`table-layout: fixed` での表自身の `width` に基づく配分（使える幅を基準にする）、行・行グループ・セルの `height` による固定配置、`empty-cells`・`caption-side`。内容の自然な幅（`display: table` の収縮幅など）は、`<col>` の `px` 指定を反映し、`%` は 0 として扱う。
+- `@supports` と `@container style()`: 対応した書き方（`table-layout: auto|fixed`、`border-collapse: collapse|separate`、`border-spacing` の 1〜2 値、`display: table-column` / `table-column-group`）は真、未対応・不正な値は偽。段6br・段6bs の表セル内 `vertical-align`・表の部品 `display`、`colspan` / `rowspan`・キャプション・行グループの並べ替え、`@layer`・カスケード（`var()`・`!important`）とも組み合わせられる。
+- 信頼境界は変えていません（HTTPS のみ・サブリソースなし・Cookie なし・JS 既定無効・WebMCP 読み取り専用）。
+
+### 実ページの確認（段6bt）
+
+この環境では実ページの取得をしていないため、固定の試験ページ（`test_stage6bt.py` 72 件）で確認しました。`<col>`・`<colgroup>`・CSS の列、`table-layout`、`border-spacing` / `border-collapse`、不正値の無視、`@supports`・`@container style()` の真偽、`var()`・`@layer`・`!important`、拡大率 100%・200%、既存の表（`colspan`・`rowspan`・キャプション・行グループ・セル内 `vertical-align`・入れ子・flex・`inline-table`）、非表示の表が検索とリンクに出ないことを扱います。従来、未対応の代表値として `table-column` / `table-column-group` を使っていた既存の試験（6at・6ax・6be・6bh・6bi・6bj・6bk・6bm・6bo・6bp・6bs）は、`ruby-base-container` / `ruby-text-container` へ差し替えました。
