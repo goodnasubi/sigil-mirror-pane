@@ -108,6 +108,31 @@ class FloatTests(unittest.TestCase):
                     page = f'<div style="float:left">F<br>F</div><div style="clear:both">{inner}</div><p>After</p>'
                     self.assertEqual(at(place(page, 100 * z), 'After'), (0, 40 * z))
 
+    def test_empty_clear_all_blocks(self):
+        # 空の blockquote 等、どのブロック要素の空の clear でも処理を止めずに効かせる。
+        from kagami import BLOCKS, SECTIONS
+        for tag in BLOCKS + SECTIONS:
+            for inner in ('', ' \n '):
+                with self.subTest(tag=tag, inner=inner):
+                    rows = place(f'<div style="float:left">F<br>F</div><{tag} style="clear:both">{inner}</{tag}>'
+                                 '<p>B</p>')
+                    self.assertEqual(rows[-1][0], 'B')
+                    if tag not in ('table', 'thead', 'tbody', 'tfoot', 'tr', 'td', 'th', 'caption', 'hr'):
+                        # details の印や pre の空白は本文として残り、浮動要素の下から並ぶ。
+                        x, y = at(rows, 'B')
+                        self.assertEqual(x, 0)
+                        self.assertGreaterEqual(y, 40)
+                        if tag not in ('details', 'pre'):
+                            self.assertEqual(y, 40)
+        for z in (1, 2):
+            self.assertEqual(place('<blockquote style="clear:both"></blockquote>', 100 * z), [])
+            self.assertEqual(place('<blockquote><blockquote style="clear:both"></blockquote></blockquote>'
+                                   '<p>B</p>', 100 * z), [('B', 0, 0)])
+            # 空の表だけを持つ clear 要素も効く。
+            self.assertEqual(at(place('<div style="float:left">F<br>F</div>'
+                                      '<div style="clear:both"><table></table></div><p>B</p>', 100 * z), 'B'),
+                             (0, 40 * z))
+
     def test_clear_after_section(self):
         # 節の境界直後の中身のある clear 要素では、節間の隙間を枠の外に置く。
         for z in (1, 2):

@@ -3425,16 +3425,16 @@ class Document(PageParser):
             if value and style.displayed and style.visible:
                 if tag == "abbr" or not self.same_time(start, value):
                     self.add_text(f"（{value}）", note=True)
-        closed, style, _ = self.stack.pop()
-        self.selector_states.pop()
-        if self.clear_starts and (start := self.clear_starts.pop(len(self.stack), None)) is not None:
+        if self.clear_starts and (start := self.clear_starts.pop(len(self.stack) - 1, None)) is not None:
+            # 段6bc: 子ブロックを持たなかった clear 要素だけ、後続の配置に効く印を置く。
+            # stack・positions・sections が開始時と同じ状態のうちに置く。
             blocks, count = start
-            if blocks is self.containers[-1][0] and all(
-                    self.block_style(entry[4]) is None for entry in blocks[count:]):
-                # 段6bc: 子ブロックを持たなかった clear 要素だけ、後続の配置に効く印を置く。
+            if blocks is self.containers[-1][0] and all(self.empty_block(entry[4]) for entry in blocks[count:]):
                 self.current = None
                 self.add_block(BoxStart(style))
                 self.current = None
+        closed, style, _ = self.stack.pop()
+        self.selector_states.pop()
         # 表示文字を持たずに閉じた要素の id だけを失効させる。
         if self.pending_ids and self.pending_ids[-1][0] == len(self.stack):
             _, identifier = self.pending_ids.pop()
@@ -3927,6 +3927,12 @@ class Document(PageParser):
                                               for data, _, _, _, pre, *_ in parts)):
             return None
         return parts[0][3]
+
+    def empty_block(self, block):
+        # 段6bc: 配置で読み飛ばすか巻き戻す（高さを持たない）ブロック。空の表を含む。
+        if isinstance(block, Table):
+            return not block.rows and all(self.empty_block(entry[4]) for entry in block.caption)
+        return self.block_style(block) is None
 
     def natural_width(self, blocks, start, level, frame):
         # 段6bc: 幅指定のない浮動要素の内容幅（折り返さない最長行の px）。

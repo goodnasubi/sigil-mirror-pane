@@ -1540,7 +1540,7 @@ Tk を模擬に置き換えた状態でだけ通過を確認し、実際の Tk �
 - `clear: left` / `right` / `both` / `none` に対応し、該当側の浮動要素の下端より後ろから配置を
   再開する。浮動要素自身の `clear` はその浮動要素だけを下げ、後続の流れは変えない。
   本文のない要素（`<div style="clear:both"></div>`）と、`content:""` の `display:block` 生成文字
-  （`::after` による clearfix）の `clear` も効く。子ブロック（空白だけの本文を除く）を持たずに閉じた
+  （`::after` による clearfix）の `clear` も効く。子ブロック（空白だけの本文と空の表を除く）を持たずに閉じた
   浮動でない要素に限って印を置き、節間の隙間を作らない。中身のある要素の `clear` は最初のブロックの
   枠を開くときに適用し、節間の隙間は枠の外に置く。
 - `position: static`（既定）と `position: relative` に対応する。`relative` では `top`・`right`・
