@@ -186,8 +186,8 @@ class QueryCascadeAndCompatTests(unittest.TestCase):
             ("(grid-auto-rows: 20px auto 1fr)", True),
             ("(grid-auto-columns: repeat(2, 50px))", False),
             ("(grid-auto-columns: calc(10px + 1fr))", False),
-            ("(grid-auto-rows: min-content)", False),
-            ("(grid-auto-rows: fit-content(100px))", False),
+            ("(grid-auto-rows: subgrid)", False),
+            ("(grid-auto-rows: fit-content(1fr))", False),
             ("(grid-column-start: 2)", True),
             ("(grid-column-end: -1)", True),
             ("(grid-row-start: span 2)", True),
@@ -199,8 +199,8 @@ class QueryCascadeAndCompatTests(unittest.TestCase):
             ("(grid-column-start: [main])", False),
             ("(grid-column-end: span 0)", False),
             ("(grid-template-columns: subgrid)", False),
-            ("(grid-template-columns: min-content)", False),
-            ("(grid-template-columns: max-content)", False),
+            ("(grid-template-columns: [main)", False),
+            ("(grid-template-columns: fit-content(auto))", False),
         ]:
             with self.subTest(cond=cond):
                 self.assertIs(supports_matches(cond), expected)
