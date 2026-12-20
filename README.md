@@ -828,7 +828,7 @@ Tab で操作欄から本文にフォーカスを移すか、本文の余白を�
 
 - 値を問わず `hidden` 属性のある要素は既定で非表示にする。同じ要素に有効な
   `display` 指定があればそちらを優先する。`none` は子孫ごと配置せず、表の行やセルも詰める。
-  `block`、`inline`、`flex` などは表示の判定だけに使い、配置方式は変えない。
+  `block`、`inline` などは表示の判定だけに使い（`flex` は段6bhで配置する）、配置方式は変えない。
 - `visibility:hidden` と `collapse` は行とセルの場所を保つ。親から継承し、
   子孫の `visibility:visible` で再表示できる。どちらのプロパティも段6sの優先順位を使う。
 - 非表示の文字は検索・本文コピー・見出しとリンクの一覧に含めない。非表示のリンクは
@@ -1289,7 +1289,7 @@ Tk の描画先などを置き換えて検索・コピー・一覧・移動と�
 
 - `@supports (color: red) { ... }` のように、対応する宣言を条件にして内側の規則を
   適用する。`display` の条件は `none`・`block`・`inline` に限る。配置に対応しない
-  `flex`・`grid`、未対応のプロパティや値は偽になる。カスタムプロパティと
+  `inline-flex`・`grid`、未対応のプロパティや値は偽になる（`flex` は段6bhで真）。カスタムプロパティと
   対応プロパティの値全体を指定する `var()` は構文を判定し、実際の値は要素ごとに展開する。
 - `selector(...)` は対応するセレクター1個を受け付ける。段6avで対応したもの以外の疑似要素、
   動的疑似クラス、`font-tech()`・`font-format()` は未対応。
@@ -1551,7 +1551,7 @@ Tk を模擬に置き換えた状態でだけ通過を確認し、実際の Tk �
   `auto` として扱う。`cqw` 等のコンテナ相対単位は上下左右とも祖先コンテナの寸法で解決する。ずらし量は表示幅の上限（16384px）で止める。背景・枠線・引用線も一緒にずらす。
   回り込みの範囲は浮動要素のずらす前の位置で決まる。
 - `position: absolute` / `fixed` / `sticky` はカスケードでは通常どおり競合するが、配置では
-  従来どおり無視して通常の流れに置く（ずらし量も適用しない）。flex / grid 配置も未対応のまま。
+  従来どおり無視して通常の流れに置く（ずらし量も適用しない）。grid 配置は未対応のまま（flex は段6bh）。
   `@supports` では `float`・`clear`・`top` 等の宣言と `position: static` / `relative` を真、
   `position: absolute` / `fixed` / `sticky` を偽とする。
 - 範囲の限定:
@@ -1612,7 +1612,7 @@ Tk を模擬に置き換えた状態でだけ通過を確認し、実際の Tk �
     を使う。背景（`background-color`）・枠線・引用線も要素と一緒に配置する。
 - 重なり順・未対応範囲:
   - 描画順は背景・枠線を文書順で先に描き、その上に文字をまとめて描く（絶対配置要素の背景も後続の通常要素の背景の下になり、文字は常に背景より上に出る）。`z-index` は未対応（宣言を無視する）。
-  - `position: fixed` / `sticky`、flex / grid 配置は本段でも未対応で、配置では従来どおり無視する
+  - `position: fixed` / `sticky`、grid 配置は本段でも未対応で、配置では従来どおり無視する
     （カスケードでは競合する）。`@supports` では `position: absolute` を真、`fixed` / `sticky` を
     偽とする。`@container style()` でも同じ値で判定する。
 - 範囲の限定:
@@ -1679,7 +1679,7 @@ Tk を模擬に置き換えた状態でだけ通過を確認し、実際の Tk �
   - `position: fixed` / `sticky` 要素のパディングボックスを `position: absolute` 子孫の包含ブロックとし、
     スクロール時も一緒に追従する（段6bdの除外扱いを更新）。
   - `@supports` と `@container style()` で `position: fixed` / `sticky` と `z-index` を真とする。
-  - flex / grid 配置は本段でも未対応で、従来どおり無視する。
+  - grid 配置は本段でも未対応で、従来どおり無視する（flex は段6bh）。
 - 範囲の限定・個数上限:
   - 表の要素（`table`・行・セル等）、`html`・`body`、行内要素の `position: fixed` / `sticky` と
     `z-index` は無視し、既存の表・行内配置を壊さない（段6bdと一貫）。セル内のブロック要素の
@@ -1788,3 +1788,69 @@ Tk を模擬に置き換えた状態でだけ通過を確認し、実際の Tk �
 この環境の Tk は文字を1文字ずつ別の Canvas 項目で描くため、変更前の main でも通らない
 `test_stage6be.ViewerCanvasTests.test_fixed_and_sticky_scroll_tab_history_resize_zoom` が1件失敗する
 （変更前後で同じ失敗で、段6bgの変更による回帰ではない）。全量試験は CI に任せる。
+
+## 段6bh　`display: flex` の限定範囲に対応
+
+- `display: flex`（`block flex` を含む）のブロック要素を flex コンテナとして配置する。直接の子要素が
+  アイテムになる。直接の文字・インライン要素の並びは1つの匿名アイテムにまとめる（インライン子は分割しない）。
+  `html`・`body` の flex 指定は従来どおり無視する。`display: inline-flex` と `grid` は未対応で、
+  従来どおり通常の流れで置く。
+- 対応するプロパティと値（コンテナ）:
+  - `flex-direction`: `row`・`row-reverse`・`column`・`column-reverse`（`row-reverse` は x を左右反転、
+    `column-reverse` はアイテムの並びを逆にする）。
+  - `flex-wrap`: `nowrap`・`wrap`（`wrap-reverse` は不正値として宣言ごと無視）。
+  - `gap`・`row-gap`・`column-gap`: 長さ（`px`・`em`・`rem`・`%`・`calc()`）、`normal`。負の値・`auto` は無視。
+    `gap` は1〜2語の短縮形。`calc()` で負になる値も同じく無視する（`@supports` も偽。`flex-basis` も同様）。
+  - `justify-content`: `flex-start`・`start`・`left`・`normal`・`flex-end`・`end`・`right`・`center`・
+    `space-between`・`space-around`・`space-evenly`。
+  - `align-items`: `stretch`・`normal`・`flex-start`・`start`・`self-start`・`flex-end`・`end`・
+    `self-end`・`center`（`baseline` は `flex-start` と同じ扱いに近似する）。`align-content` は未対応。
+- 対応するプロパティと値（アイテム）: `align-self`（`auto` は `align-items` に従う）、`order`（整数、
+  同順位は元の順）、`flex-grow`・`flex-shrink`（0以上の数）、`flex-basis`（長さ・`auto`）、
+  `flex` 短縮形（`none`・`auto`・`initial`・数1つ（`flex: 1` は `1 1 0%`）・基準寸法を含む組）。
+  主軸の寸法は `width`・`min-width`・`max-width` と `margin`・`padding` を反映する。縮小は
+  最小内容幅（最長の語、`min-width` 指定があればそれ）を下限とし、`flex-shrink: 0` では溢れてもそのまま置く。
+  余りの配分は `flex-grow` の比で、`max-width` に達したアイテムは固定して残りを再配分し、`min-width` を下回らない。
+  `flex-grow`・`flex-shrink` の合計が 1 未満のときは、余り（不足）のその割合だけ配分する。
+- 物理方向と主軸: `justify-content: left` / `right` は物理方向で、`row-reverse` では主軸の終端・始端に読み替える
+  （列方向では始端）。`column-reverse` の始端は下で、既定の `flex-start` は下詰め、`flex-end` は上詰めになる。
+  行方向で `height` が確定している1行のコンテナでは、その高さを行の高さとして `align-items` を適用する
+  （`align-self`・`stretch` も同じ）。`stretch` は `height` が `auto` のアイテムだけに効く。
+  入れ子の行方向 flex コンテナは、直接の子の自然幅の合計（`gap` を含む）を自分の自然幅とする。
+- 方向ごとの範囲: 列方向では `flex-basis` を高さの下限、`flex-grow` を `height` が確定しているときの余りの
+  配分として扱い、幅は `align-items` に従う（`flex-basis` は幅に使わない）。列方向の `flex-wrap: wrap`（列の折り返し）と
+  `flex-shrink`（高さの縮小）は行わず、1列に積む。`@supports` / `@container style()` の真偽はプロパティと値の
+  単位で判定し、方向との組み合わせまでは見ない。`margin: auto` による余りの吸収は未対応。
+- `nowrap` の扱い: `flex-shrink` と最小内容幅の下限まで縮めて1行に置く。明示幅などで下限まで縮めても
+  収まらないが `flex-shrink: 0` のときは溢れたまま置く。最小内容幅（長い語）の合計が幅を超えるときだけ、
+  溢れさせず収まる分ずつ行を分ける近似をとる（仕様の「溢れる」とは異なる）。
+- 配置の扱い: 浮動（`float`）と `clear` はアイテムでは無視する。`position: absolute` / `fixed` の子は
+  アイテムにせず、コンテナの内容領域を基準に従来どおり置く。`relative` / `sticky` はアイテム内で効く。
+  `display:none`・`hidden` のアイテムは配置せず、`visibility:hidden` は場所だけ残す。
+  交差軸の `center`・`end` は描画だけを縦にずらし、`stretch` はアイテムの背景・罫線を行の高さまで伸ばす。
+  `column` で `height` を指定した場合の `justify-content` は、その高さの余りで配分する。
+- 検索・コピー・見出し一覧・リンク一覧: コピー・検索の行は見えている順（上から、同じ高さなら左から）。
+  アイテムごとに別の行として扱い、リンクの位置・フォーカス枠・選択は配置後の位置に合わせる。
+  内容の集合は通常ページと一致する。拡大率100%・200%で寸法と間隔が比例する。
+- `@supports`・`@container style()`: `display: flex` と上記のプロパティ・値は真、`inline-flex`・`grid`・
+  `wrap-reverse` など未対応の値と未知のプロパティは偽（`style()` は不明扱いで一致しない）。
+  カスケード・詳細度・`!important`・`var()`・`@media` との関係は他のプロパティと同じ。不正な値は
+  その宣言だけを無視し、後続の規則は壊さない。`@container style()` では `gap`・`flex` の短縮形を
+  個別プロパティに展開して比較し、省略時は既定値（`nowrap`・`row`・`order: 0` など）として一致する。
+- 範囲の限定・上限: 1つのコンテナで配置するアイテムは最大64個（`MAX_FLEX_ITEMS = 64`）で、超えた分は
+  flex 行の後ろに縦に並べる（計算量はアイテム数に比例し、配置の予算内に収める）。粘着配置・絶対配置の
+  個数上限（`MAX_STICKY = 64` など）はコンテナ内のアイテム全体で共有する。入れ子は既存の枠の深さ
+  上限（8）の範囲。`grid`・`inline-flex`・`wrap-reverse`・`align-content`・`@layer`・動的疑似クラス・
+  JS/Wasm 有効化・サブリソース取得・Cookie は対象外で、上限（全体10秒、転送5回、本文64 KiB、配置2秒、
+  メモリ128 MiB）と信頼境界は変えていない。
+
+### 実ページの確認（段6bh）
+
+この実装環境（クラウド実装セッション）は外部への直接接続ができないため、`fetch.fetch` による実ページの
+取得は行っていない。固定の試験ページ（`test_stage6bh.py` 41件、レビュー指摘6件の再現と修正を含む）で、方向・折り返し・間隔・主軸／交差軸の
+配置・伸縮・カスケードと `@supports`/`@container style()` の真偽・既存の配置との共存・拡大率100%・200%を確認した。
+従来「flex は無視」と確かめていた `test_stage6at`・`test_stage6bb`・`test_stage6be` の期待値は本段に合わせて更新した。
+関連試験（`test_stage6t`・`test_stage6bc`・`test_stage6bd`・`test_stage6bf`・`test_stage6bg`・`test_viewer`）も実行した。
+この環境の Tk は文字を1文字ずつ別の Canvas 項目で描くため、変更前の main でも通らない
+`test_stage6be.ViewerCanvasTests.test_fixed_and_sticky_scroll_tab_history_resize_zoom` が1件失敗する
+（変更前後で同じ失敗）。全量試験を変更前後で比べると、失敗の差は上記の更新した3件だけだった。全量試験は CI に任せる。

@@ -8,6 +8,7 @@ import json
 from functools import lru_cache
 import math
 import os
+import copy
 import re
 from html import unescape
 from html.parser import HTMLParser
@@ -489,8 +490,8 @@ def valid_display(value):
 
 Rule = namedtuple("Rule", "style identifiers")
 Style = namedtuple("Style", "color size background displayed visible reduced script weight italic align decoration leading family boxes inline lang "
-                   "indent letter word transform opacity ink paper container definite enlarged",
-                   defaults=(None, None, 0, 0, "none", 1, "#000000", "#ffffff", 0, None, False))
+                   "indent letter word transform opacity ink paper container definite enlarged flexc",
+                   defaults=(None, None, 0, 0, "none", 1, "#000000", "#ffffff", 0, None, False, False))
 DEFAULT_STYLE = Style("#000000", None, None, True, True, False, 0, None, None, "left", None, None, None, (), None)
 
 
@@ -1044,7 +1045,25 @@ HEIGHT_KEYS = ("height", "min-height", "max-height")
 SIZE_KEYS = WIDTH_KEYS + HEIGHT_KEYS
 # 段6bc: position:relative のずらし量。負の値と auto を受け付け、継承しない。
 OFFSET_KEYS = ("top", "right", "bottom", "left")
-LENGTH_KEYS = SIZE_KEYS + OFFSET_KEYS
+# 段6bh: display:flex の限定対応。gap と flex-basis は長さ（負の値は不可）。
+GAP_KEYS = ("gap", "row-gap", "column-gap")
+FLEX_LENGTHS = ("row-gap", "column-gap", "flex-basis")
+LENGTH_KEYS = SIZE_KEYS + OFFSET_KEYS + FLEX_LENGTHS
+FLEX_DIRECTIONS = ("row", "row-reverse", "column", "column-reverse")
+FLEX_WRAPS = ("nowrap", "wrap")
+FLEX_JUSTIFY = {"flex-start": "start", "start": "start", "left": "left", "normal": "start",
+                "flex-end": "end", "end": "end", "right": "right", "center": "center",
+                "space-between": "between", "space-around": "around", "space-evenly": "evenly"}
+FLEX_ALIGN = {"stretch": "stretch", "normal": "stretch", "flex-start": "start", "start": "start",
+              "self-start": "start", "baseline": "start", "flex-end": "end", "end": "end",
+              "self-end": "end", "center": "center"}
+# 配置領域（flex コンテナ）ごとに flex アイテムとして並べる子の上限。超えた分は縦に積む。
+MAX_FLEX_ITEMS = 64
+FLEX_DEFAULTS = {"flex-direction": "row", "flex-wrap": "nowrap", "justify-content": "start",
+                 "align-items": "stretch", "align-self": None, "order": 0, "flex-grow": 0.0,
+                 "flex-shrink": 1.0, "flex-basis": None, "row-gap": (0.0, False), "column-gap": (0.0, False)}
+FlexBox = namedtuple("FlexBox", "direction wrap row_gap column_gap justify align")
+FlexItem = namedtuple("FlexItem", "order grow shrink basis align")
 FLOATS = ("left", "right", "none")
 CLEARS = ("left", "right", "both", "none")
 POSITIONS = ("static", "relative", "absolute", "fixed", "sticky")
@@ -1063,8 +1082,8 @@ StickyEntry = namedtuple("StickyEntry", "rows top bottom top_px bottom_px xspec 
 # float は "left"・"right"、clear は "left"・"right"・"both"、offset は position の
 # (top, right, bottom, left)、position は "relative"・"absolute"・"fixed"・"sticky"、
 # z_index は配置済み要素の整数値。いずれも継承しない。
-Frame = namedtuple("Frame", "edges widths heights clip background float clear offset position z_index",
-                   defaults=(None, None, None, None, None))
+Frame = namedtuple("Frame", "edges widths heights clip background float clear offset position z_index flex item",
+                   defaults=(None, None, None, None, None, None, None))
 EMPTY_EDGES = (Edge(0, 0, 0, "none", "transparent"),) * 4
 
 
@@ -1101,6 +1120,33 @@ def composite(ink, paper, background, alpha):
     return result
 
 
+def flex_shorthand(value):
+    # flex: none | auto | initial | <grow> [<shrink>] [<basis>] | <basis>。basis は長さ・%・auto。
+    words = list(box_words(value))
+    if not 1 <= len(words) <= 3:
+        return {}
+    if len(words) == 1 and words[0] in ("none", "auto", "initial"):
+        grow, shrink = {"none": (0.0, 0.0), "auto": (1.0, 1.0), "initial": (0.0, 1.0)}[words[0]]
+        return {"flex-grow": grow, "flex-shrink": shrink, "flex-basis": None}
+
+    def number(word):
+        match = LENGTH.fullmatch(word)
+        return float(match[1]) if match and not match[2] and float(match[1]) >= 0 else None
+
+    numbers, basis = [], None
+    for word in words:
+        n = number(word)
+        if n is not None and len(numbers) < 2:
+            numbers.append(min(1000000.0, n))
+        elif basis is None and (parsed := parse_value("flex-basis", word)):
+            basis = parsed
+        else:
+            return {}
+    grow = numbers[0] if numbers else 1.0
+    shrink = numbers[1] if len(numbers) > 1 else 1.0
+    return {"flex-grow": grow, "flex-shrink": shrink, **(basis or {"flex-basis": (0.0, True)})}
+
+
 def parse_value(name, value):
     if name == "content":
         return parse_content(value)
@@ -1108,6 +1154,15 @@ def parse_value(name, value):
         return parse_container(name, value)
     value = value.lower()
     result = {}
+    if name == "gap":
+        words = list(box_words(value))
+        if 1 <= len(words) <= 2:
+            row, column = parse_value("row-gap", words[0]), parse_value("column-gap", words[-1])
+            if row and column:
+                return {**row, **column}
+        return result
+    if name == "flex":
+        return flex_shorthand(value)
     if MATH_OPEN.match(value) and not BOX_PROPERTY.fullmatch(name):
         scalar = name in ("opacity", "z-index")
         parsed = calculate(value, None if scalar else 16)
@@ -1143,6 +1198,8 @@ def parse_value(name, value):
             elif number > 0:
                 result[name] = min(number, 192 if length else 4), length
         elif length:
+            if name in FLEX_LENGTHS and number < 0 and "%" not in value:
+                return result
             if name in LENGTH_KEYS or name == "text-indent":
                 result[name] = Relative(value) if "%" in value else (max(-1638400, min(1638400, number)), False)
             elif name in ("letter-spacing", "word-spacing") and "%" not in value:
@@ -1171,11 +1228,14 @@ def parse_value(name, value):
         spacing = name.endswith("-spacing")
         if spacing and value == "normal":
             result[name] = 0
-        elif name in LENGTH_KEYS and value == ("none" if name.startswith("max-") else "auto"):
+        elif name in GAP_KEYS and value == "normal":
+            result[name] = (0.0, False)
+        elif name in LENGTH_KEYS and name not in GAP_KEYS and value == ("none" if name.startswith("max-") else "auto"):
             result[name] = None
         elif match := LENGTH.fullmatch(value):
             number, unit = float(match[1]), match[2]
-            if (not unit and number) or (spacing and unit == "%") or (name in SIZE_KEYS and number < 0):
+            if ((not unit and number) or (spacing and unit == "%")
+                    or (number < 0 and (name in SIZE_KEYS or name in FLEX_LENGTHS))):
                 return result
             if unit and unit.startswith("cq"):
                 if math.isfinite(number):
@@ -1192,6 +1252,21 @@ def parse_value(name, value):
         result[name] = value
     elif name == "position" and value in POSITIONS:
         result[name] = value
+    elif name == "flex-direction" and value in FLEX_DIRECTIONS:
+        result[name] = value
+    elif name == "flex-wrap" and value in FLEX_WRAPS:
+        result[name] = value
+    elif name == "justify-content" and value in FLEX_JUSTIFY:
+        result[name] = FLEX_JUSTIFY[value]
+    elif name == "align-items" and value in FLEX_ALIGN:
+        result[name] = FLEX_ALIGN[value]
+    elif name == "align-self" and (value == "auto" or value in FLEX_ALIGN):
+        result[name] = None if value == "auto" else FLEX_ALIGN[value]
+    elif name == "order" and re.fullmatch(r"[+-]?[0-9]+", value):
+        result[name] = max(-2147483648, min(2147483647, int(value)))
+    elif name in ("flex-grow", "flex-shrink"):
+        if (match := LENGTH.fullmatch(value)) and not match[2] and float(match[1]) >= 0:
+            result[name] = min(1000000.0, float(match[1]))
     elif name == "z-index":
         if value == "auto":
             result[name] = None
@@ -1680,6 +1755,7 @@ content display overflow visibility font-weight font-style text-transform opacit
 letter-spacing word-spacing text-align text-decoration line-height font-size
 color background-color font-family container-type container-name container
 float clear position z-index
+flex-direction flex-wrap justify-content align-items align-self order flex-grow flex-shrink gap flex
 """.split())
 SUPPORTS_TERM = re.compile(r"([\w-]*)\(")
 SUPPORTS_OPERATOR = re.compile(r"\s+(and|or)\s+", re.I | re.ASCII)
@@ -1712,7 +1788,7 @@ def supports_declaration(name, value):
         parts = variable_parts(value)
         value = "".join("var(--x)" if isinstance(p, tuple) else p for p in parts)
     # display の受理だけでは flex・grid 等の配置には対応していない。
-    if name == "display" and value not in ("none", "block", "inline"):
+    if name == "display" and value not in ("none", "block", "inline", "flex"):
         return False
     return bool(parse_value(name, value))
 
@@ -1855,7 +1931,7 @@ def style_feature(source):
                 return UNKNOWN
             return ("style_prop", name, freeze_parts(parts), True)
         return UNKNOWN
-    if name == "display" and val_lower not in ("none", "block", "inline"):
+    if name == "display" and val_lower not in ("none", "block", "inline", "flex"):
         return UNKNOWN
     parsed = parse_value(name, value)
     if not parsed:
@@ -1939,6 +2015,10 @@ def container_prop_keys(name):
         return tuple((field, edge) for edge in ((side,) if side else SIDES) for field in kinds)
     if name == "container":
         return ("container-name", "container-type")
+    if name == "gap":
+        return ("row-gap", "column-gap")
+    if name == "flex":
+        return ("flex-grow", "flex-shrink", "flex-basis")
     return (name,)
 
 
@@ -1991,6 +2071,8 @@ def container_prop_value(key, tag, props, style, attributes):
         return props.get(key, "none")
     if key == "position":
         return props.get(key, "static")
+    if key in FLEX_DEFAULTS:
+        return props.get(key, FLEX_DEFAULTS[key])
     if key == "container-type":
         return props.get("container-type", "normal")
     if key == "container-name":
@@ -2757,6 +2839,7 @@ class Stylesheet:
             edges = tuple(edge._replace(color="transparent") for edge in edges)
         indent, container = parent.indent, parent.container
         definite = parent.definite
+        flexc = False
         if tag in BLOCKS or tag in ("html", "body"):
             container = len(boxes)
             if tag in ("html", "body"):
@@ -2774,7 +2857,7 @@ class Stylesheet:
             if definite is not None:
                 definite = max(low or 0, min(definite, high if high is not None else definite))
             sized = any(v is not None for v in heights)
-            floating = clear = offset = position = z_index = None
+            floating = clear = offset = position = z_index = flex = item = None
             if tag in BLOCKS and tag not in TABLE_TAGS:
                 # 段6bc/6bd/6be: 表の内部・html・body・行内要素の指定は無視する。非表示の要素は浮動・絶対・固定・粘着・重なり順の対象にしない。
                 pos = props.get("position")
@@ -2796,24 +2879,41 @@ class Stylesheet:
                         offset = None
                 if visible and position is not None and props.get("z-index") is not None:
                     z_index = props["z-index"]
-                if position not in ("absolute", "fixed"):
+                if position not in ("absolute", "fixed") and not parent.flexc:
                     if visible and props.get("float") in ("left", "right"):
                         floating = props["float"]
                     if props.get("clear") in ("left", "right", "both"):
                         clear = props["clear"]
+                # 段6bh: display:flex のコンテナと、その直接の子（flex アイテム。浮動・clear は無視）。
+                if tag not in ("html", "body"):
+                    def flex_length(key):
+                        v = props.get(key, (0.0, False))
+                        return v._replace(cq=cq) if isinstance(v, Relative) else v
+
+                    if visible and props.get("display") in ("flex", "block flex"):
+                        flex = FlexBox(props.get("flex-direction", "row"), props.get("flex-wrap", "nowrap"),
+                                       flex_length("row-gap"), flex_length("column-gap"),
+                                       props.get("justify-content", "start"), props.get("align-items", "stretch"))
+                    if parent.flexc and position not in ("absolute", "fixed"):
+                        basis = props.get("flex-basis")
+                        item = FlexItem(props.get("order", 0), props.get("flex-grow", 0.0),
+                                        props.get("flex-shrink", 1.0),
+                                        basis._replace(cq=cq) if isinstance(basis, Relative) else basis,
+                                        props.get("align-self"))
             out_of_flow = position in ("absolute", "fixed")
             real_frame = bool(edges or any(limits) or sized or floating or clear or offset
-                              or out_of_flow or z_index is not None)
+                              or out_of_flow or z_index is not None or flex or item)
             real_count = sum(1 for f in boxes
                              if f.edges is not EMPTY_EDGES or any(f.widths)
                              or any(v is not None for v in f.heights)
-                             or f.float or f.clear or f.offset
+                             or f.float or f.clear or f.offset or f.flex or f.item
                              or f.position in ("absolute", "fixed") or f.z_index is not None)
             if (real_frame and real_count < 8) or (position in ("relative", "sticky") and not real_frame and len(boxes) < 64):
                 clip = (sized or out_of_flow) and props.get("overflow") in ("hidden", "clip")
                 frame_bg = background if (sized or out_of_flow) else None
                 boxes += (Frame(edges or EMPTY_EDGES, limits, heights, clip, frame_bg,
-                                floating, clear, offset, position, z_index),)
+                                floating, clear, offset, position, z_index, flex, item),)
+                flexc = flex is not None
         elif edges:
             inline = edges
         return Style(color, props.get("font-size", parent.size),
@@ -2827,7 +2927,8 @@ class Stylesheet:
                      attributes.get("lang", parent.lang), indent,
                      props.get("letter-spacing", parent.letter),
                      props.get("word-spacing", parent.word),
-                     props.get("text-transform", parent.transform), opacity, ink, paper, container, definite, enlarged)
+                     props.get("text-transform", parent.transform), opacity, ink, paper, container, definite, enlarged,
+                     flexc)
 
 
 class Disclosure:
@@ -3872,7 +3973,7 @@ class Document(PageParser):
                 max_bottom = max(max_bottom, bottom_y)
         return max_bottom
 
-    def place(self, blocks, left, available, y, out, bold, root=False):
+    def place(self, blocks, left, available, y, out, bold, root=False, budget=None):
         # x と幅の範囲に本文を並べ、次の y を返す。
         previous = None
         scale = self.zoom // 100
@@ -3882,8 +3983,8 @@ class Document(PageParser):
         # 段6bd/6be: 絶対・固定・粘着配置の解決用状態（出現時のみ確保）。
         cur_out = out
         initial_y = y
-        abs_count = 0
-        sticky_count = 0
+        # 段6bh: flex アイテムの配置領域は、コンテナと絶対・粘着配置の個数の上限を共有する。
+        abs_count, sticky_count = budget if budget else (0, 0)
         root_absolutes = None
         root_stickies = None
         abs_row_ids = None
@@ -4060,7 +4161,10 @@ class Document(PageParser):
                     for row in cur_out[first:]:
                         row.setdefault("copy_line", (first, row["y"]))
 
+        skip_to = 0
         for position, (depth, quote, figures, section, block) in enumerate(blocks):
+            if position < skip_to:
+                continue
             unit = 16 * scale
             reserve = unit
             if isinstance(block, (Rule, Table, Disclosure, BoxStart)):
@@ -4085,6 +4189,8 @@ class Document(PageParser):
                 # 開いた浮動要素がなければ y は戻らない。通り過ぎた浮動要素を外す。
                 floats[:] = [f for f in floats if f[4] > y]
             x, width = left, available
+            # 段6bh: 新しく開く枠のうち最も外側の flex コンテナ。その内側は place_flex で並べる。
+            flex_index = next((i for i in range(common, len(style.boxes)) if style.boxes[i].flex), None)
             gap = unit // 2 if previous is not None and previous is not section else 0
             # 段6bc: clear だけの空要素は節間の隙間を作らず、前の節として数えない。
             # 祖先の枠も同時に開く場合は、枠の内側に隙間が入らないよう通常どおり扱う。
@@ -4096,7 +4202,7 @@ class Document(PageParser):
             before = y
             y += gap
             containing = available
-            for index, frame in enumerate(style.boxes):
+            for index, frame in enumerate(style.boxes[:None if flex_index is None else flex_index + 1]):
                 if index >= common:
                     if ((frame.position == "fixed" and self.fixed_count < MAX_FIXED)
                             or (frame.position == "absolute" and abs_count < MAX_ABSOLUTES)):
@@ -4206,6 +4312,24 @@ class Document(PageParser):
                 width = box.width - box.inset[1] - box.inset[3]
                 if index < style.container:
                     containing = width
+            if flex_index is not None:
+                end = position + 1
+                while end < len(blocks):
+                    inner = self.block_style(blocks[end][4])
+                    if inner is not None and (len(inner.boxes) <= flex_index
+                                              or inner.boxes[flex_index] is not style.boxes[flex_index]):
+                        break
+                    end += 1
+                skip_to = end
+                if floats:
+                    y, x, width = band(y, x, width, unit)
+                top = y
+                budget = [abs_count, sticky_count]
+                y = self.place_flex(style.boxes[flex_index], blocks[position:end], flex_index, x, width, y, cur_out, bold,
+                                    budget)
+                abs_count, sticky_count = budget
+                previous = blocks[end - 1][3]
+                continue
             if isinstance(block, BoxStart):
                 if not marker_only:
                     previous = section
@@ -4288,7 +4412,339 @@ class Document(PageParser):
         if root_stickies:
             for sentry in root_stickies:
                 self.stick_rows(sentry, y)
+        if budget is not None:
+            budget[:] = [abs_count, sticky_count]
         return y
+
+    @staticmethod
+    def rebase_entry(entry, drop, frame, framed):
+        # flex アイテムの中身を、アイテム自身の枠（frame）を最初の枠とする独立した配置領域へ移す。
+        depth, quote, figures, section, block = entry
+
+        def style_of(style):
+            boxes = (frame,) + style.boxes[drop + (1 if framed else 0):]
+            return style._replace(boxes=boxes, container=max(0, style.container - drop + (0 if framed else 1)))
+
+        if isinstance(block, BoxStart):
+            block = BoxStart(style_of(block.style))
+        elif isinstance(block, Rule):
+            block = block._replace(style=style_of(block.style))
+        elif isinstance(block, (Table, Disclosure)):
+            block = copy.copy(block)
+            block.style = style_of(block.style)
+        else:
+            parts = [part[:3] + (style_of(part[3]),) + part[4:] if isinstance(part[3], Style) else part
+                     for part in block[1]]
+            block = block[:1] + (parts,) + block[2:]
+        return depth, quote, figures, section, block
+
+    def place_flex(self, container, entries, index, x, width, y, out, bold, budget):
+        # 段6bh: display:flex の限定対応。直接の子を flex アイテムとして並べる。アイテムの中身は
+        # 表のセルと同様に独立した配置領域として置き、主軸の位置と大きさ（flex-basis・grow・shrink・
+        # gap・justify-content・wrap）は先に決める。交差軸の位置揃えは描画位置だけを動かす。
+        spec = container.flex
+        scale = self.zoom // 100
+        unit = 16 * scale
+        groups, absolute = [], []
+        for entry in entries:
+            block = entry[4]
+            style = self.block_style(block)
+            if style is None or (not isinstance(block, (Rule, Table, Disclosure, BoxStart))
+                                 and not block[4] and all(not pre and data and data.isspace()
+                                                          for data, _, _, _, pre, *_ in block[1])):
+                continue
+            frame = style.boxes[index + 1] if len(style.boxes) > index + 1 else None
+            if frame is None and isinstance(block, BoxStart):
+                continue
+            if frame is not None and frame.position in ("absolute", "fixed"):
+                if absolute and absolute[-1][0] is frame:
+                    absolute[-1][1].append(entry)
+                else:
+                    absolute.append((frame, [entry]))
+                continue
+            if groups and groups[-1][0] is frame and (frame is not None or not groups[-1][2]):
+                groups[-1][1].append(entry)
+            else:
+                groups.append((frame, [entry], False))
+
+        def horizontal(frame):
+            if frame is None:
+                return 0
+            box = Box(frame.edges, width, unit, scale)
+            return box.inset[1] + box.inset[3]
+
+        row_gap = max(0, pixels(spec.row_gap, width, scale))
+        column_gap = max(0, pixels(spec.column_gap, width, scale))
+        if isinstance(spec.row_gap, tuple) and spec.row_gap[1] and not isinstance(spec.row_gap, Relative):
+            row_gap = 0
+        items = []
+        for frame, group, _ in groups[:MAX_FLEX_ITEMS]:
+            info = frame.item if frame is not None and frame.item else FlexItem(0, 0.0, 1.0, None, None)
+            neutral = (frame._replace(widths=(None, None, None), float=None, clear=None, item=None)
+                       if frame is not None else
+                       Frame(EMPTY_EDGES, (None, None, None), (None, None, None), False, None))
+            blocks = [self.rebase_entry(e, index + 1, neutral, frame is not None) for e in group]
+            items.append(dict(frame=frame, neutral=neutral, blocks=blocks, info=info,
+                              sides=horizontal(frame)))
+        rest = []
+        for frame, group, _ in groups[MAX_FLEX_ITEMS:]:
+            neutral = (frame._replace(widths=(None, None, None), float=None, clear=None, item=None)
+                       if frame is not None else
+                       Frame(EMPTY_EDGES, (None, None, None), (None, None, None), False, None))
+            rest.append(dict(frame=frame, neutral=neutral,
+                             blocks=[self.rebase_entry(e, index + 1, neutral, frame is not None) for e in group],
+                             info=FlexItem(0, 0.0, 1.0, None, None), sides=horizontal(frame)))
+        items.sort(key=lambda item: item["info"].order)
+        reverse = spec.direction.endswith("reverse")
+        column = spec.direction.startswith("column")
+        if reverse and column:
+            items.reverse()
+        justify = spec.justify
+        if justify in ("left", "right"):
+            # left / right は物理方向。主軸の始端・終端へ読み替える（列方向では始端）。
+            if column:
+                justify = "start"
+            elif reverse:
+                justify = "end" if justify == "left" else "start"
+            else:
+                justify = "start" if justify == "left" else "end"
+        if column and reverse:
+            justify = {"start": "end", "end": "start"}.get(justify, justify)
+        start_y = y
+        base = len(out)
+        number = 0
+
+        def put(item, ix, iw, iy):
+            nonlocal number
+            first = len(out)
+            bottom = self.place(item["blocks"], ix, iw, iy, out, bold, budget=budget)
+            number += 1
+            for row in out[first:]:
+                if not row.get("fixed"):
+                    row.setdefault("copy_line", (base, number, row["y"]))
+            return first, bottom
+
+        def natural(item):
+            return self.natural_width(item["blocks"], 0, 0, item["neutral"])
+
+        for item in items:
+            item["floor"] = item["sides"] + min(width, self.natural_width(item["blocks"], 0, 0, item["neutral"], True))
+
+        def limits(item):
+            frame = item["frame"]
+            if frame is None:
+                return 0, float("inf")
+            low = pixels(frame.widths[1], width, scale)
+            high = pixels(frame.widths[2], width, scale, float("inf"))
+            return max(0, low), high
+
+        def content_size(item, main=True):
+            frame, info = item["frame"], item["info"]
+            if main and info.basis is not None:
+                size = pixels(info.basis, width, scale)
+            elif frame is not None and frame.widths[0] is not None:
+                size = pixels(frame.widths[0], width, scale)
+            else:
+                size = natural(item)
+            low, high = limits(item)
+            return max(1, low, min(size, high))
+
+        if column:
+            # 列方向: 主軸は縦。flex-basis は高さの下限として、flex-grow は height が確定しているときの
+            # 余りの配分として扱う。flex-wrap の折り返しと flex-shrink は列方向では行わない。
+            iy = y
+            placed = []
+            preferred = container.heights[0]
+            fixed_height = round(preferred * scale) if preferred is not None else None
+            for item in items:
+                frame = item["frame"]
+                align = item["info"].align or spec.align
+                if align == "stretch" and (frame is None or frame.widths[0] is None):
+                    iw, ix = width, x
+                else:
+                    iw = min(width, content_size(item, False) + item["sides"])
+                    ix = x + {"start": 0, "center": (width - iw) // 2, "end": width - iw,
+                              "stretch": 0}[align]
+                first, bottom = put(item, ix, iw, iy)
+                h = bottom - iy
+                basis = item["info"].basis
+                if basis is not None:
+                    h = max(h, pixels(basis, fixed_height or 0, scale))
+                placed.append([first, len(out), h, bottom - iy, ix, iw, iy])
+                iy = bottom + row_gap
+            natural_total = sum(p[3] for p in placed) + row_gap * max(0, len(placed) - 1)
+            heights = [p[2] for p in placed]
+            if fixed_height is not None:
+                free = fixed_height - sum(heights) - row_gap * max(0, len(heights) - 1)
+                grows = [item["info"].grow for item in items]
+                if free > 0 and sum(grows) > 0:
+                    share = free * min(1.0, sum(grows))
+                    extra = [share * g / sum(grows) for g in grows]
+                    for p, e in zip(placed, extra):
+                        p[2] += int(round(e))
+                    heights = [p[2] for p in placed]
+            for item, p in zip(items, placed):
+                if p[2] > p[3] and item["frame"] is not None and item["frame"].heights[0] is None:
+                    self.stretch_paint(out, p[0], p[1], item["frame"], p[4], p[5], p[6], p[3], p[2] - p[3], scale, unit)
+            space = fixed_height if fixed_height is not None else sum(heights) + row_gap * max(0, len(heights) - 1)
+            y = start_y + sum(heights) + row_gap * max(0, len(heights) - 1)
+            if placed:
+                positions = self.justify_positions(justify, heights, max(space, 0), row_gap)
+                natural_top = 0
+                for p, pos in zip(placed, positions):
+                    self.move_rows(out, p[0], 0, pos - natural_top, p[1])
+                    natural_top += p[3] + row_gap
+        else:
+            lines = self.flex_lines(items, width, column_gap, spec.wrap == "wrap", unit, content_size, limits)
+            for line in lines:
+                sizes = self.flex_sizes(line, width, column_gap, unit, content_size, limits)
+                positions = self.justify_positions(justify, sizes, width, column_gap)
+                placed = []
+                for item, size, pos in zip(line, sizes, positions):
+                    ix = x + (width - pos - size if reverse else pos)
+                    first, bottom = put(item, ix, size, y)
+                    placed.append((item, first, len(out), bottom - y, ix, size))
+                line_h = max([h for *_, h, _, _ in placed] + [0])
+                if len(lines) == 1 and container.heights[0] is not None:
+                    # 1 行だけのコンテナでは行の高さは確定した height になる。
+                    line_h = max(line_h, round(container.heights[0] * scale))
+                for item, first, stop, h, ix, size in placed:
+                    align = item["info"].align or spec.align
+                    delta = line_h - h
+                    if delta > 0 and align == "center":
+                        self.move_rows(out, first, 0, delta // 2, stop)
+                    elif delta > 0 and align == "end":
+                        self.move_rows(out, first, 0, delta, stop)
+                    elif (delta > 0 and align == "stretch" and item["frame"] is not None
+                          and item["frame"].heights[0] is None):
+                        self.stretch_paint(out, first, stop, item["frame"], ix, size, y, h, delta, scale, unit)
+                y += line_h + row_gap
+            if lines:
+                y -= row_gap
+        # 上限を超えたアイテムは通常の流れのように縦に積む。
+        for item in rest:
+            if y > start_y:
+                y += row_gap
+            _, y = put(item, x, width, y)
+        # 絶対・固定配置の子はアイテムにせず、コンテナの内容領域を包含ブロックとして置く。
+        for frame, group in absolute:
+            blocks = [self.rebase_entry(e, index + 1, frame, True) for e in group]
+            self.place(blocks, x, width, start_y, out, bold, budget=budget)
+        return y
+
+    def flex_lines(self, items, width, gap, wrap, unit, content_size, limits):
+        # 折り返すとき、または最小幅でも 1 行に収まらないときは、収まる分ずつ行に分ける。
+        sizes = [content_size(item) + item["sides"] for item in items]
+        floors = [item["floor"] for item in items]
+        if not wrap and sum(floors) + gap * max(0, len(items) - 1) <= width:
+            return [items] if items else []
+        lines, line, used = [], [], 0
+        for item, size in zip(items, sizes):
+            size = min(size, width)
+            need = size + (gap if line else 0)
+            if line and used + need > width:
+                lines.append(line)
+                line, used, need = [], 0, size
+            line.append(item)
+            used += need
+        if line:
+            lines.append(line)
+        return lines
+
+    def flex_sizes(self, line, width, gap, unit, content_size, limits):
+        # 行の各アイテムの外寸（余白・枠線を含む幅）。空きは flex-grow、不足は flex-shrink で配分する。
+        sizes = [float(min(content_size(item) + item["sides"], width)) for item in line]
+        free = width - sum(sizes) - gap * (len(line) - 1)
+        grows = [item["info"].grow for item in line]
+        if free > 0 and sum(grows) > 0:
+            # 配分は flex-grow の比。合計が 1 未満なら余りのその割合だけ使う。
+            # 上限（max-width）に達したアイテムは固定し、残りを再配分する。
+            highs = []
+            for item in line:
+                low, high = limits(item)
+                highs.append(max(sizes[len(highs)], high + item["sides"]))
+            remaining = free * min(1.0, sum(grows))
+            active = {i for i in range(len(line)) if grows[i] > 0 and sizes[i] < highs[i]}
+            while active and remaining > 0.01:
+                total = sum(grows[i] for i in active)
+                over = [i for i in active if sizes[i] + remaining * grows[i] / total > highs[i]]
+                if not over:
+                    for i in active:
+                        sizes[i] += remaining * grows[i] / total
+                    break
+                for i in over:
+                    remaining -= highs[i] - sizes[i]
+                    sizes[i] = highs[i]
+                    active.discard(i)
+        elif free < 0:
+            floors = []
+            for size, item in zip(sizes, line):
+                low = limits(item)[0]
+                floors.append(min(size, low + item["sides"] if low > 0 else item["floor"]))
+            shrinks = [item["info"].shrink for item in line]
+            goal = -free * min(1.0, sum(shrinks))
+            start_sum = sum(sizes)
+            frozen = [False] * len(line)
+            for _ in range(len(line) + 1):
+                need = goal - (start_sum - sum(sizes))
+                weights = [0 if frozen[i] else line[i]["info"].shrink * (sizes[i] - line[i]["sides"])
+                           for i in range(len(line))]
+                if need <= 0.5 or sum(weights) <= 0:
+                    break
+                total = sum(weights)
+                clamped = False
+                for i in range(len(line)):
+                    if weights[i]:
+                        new = sizes[i] - need * weights[i] / total
+                        if new < floors[i]:
+                            new, frozen[i], clamped = floors[i], True, True
+                        sizes[i] = new
+                if not clamped:
+                    break
+        result = []
+        carried = 0.0
+        for size in sizes:
+            carried += size
+            result.append(max(1, int(round(carried)) - sum(result)))
+        return result
+
+    @staticmethod
+    def justify_positions(mode, sizes, space, gap):
+        # 主軸の各アイテムの開始位置（先頭から）。空きがない・負のときは詰めて並べる。
+        count = len(sizes)
+        free = space - sum(sizes) - gap * max(0, count - 1)
+        extra = lead = 0.0
+        if free > 0:
+            if mode == "end":
+                lead = free
+            elif mode == "center":
+                lead = free / 2
+            elif mode == "between" and count > 1:
+                extra = free / (count - 1)
+            elif mode == "around":
+                extra = free / count
+                lead = extra / 2
+            elif mode == "evenly":
+                extra = free / (count + 1)
+                lead = extra
+        positions, cursor = [], lead
+        for size in sizes:
+            positions.append(int(round(cursor)))
+            cursor += size + gap + extra
+        return positions
+
+    def stretch_paint(self, out, first, stop, frame, x, width, top, height, delta, scale, unit):
+        # align-items:stretch: アイテム自身の背景・枠線を行の高さまで伸ばす（枠自身と同じ範囲のものだけ）。
+        box = Box(frame.edges, width, unit, scale)
+        t, r, b, l = box.margin
+        bottom = top + height - b
+        for row in out[first:stop]:
+            if "fills" in row:
+                row["fills"] = [(fl, ft, fr, fb + delta if fb == bottom and fl == x + l and fr == x + width - r
+                                 else fb, c) for fl, ft, fr, fb, c in row["fills"]]
+            if "borders" in row:
+                row["borders"] = [(fl, ft, fr, fb + delta if fb == bottom and fl == x + l and fr == x + width - r
+                                   else fb, lines) for fl, ft, fr, fb, lines in row["borders"]]
 
     def offset_rows(self, out, first, offset, containing):
         # 段6bc: position:relative は描画位置だけをずらす。y（コピー・検索・一覧の行頭）と
@@ -4309,10 +4765,13 @@ class Document(PageParser):
                 continue
             dy = sign * pixels(value, 0, scale)
             break
-        dx, dy = max(-limit, min(limit, dx)), max(-limit, min(limit, dy))
+        self.move_rows(out, first, max(-limit, min(limit, dx)), max(-limit, min(limit, dy)))
+
+    def move_rows(self, out, first, dx, dy, stop=None):
+        # 描画位置だけを動かす（行の y・コピー・検索の順序は変えない）。
         if not dx and not dy:
             return
-        for row in out[first:]:
+        for row in out[first:stop]:
             if row.get("fixed"):
                 continue
             row["x"] += dx
@@ -4349,9 +4808,10 @@ class Document(PageParser):
             return not block.rows and all(self.empty_block(entry[4]) for entry in block.caption)
         return self.block_style(block) is None
 
-    def natural_width(self, blocks, start, level, frame):
+    def natural_width(self, blocks, start, level, frame, minimum=False):
         # 段6bc: 幅指定のない浮動要素の内容幅（折り返さない最長行の px）。
-        # 浮動要素に属する連続したブロックだけを調べる。
+        # 浮動要素に属する連続したブロックだけを調べる。段6bh: 内側の flex コンテナは
+        # 直接の子の自然幅の合計（行方向）または最大（列方向）として数える。
         scale = self.zoom // 100
         unit = 16 * scale
 
@@ -4359,36 +4819,102 @@ class Document(PageParser):
             return sum(box_px(e.margin, 0) + box_px(e.padding, 0) + e.width
                        for e in (edges[1], edges[3])) * scale
 
+        def plain(depth, figures, block):
+            if isinstance(block, Table):
+                return self.measure([(depth, None, figures, None, block)]) * unit
+            if isinstance(block, (Rule, BoxStart)):
+                return 0
+            if isinstance(block, Disclosure):
+                return 3 * unit
+            used = width = unit if block[4] else 0
+            default = 24 * scale if block[0] in HEADINGS else unit
+            inline = None
+            for cell in self.cells(block[1], default):
+                if cell[0] == "\n":
+                    used, inline = 0, None
+                    continue
+                edges = cell[4].inline
+                if edges and edges is not inline:
+                    used += sides(edges)
+                inline = edges
+                width = max(width, used + cell[-1])
+                used += advance(cell, scale)
+                if minimum and (cell[0].isspace() or ord(cell[0][-1]) > 0x2E80):
+                    # 最小幅（flex アイテムの縮小の下限）: 空白と全角文字で折り返せる。
+                    used = 0
+            return width + (depth + figures) * unit
+
+        def span(position, index, container):
+            end = position
+            while end < len(blocks):
+                inner = self.block_style(blocks[end][4])
+                if inner is not None and (len(inner.boxes) <= index or inner.boxes[index] is not container):
+                    break
+                end += 1
+            return end
+
+        def flex_width(position, end, index, depth, figures):
+            container = self.block_style(blocks[position][4]).boxes[index]
+            spec = container.flex
+            widths, cursor = [], position
+            while cursor < end:
+                style = self.block_style(blocks[cursor][4])
+                if style is None:
+                    cursor += 1
+                    continue
+                child = style.boxes[index + 1] if len(style.boxes) > index + 1 else None
+                stop = cursor + 1
+                while stop < end:
+                    inner = self.block_style(blocks[stop][4])
+                    if inner is not None and (inner.boxes[index + 1] if len(inner.boxes) > index + 1 else None) is not child:
+                        break
+                    stop += 1
+                if child is None:
+                    widths.append(max(plain(blocks[k][0], blocks[k][2], blocks[k][4])
+                                      for k in range(cursor, stop)
+                                      if self.block_style(blocks[k][4]) is not None))
+                elif child.position not in ("absolute", "fixed"):
+                    info = child.item
+                    size = None
+                    if info is not None and info.basis is not None and not spec.direction.startswith("column"):
+                        size = info.basis
+                    elif child.widths[0] is not None:
+                        size = child.widths[0]
+                    if size is not None and not (isinstance(size, tuple) and size[1]):
+                        widths.append(max(1, pixels(size, 0, scale)) + sides(child.edges))
+                    else:
+                        widths.append(self.natural_width(blocks, cursor, index + 1, child, minimum)
+                                      + sides(child.edges))
+                cursor = stop
+            if not widths:
+                total = 0
+            elif spec.direction.startswith("column") or (minimum and spec.wrap == "wrap"):
+                total = max(widths)
+            else:
+                total = sum(widths) + max(0, pixels(spec.column_gap, 0, scale)) * (len(widths) - 1)
+            return total + (depth + figures) * unit
+
         best = 0
-        for depth, _, figures, _, block in islice(blocks, start, None):
+        position = start
+        while position < len(blocks):
+            depth, _, figures, _, block = blocks[position]
             style = self.block_style(block)
             if style is None:
+                position += 1
                 continue
             if len(style.boxes) <= level or style.boxes[level] is not frame:
                 break
-            if isinstance(block, Table):
-                width = self.measure([(depth, None, figures, None, block)]) * unit
-            elif isinstance(block, (Rule, BoxStart)):
-                width = 0
-            elif isinstance(block, Disclosure):
-                width = 3 * unit
+            index = next((k for k in range(level, len(style.boxes)) if style.boxes[k].flex), None)
+            if index is None:
+                width = plain(depth, figures, block)
+                if not isinstance(block, Table):
+                    width += sum(sides(inner.edges) for inner in style.boxes[level + 1:])
+                position += 1
             else:
-                used = width = unit if block[4] else 0
-                default = 24 * scale if block[0] in HEADINGS else unit
-                inline = None
-                for cell in self.cells(block[1], default):
-                    if cell[0] == "\n":
-                        used, inline = 0, None
-                        continue
-                    edges = cell[4].inline
-                    if edges and edges is not inline:
-                        used += sides(edges)
-                    inline = edges
-                    width = max(width, used + cell[-1])
-                    used += advance(cell, scale)
-                width += (depth + figures) * unit
-            if not isinstance(block, Table):
-                width += sum(sides(inner.edges) for inner in style.boxes[level + 1:])
+                end = span(position, index, style.boxes[index])
+                width = flex_width(position, end, index, depth, figures)
+                width += sum(sides(inner.edges) for inner in style.boxes[level + 1:index + 1])
+                position = max(end, position + 1)
             best = max(best, width)
         return best
 
