@@ -3318,16 +3318,23 @@ class Stylesheet:
         self.layered = False
 
     def layer_path(self, base, names, anonymous=False):
-        # 名前（ドット区切りは入れ子）を base からの道筋に解決する。上限を超えるときは None。
+        # 名前（ドット区切りは入れ子）を base からの道筋に解決する。深さか個数の上限を超えるときは
+        # 何も登録せずに None を返す（途中までの親レイヤーも登録しない）。
         parts = [None] if anonymous else names.split(".")
+        if len(base) + len(parts) > MAX_LAYER_DEPTH:
+            return None
+        path, fresh = base, len(parts)
+        for name in parts:
+            if name is None or (path, name) not in self.layer_index:
+                break
+            path += (self.layer_index[path, name],)
+            fresh -= 1
+        if self.layer_count + fresh > MAX_LAYERS:
+            return None
         path = base
         for name in parts:
-            if len(path) >= MAX_LAYER_DEPTH:
-                return None
             key = path, name
             if name is None or key not in self.layer_index:
-                if self.layer_count >= MAX_LAYERS:
-                    return None
                 self.layer_count += 1
                 number = self.layer_next.get(path, 0)
                 self.layer_next[path] = number + 1

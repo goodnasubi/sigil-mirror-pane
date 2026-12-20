@@ -212,6 +212,22 @@ class LimitTests(unittest.TestCase):
         ok = ".".join(f"d{i}" for i in range(kagami.MAX_LAYER_DEPTH))
         self.assertEqual(color(f"@layer {ok}{{p{{color:{GREEN}}}}}"), GREEN)
 
+    def test_over_limit_dotted_name_registers_nothing(self):
+        # 深さ超過の規則は丸ごと無視し、途中の親レイヤーも登録しない。
+        deep = ".".join(f"{c}" for c in "abcdefghi")
+        css = (f"@layer {deep}{{p{{color:{RED}}}}} @layer z{{p{{color:{GREEN}}}}} @layer a{{p{{color:{BLUE}}}}}")
+        self.assertEqual(color(css), BLUE)
+
+    def test_over_count_dotted_name_registers_nothing(self):
+        fill = "".join(f"@layer l{i}{{}}" for i in range(kagami.MAX_LAYERS - 1))
+        css = (fill + f"@layer a.b{{p{{color:{RED}}}}} @layer z{{p{{color:{GREEN}}}}} @layer a{{p{{color:{BLUE}}}}}")
+        self.assertEqual(color(css), GREEN)
+
+    def test_dotted_name_counts_only_new_layers(self):
+        fill = "".join(f"@layer l{i}{{}}" for i in range(kagami.MAX_LAYERS - 2))
+        css = fill + f"@layer a{{}} @layer a.b{{p{{color:{GREEN}}}}}"
+        self.assertEqual(color(css), GREEN)
+
     def test_other_limits_unchanged(self):
         self.assertEqual((kagami.MAX_GRID_ITEMS, kagami.MAX_GRID_TRACKS, kagami.MAX_FLEX_ITEMS, kagami.MAX_STICKY),
                          (64, 32, 64, 64))
