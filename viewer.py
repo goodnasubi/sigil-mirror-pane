@@ -89,11 +89,44 @@ def sticky_shift(row, scroll_y):
     return max(0, min(limit, scroll_y + offset - base))
 
 
+def sticky_shift_bottom(row, scroll_y):
+    # 段6bg: bottom の粘着。表示領域の下端（基準は配置時の表示領域高さ）より下にある分だけ上へ戻し、
+    # 親ボックスの上端より上には動かさない。
+    sticky = row.get("sticky_b")
+    if not sticky:
+        return 0
+    base, offset, limit = sticky
+    return max(-limit, min(0, scroll_y + offset - base))
+
+
+def sticky_shift_x(row, scroll_x=0):
+    # 段6bg: left / right の粘着。left は表示領域の左端から、right は右端（基準は配置時の幅）から
+    # 内側へ入る分だけ動かし、親ボックスの外へは出さない。
+    sticky = row.get("sticky_x")
+    if not sticky:
+        return 0
+    side, base, offset, limit = sticky
+    delta = scroll_x + offset - base
+    if side == "l":
+        return max(0, min(limit, delta))
+    return max(-limit, min(0, delta))
+
+
 def scroll_draw_y(row, scroll_y=0):
     y = draw_y(row)
     if row.get("fixed"):
         return y + scroll_y
-    return y + sticky_shift(row, scroll_y)
+    return y + sticky_shift(row, scroll_y) + sticky_shift_bottom(row, scroll_y)
+
+
+def scroll_draw_x(row, scroll_x=0):
+    if row.get("fixed"):
+        return row["x"]
+    return row["x"] + sticky_shift_x(row, scroll_x)
+
+
+def scrolls(row):
+    return bool(row.get("fixed") or row.get("sticky") or row.get("sticky_b") or row.get("sticky_x"))
 
 
 def find_matches(rows, query):
@@ -141,7 +174,7 @@ class BodySelection:
         self.line_rows = []
         self.marks = {}
         self.anchor = self.cursor = None
-        self.has_scroll_rows = any(r.get("fixed") or r.get("sticky") for r in rows)
+        self.has_scroll_rows = any(scrolls(r) for r in rows)
         text = []
         for y, line, line_text in display_lines(rows):
             self.lines.append(len(self.cells))
@@ -162,6 +195,17 @@ class BodySelection:
         if cell.row is None:
             return cell.y
         return scroll_draw_y(cell.row, scroll_y)
+
+    @staticmethod
+    def cell_x(cell, scroll_x=0):
+        if cell.row is None:
+            return cell.x
+        return cell.x + sticky_shift_x(cell.row, scroll_x)
+
+    @staticmethod
+    def _scroll_x(canvas):
+        left = canvas.canvasx(0)
+        return max(0, round(left)) if isinstance(left, (int, float)) else 0
 
     @staticmethod
     def _scroll_y(canvas):
@@ -218,8 +262,9 @@ class BodySelection:
                 canvas.itemconfigure(cell.item, fill=cell.color)
             else:
                 cy = self.cell_y(cell, scroll_y)
+                cx = self.cell_x(cell, self._scroll_x(canvas))
                 mark = canvas.create_rectangle(
-                    cell.x, cy, cell.x + cell.size, cy + cell.size * 5 // 4, fill="#184c93",
+                    cx, cy, cx + cell.size, cy + cell.size * 5 // 4, fill="#184c93",
                     outline="", state="disabled", tags="selection")
                 canvas.tag_lower(mark, cell.item)
                 canvas.itemconfigure(cell.item, fill="white")
@@ -234,7 +279,8 @@ class BodySelection:
         for i, color in ((self.anchor, "#db6900"), (self.cursor, "#007668")):
             cell = self.cells[i]
             cy = self.cell_y(cell, scroll_y)
-            canvas.create_line(cell.x, cy, cell.x, cy + cell.size * 5 // 4,
+            cx = self.cell_x(cell, self._scroll_x(canvas))
+            canvas.create_line(cx, cy, cx, cy + cell.size * 5 // 4,
                                fill=color, width=2, state="disabled", tags="caret")
 
     def refresh_marks(self, canvas, scroll_y):
@@ -242,9 +288,10 @@ class BodySelection:
             return
         for i, mark in self.marks.items():
             cell = self.cells[i]
-            if cell.row is not None and (cell.row.get("fixed") or cell.row.get("sticky")):
+            if cell.row is not None and scrolls(cell.row):
                 cy = self.cell_y(cell, scroll_y)
-                canvas.coords(mark, cell.x, cy, cell.x + cell.size, cy + cell.size * 5 // 4)
+                cx = self.cell_x(cell, self._scroll_x(canvas))
+                canvas.coords(mark, cx, cy, cx + cell.size, cy + cell.size * 5 // 4)
         self._draw_carets(canvas, scroll_y)
 
 
@@ -564,7 +611,7 @@ class Viewer:
         else:
             if (self.layout_width != self.width
                     or (self.layout_height != self.current_viewport_height()
-                        and any(r.get("fixed") or r.get("sticky") for r in self.rows))):
+                        and any(scrolls(r) for r in self.rows))):
                 self.reflow()
                 if self.data is None:
                     self.entry.focus_set()
@@ -1028,7 +1075,7 @@ class Viewer:
             if row.get("clipped"):
                 continue
             size = row["size"]
-            x, y = row["x"], scroll_draw_y(row, scroll_y)
+            x, y = scroll_draw_x(row, BodySelection._scroll_x(self.canvas)), scroll_draw_y(row, scroll_y)
             highlight = self.canvas.create_rectangle(
                 x + start * row.get("advance", size), y,
                 x + (end - 1) * row.get("advance", size) + size, y + size * 5 // 4,
@@ -1204,7 +1251,8 @@ class Viewer:
         for i, box in enumerate(boxes):
             row = rows[i] if rows and i < len(rows) else None
             shift = (scroll_draw_y(row, scroll_y) - draw_y(row)) if row is not None else 0
-            coords = (box[0], box[1] + shift, box[2], box[3] + shift)
+            shift_x = sticky_shift_x(row, BodySelection._scroll_x(canvas)) if row is not None else 0
+            coords = (box[0] + shift_x, box[1] + shift, box[2] + shift_x, box[3] + shift)
             canvas.create_rectangle(*coords, outline="#0046bb", width=2,
                                     state="disabled", tags="link_focus")
             if first_box is None:
@@ -1467,20 +1515,21 @@ class Viewer:
         if not isinstance(top, (int, float)):
             return
         scroll_y = max(0, round(top))
+        scroll_x = BodySelection._scroll_x(self.canvas)
         moved = False
         for group in self.scroll_groups:
-            spec, group_items, cur = group
+            spec, group_items, cur, cur_x = group
             if spec == "fixed":
-                target = scroll_y
+                target, target_x = scroll_y, 0
             else:
-                base, offset, limit = spec
-                target = max(0, min(limit, scroll_y + offset - base))
-            delta = target - cur
-            if delta:
+                target = sticky_shift(spec, scroll_y) + sticky_shift_bottom(spec, scroll_y)
+                target_x = sticky_shift_x(spec, scroll_x)
+            delta, delta_x = target - cur, target_x - cur_x
+            if delta or delta_x:
                 moved = True
                 for item in group_items:
-                    self.canvas.move(item, 0, delta)
-                group[2] = target
+                    self.canvas.move(item, delta_x, delta)
+                group[2], group[3] = target, target_x
         if moved:
             if self.selected_link is not None:
                 self._draw_link_focus(scroll_y)
@@ -1496,7 +1545,7 @@ class Viewer:
         if event.width != self.width:
             self.width = event.width
             self.reflow()
-        elif height_changed and any(r.get("fixed") or r.get("sticky") for r in self.rows):
+        elif height_changed and any(scrolls(r) for r in self.rows):
             self.reflow()
 
     def reflow(self):
@@ -1563,11 +1612,12 @@ class Viewer:
             bg_paper = ("paper",) if z <= 0 else ()
             for row in layer_rows:
                 group_items = None
-                if row.get("fixed") or row.get("sticky"):
+                if scrolls(row):
                     group_items = []
-                    spec = "fixed" if row.get("fixed") else tuple(row["sticky"])
+                    # 段6bg: 粘着は行そのもの（top・bottom・left・right の記録を持つ）から追従量を求める。
+                    spec = "fixed" if row.get("fixed") else row
                     row_groups[id(row)] = group_items
-                    self.scroll_groups.append([spec, group_items, 0])
+                    self.scroll_groups.append([spec, group_items, 0, 0])
                 for left, top, right, bottom, color in row.get("fills", ()):
                     item = canvas.create_rectangle(left, top, right, bottom, fill=color,
                                                    outline="", tags=bg_paper + ("background",))
