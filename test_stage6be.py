@@ -467,6 +467,69 @@ class ViewerCanvasTests(unittest.TestCase):
         fx_row2 = next(r for r in v.rows if r["text"] == "X")
         self.assertEqual((fx_row2["x"], fx_row2["y"]), (400 - 32 - 16, 12))
 
+    def test_fixed_and_sticky_link_focus_and_selection_follow_scroll(self):
+        v = self.view
+        v.url = "https://example.test/focus"
+        v.width = 320
+        v.viewport_height = 120
+        v.data = (
+            '<div style="position:fixed;top:6px;left:10px;z-index:10"><a href="#f">NAV</a></div>'
+            '<div style="padding:30px 0 0 0">'
+            '<div style="position:sticky;top:26px;z-index:5"><a href="#s">STK</a></div>'
+            + '<p>Body</p>' * 25
+            + '</div>'
+        ).encode()
+        v.reflow()
+        self.root.update()
+
+        # 下へスクロールした状態で固定リンクを Tab 選択する。
+        v.scroll_to(100)
+        self.root.update()
+        top_y = round(v.canvas.canvasy(0))
+        self.assertGreater(top_y, 0)
+
+        v.select_link(1)
+        self.root.update()
+        # 固定リンク選択で意図しないスクロールが起きないこと。
+        self.assertEqual(round(v.canvas.canvasy(0)), top_y)
+        focus_items = v.canvas.find_withtag("link_focus")
+        self.assertEqual(len(focus_items), 1)
+        self.assertEqual(round(v.canvas.coords(focus_items[0])[1]), top_y + 6)
+
+        # 次のリンク（粘着要素内）もスクロール後の視覚座標にフォーカス枠が一致する。
+        v.select_link(1)
+        self.root.update()
+        self.assertEqual(round(v.canvas.canvasy(0)), top_y)
+        focus_items = v.canvas.find_withtag("link_focus")
+        self.assertEqual(round(v.canvas.coords(focus_items[0])[1]), top_y + 26)
+
+        # フォーカスしたまま更にスクロールすると、フォーカス枠も追従する。
+        v.scroll_to(140)
+        self.root.update()
+        top_y2 = round(v.canvas.canvasy(0))
+        self.assertGreater(top_y2, top_y)
+        focus_items = v.canvas.find_withtag("link_focus")
+        self.assertEqual(round(v.canvas.coords(focus_items[0])[1]), top_y2 + 26)
+
+        # スクロール後の固定要素上でドラッグ選択すると、視覚位置どおりに選択・反転矩形・キャレットが追従する。
+        v.press_body(SimpleNamespace(x=10, y=10))
+        v.drag_body(SimpleNamespace(x=58, y=10, type=tk.EventType.Motion))
+        self.root.update()
+        self.assertEqual(v.selection.selected(), "NAV")
+        sel_items = v.canvas.find_withtag("selection")
+        self.assertEqual(len(sel_items), 3)
+        self.assertEqual(round(v.canvas.coords(sel_items[0])[1]), top_y2 + 6)
+        caret_items = v.canvas.find_withtag("caret")
+        self.assertEqual(round(v.canvas.coords(caret_items[0])[1]), top_y2 + 6)
+
+        # 選択したまま更にスクロールすると反転矩形・キャレットも固定要素に追従する。
+        v.scroll_to(180)
+        self.root.update()
+        top_y3 = round(v.canvas.canvasy(0))
+        self.assertGreater(top_y3, top_y2)
+        self.assertEqual(round(v.canvas.coords(v.canvas.find_withtag("selection")[0])[1]), top_y3 + 6)
+        self.assertEqual(round(v.canvas.coords(v.canvas.find_withtag("caret")[0])[1]), top_y3 + 6)
+
 
 class MockViewerTests(unittest.TestCase):
     setUp = test_stage6h.FragmentTests.setUp

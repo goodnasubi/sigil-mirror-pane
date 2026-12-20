@@ -128,7 +128,7 @@ def document_text(rows):
     return "\n".join(text for _, _, text in display_lines(rows))
 
 
-Cell = namedtuple("Cell", "x y size item color")
+Cell = namedtuple("Cell", "x y size item color row", defaults=(None,))
 
 
 class BodySelection:
@@ -138,24 +138,51 @@ class BodySelection:
         self.cells = []
         self.lines = []
         self.tops = []
+        self.line_rows = []
         self.marks = {}
         self.anchor = self.cursor = None
+        self.has_scroll_rows = any(r.get("fixed") or r.get("sticky") for r in rows)
         text = []
         for y, line, line_text in display_lines(rows):
             self.lines.append(len(self.cells))
             self.tops.append(y)
+            self.line_rows.append(line[0])
             text.append(line_text)
             for row in line:
                 size = row["size"]
                 for i, item in enumerate(items[id(row)]):
                     x = row["x"] + i * row.get("advance", size)
-                    self.cells.append(Cell(x, draw_y(row), size, item, row["color"]))
+                    self.cells.append(Cell(x, draw_y(row), size, item, row["color"], row))
             last = self.cells[-1]
-            self.cells.append(Cell(last.x + last.size, last.y, last.size, None, None))
+            self.cells.append(Cell(last.x + last.size, last.y, last.size, None, None, last.row))
         self.text = "\n".join(text)
 
-    def position(self, x, y):
-        line = max(0, bisect_right(self.tops, y) - 1)
+    @staticmethod
+    def cell_y(cell, scroll_y=0):
+        if cell.row is None:
+            return cell.y
+        return scroll_draw_y(cell.row, scroll_y)
+
+    @staticmethod
+    def _scroll_y(canvas):
+        top = canvas.canvasy(0)
+        return max(0, round(top)) if isinstance(top, (int, float)) else 0
+
+    def position(self, x, y, scroll_y=None):
+        if scroll_y is not None and self.has_scroll_rows and self.line_rows:
+            hits = []
+            nearest = (float("inf"), 0)
+            for idx, row in enumerate(self.line_rows):
+                cy = scroll_draw_y(row, scroll_y)
+                h = row["size"] * 5 // 4
+                if cy <= y < cy + h:
+                    hits.append((row.get("z", 0), idx))
+                dist = min(abs(y - cy), abs(y - (cy + h)))
+                if dist < nearest[0]:
+                    nearest = (dist, idx)
+            line = max(hits)[1] if hits else nearest[1]
+        else:
+            line = max(0, bisect_right(self.tops, y) - 1)
         start = self.lines[line]
         stop = self.lines[line + 1] if line + 1 < len(self.lines) else len(self.cells)
         return min(range(start, stop), key=lambda i: abs(self.cells[i].x - x))
@@ -178,29 +205,47 @@ class BodySelection:
 
     def move(self, canvas, pos):
         # ドラッグ中は前回から変化した文字だけを反転する。
+        scroll_y = self._scroll_y(canvas)
         if self.anchor is None:
             self.anchor = self.cursor = pos
         start, stop = sorted((self.cursor, pos))
         for i in range(start, stop):
-            x, y, size, item, color = self.cells[i]
-            if item is None:
+            cell = self.cells[i]
+            if cell.item is None:
                 continue
             if i in self.marks:
                 canvas.delete(self.marks.pop(i))
-                canvas.itemconfigure(item, fill=color)
+                canvas.itemconfigure(cell.item, fill=cell.color)
             else:
+                cy = self.cell_y(cell, scroll_y)
                 mark = canvas.create_rectangle(
-                    x, y, x + size, y + size * 5 // 4, fill="#184c93",
+                    cell.x, cy, cell.x + cell.size, cy + cell.size * 5 // 4, fill="#184c93",
                     outline="", state="disabled", tags="selection")
-                canvas.tag_lower(mark, item)
-                canvas.itemconfigure(item, fill="white")
+                canvas.tag_lower(mark, cell.item)
+                canvas.itemconfigure(cell.item, fill="white")
                 self.marks[i] = mark
         self.cursor = pos
+        self._draw_carets(canvas, scroll_y)
+
+    def _draw_carets(self, canvas, scroll_y):
         canvas.delete("caret")
-        for i, color in ((self.anchor, "#db6900"), (pos, "#007668")):
+        if self.anchor is None:
+            return
+        for i, color in ((self.anchor, "#db6900"), (self.cursor, "#007668")):
             cell = self.cells[i]
-            canvas.create_line(cell.x, cell.y, cell.x, cell.y + cell.size * 5 // 4,
+            cy = self.cell_y(cell, scroll_y)
+            canvas.create_line(cell.x, cy, cell.x, cy + cell.size * 5 // 4,
                                fill=color, width=2, state="disabled", tags="caret")
+
+    def refresh_marks(self, canvas, scroll_y):
+        if self.anchor is None:
+            return
+        for i, mark in self.marks.items():
+            cell = self.cells[i]
+            if cell.row is not None and (cell.row.get("fixed") or cell.row.get("sticky")):
+                cy = self.cell_y(cell, scroll_y)
+                canvas.coords(mark, cell.x, cy, cell.x + cell.size, cy + cell.size * 5 // 4)
+        self._draw_carets(canvas, scroll_y)
 
 
 MAX_TABS = 8
@@ -264,6 +309,7 @@ class Viewer:
     viewport_height = None
     scroll_groups = ()
     row_items = ()
+    link_box_rows = ()
 
     def __init__(self, root):
         self.root = root
@@ -1145,17 +1191,37 @@ class Viewer:
         self.selected_link = order[index % len(order)]
         self.focus_target()
 
-    def focus_target(self, *, scroll=True):
+    def _draw_link_focus(self, scroll_y):
         canvas = self.canvas
         canvas.delete("link_focus")
+        if self.selected_link is None or self.selected_link not in self.link_boxes:
+            return None
         boxes = self.link_boxes[self.selected_link]
-        for box in boxes:
-            canvas.create_rectangle(*box, outline="#0046bb", width=2,
+        rows = (self.link_box_rows.get(self.selected_link)
+                if isinstance(self.link_box_rows, dict) else None)
+        first_box = None
+        first_row = None
+        for i, box in enumerate(boxes):
+            row = rows[i] if rows and i < len(rows) else None
+            shift = (scroll_draw_y(row, scroll_y) - draw_y(row)) if row is not None else 0
+            coords = (box[0], box[1] + shift, box[2], box[3] + shift)
+            canvas.create_rectangle(*coords, outline="#0046bb", width=2,
                                     state="disabled", tags="link_focus")
-        _, y, _, bottom = boxes[0]
+            if first_box is None:
+                first_box, first_row = coords, row
+        return first_box, first_row
+
+    def focus_target(self, *, scroll=True):
+        canvas = self.canvas
         top = canvas.canvasy(0)
-        if scroll and (y < top or bottom > top + canvas.winfo_height()):
-            self.scroll_to(y)
+        scroll_y = max(0, round(top)) if isinstance(top, (int, float)) else 0
+        drawn = self._draw_link_focus(scroll_y)
+        if drawn is not None:
+            (_, y, _, bottom), first_row = drawn
+            if (scroll and not (first_row is not None and first_row.get("fixed"))
+                    and isinstance(top, (int, float))
+                    and (y < top or bottom > top + canvas.winfo_height())):
+                self.scroll_to(y)
         self.show_target()
 
     def clear_link_selection(self):
@@ -1263,8 +1329,9 @@ class Viewer:
             self.press_point = (event.x, event.y)
             self.dragged = False
             if self.selection.cells:
+                scroll_y = BodySelection._scroll_y(self.canvas)
                 self.selection.move(self.canvas, self.selection.position(
-                    event.x, self.canvas.canvasy(event.y)))
+                    event.x, self.canvas.canvasy(event.y), scroll_y))
 
     def drag_body(self, event):
         self.hover_link(event)
@@ -1275,7 +1342,8 @@ class Viewer:
             self.dragged = True
             if not self.selection.cells:
                 return
-            pos = self.selection.position(event.x, self.canvas.canvasy(event.y))
+            scroll_y = BodySelection._scroll_y(self.canvas)
+            pos = self.selection.position(event.x, self.canvas.canvasy(event.y), scroll_y)
             if pos != self.selection.cursor:
                 self.selection.move(self.canvas, pos)
 
@@ -1291,13 +1359,15 @@ class Viewer:
         if not sel or not sel.cells:
             return
         top = self.canvas.canvasy(0)
+        scroll_y = max(0, round(top)) if isinstance(top, (int, float)) else 0
         if sel.anchor is None:
-            sel.move(self.canvas, sel.position(0, top))
+            sel.move(self.canvas, sel.position(0, top, scroll_y))
         sel.move(self.canvas, sel.step(event.keysym))
         cell = sel.cells[sel.cursor]
-        bottom = cell.y + cell.size * 5 // 4
-        if cell.y < top or bottom > top + self.canvas.winfo_height():
-            self.scroll_to(cell.y)
+        cy = sel.cell_y(cell, scroll_y)
+        bottom = cy + cell.size * 5 // 4
+        if not (cell.row is not None and cell.row.get("fixed")) and (cy < top or bottom > top + self.canvas.winfo_height()):
+            self.scroll_to(cy)
         return "break"
 
     def click(self, event):
@@ -1397,6 +1467,7 @@ class Viewer:
         if not isinstance(top, (int, float)):
             return
         scroll_y = max(0, round(top))
+        moved = False
         for group in self.scroll_groups:
             spec, group_items, cur = group
             if spec == "fixed":
@@ -1406,9 +1477,15 @@ class Viewer:
                 target = max(0, min(limit, scroll_y + offset - base))
             delta = target - cur
             if delta:
+                moved = True
                 for item in group_items:
                     self.canvas.move(item, 0, delta)
                 group[2] = target
+        if moved:
+            if self.selected_link is not None:
+                self._draw_link_focus(scroll_y)
+            if self.selection is not None:
+                self.selection.refresh_marks(self.canvas, scroll_y)
 
     def resize(self, event):
         self.message.configure(wraplength=max(1, event.width - 12))
@@ -1471,6 +1548,7 @@ class Viewer:
         canvas.delete("all")
         self.canvas_links.clear()
         self.link_boxes = {}
+        self.link_box_rows = {}
         self.detail_order = {}
         self.scroll_groups = []
         canvas.create_rectangle(0, 0, self.width, height, fill="white", outline="", tags="paper")
@@ -1594,10 +1672,12 @@ class Viewer:
                         self.canvas_links[item] = target
                         # 折り返しをまたぐリンクは行ごとに枠を分ける。
                         boxes = self.link_boxes.setdefault(target, [])
+                        box_rows = self.link_box_rows.setdefault(target, [])
                         if previous == target:
                             boxes[-1][2] = x + size
                         else:
                             boxes.append([x, y, x + size, y + size * 5 // 4])
+                            box_rows.append(row)
                     previous = target
         self.row_items = items
         self.selection = BodySelection(self.rows, items)
