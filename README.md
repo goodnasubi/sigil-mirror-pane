@@ -1289,7 +1289,7 @@ Tk の描画先などを置き換えて検索・コピー・一覧・移動と�
 
 - `@supports (color: red) { ... }` のように、対応する宣言を条件にして内側の規則を
   適用する。`display` の条件は `none`・`block`・`inline` に限る。配置に対応しない
-  `inline-flex`・`inline-grid`、未対応のプロパティや値は偽になる（`flex` は段6bh、`grid` は段6biで真）。カスタムプロパティと
+  未対応のプロパティや値は偽になる（`flex` は段6bh、`grid` は段6bi、`inline-grid` は段6bk、`inline-flex` は段6bmで真）。カスタムプロパティと
   対応プロパティの値全体を指定する `var()` は構文を判定し、実際の値は要素ごとに展開する。
 - `selector(...)` は対応するセレクター1個を受け付ける。段6avで対応したもの以外の疑似要素、
   動的疑似クラス、`font-tech()`・`font-format()` は未対応。
@@ -1793,18 +1793,17 @@ Tk を模擬に置き換えた状態でだけ通過を確認し、実際の Tk �
 
 - `display: flex`（`block flex` を含む）のブロック要素を flex コンテナとして配置する。直接の子要素が
   アイテムになる。直接の文字・インライン要素の並びは1つの匿名アイテムにまとめる（インライン子は分割しない）。
-  `html`・`body` の flex 指定は従来どおり無視する。`display: inline-flex` と `inline-grid` は未対応で（`grid` は段6bi）、
-  従来どおり通常の流れで置く。
+  `html`・`body` の flex 指定は従来どおり無視する。`display: inline-flex` は段6bm で対応した（それ以前は通常の流れで置いていた）。
 - 対応するプロパティと値（コンテナ）:
   - `flex-direction`: `row`・`row-reverse`・`column`・`column-reverse`（`row-reverse` は x を左右反転、
     `column-reverse` はアイテムの並びを逆にする）。
-  - `flex-wrap`: `nowrap`・`wrap`（`wrap-reverse` は不正値として宣言ごと無視）。
+  - `flex-wrap`: `nowrap`・`wrap`・`wrap-reverse`（`wrap-reverse` は段6bm で対応）。
   - `gap`・`row-gap`・`column-gap`: 長さ（`px`・`em`・`rem`・`%`・`calc()`）、`normal`。負の値・`auto` は無視。
     `gap` は1〜2語の短縮形。`calc()` で負になる値も同じく無視する（`@supports` も偽。`flex-basis` も同様）。
   - `justify-content`: `flex-start`・`start`・`left`・`normal`・`flex-end`・`end`・`right`・`center`・
     `space-between`・`space-around`・`space-evenly`。
   - `align-items`: `stretch`・`normal`・`flex-start`・`start`・`self-start`・`flex-end`・`end`・
-    `self-end`・`center`（`baseline` は `flex-start` と同じ扱いに近似する）。`align-content` は未対応。
+    `self-end`・`center`（`baseline` は `flex-start` と同じ扱いに近似する）。`align-content` は段6bm で対応した。
 - 対応するプロパティと値（アイテム）: `align-self`（`auto` は `align-items` に従う）、`order`（整数、
   同順位は元の順）、`flex-grow`・`flex-shrink`（0以上の数）、`flex-basis`（長さ・`auto`）、
   `flex` 短縮形（`none`・`auto`・`initial`・数1つ（`flex: 1` は `1 1 0%`）・基準寸法を含む組）。
@@ -1820,7 +1819,7 @@ Tk を模擬に置き換えた状態でだけ通過を確認し、実際の Tk �
 - 方向ごとの範囲: 列方向では `flex-basis` を高さの下限、`flex-grow` を `height` が確定しているときの余りの
   配分として扱い、幅は `align-items` に従う（`flex-basis` は幅に使わない）。列方向の `flex-wrap: wrap`（列の折り返し）と
   `flex-shrink`（高さの縮小）は行わず、1列に積む。`@supports` / `@container style()` の真偽はプロパティと値の
-  単位で判定し、方向との組み合わせまでは見ない。`margin: auto` による余りの吸収は未対応。
+  単位で判定し、方向との組み合わせまでは見ない。`margin: auto` による余りの吸収は段6bm で対応した。
 - `nowrap` の扱い: `flex-shrink` と最小内容幅の下限まで縮めて1行に置く。明示幅などで下限まで縮めても
   収まらないが `flex-shrink: 0` のときは溢れたまま置く。最小内容幅（長い語）の合計が幅を超えるときだけ、
   溢れさせず収まる分ずつ行を分ける近似をとる（仕様の「溢れる」とは異なる）。
@@ -1832,15 +1831,15 @@ Tk を模擬に置き換えた状態でだけ通過を確認し、実際の Tk �
 - 検索・コピー・見出し一覧・リンク一覧: コピー・検索の行は見えている順（上から、同じ高さなら左から）。
   アイテムごとに別の行として扱い、リンクの位置・フォーカス枠・選択は配置後の位置に合わせる。
   内容の集合は通常ページと一致する。拡大率100%・200%で寸法と間隔が比例する。
-- `@supports`・`@container style()`: `display: flex` と上記のプロパティ・値は真、`inline-flex`・`inline-grid`・
-  `wrap-reverse` など未対応の値と未知のプロパティは偽（`style()` は不明扱いで一致しない）。
+- `@supports`・`@container style()`: `display: flex` と上記のプロパティ・値は真、
+  未対応の値と未知のプロパティは偽（`style()` は不明扱いで一致しない）。
   カスケード・詳細度・`!important`・`var()`・`@media` との関係は他のプロパティと同じ。不正な値は
   その宣言だけを無視し、後続の規則は壊さない。`@container style()` では `gap`・`flex` の短縮形を
   個別プロパティに展開して比較し、省略時は既定値（`nowrap`・`row`・`order: 0` など）として一致する。
 - 範囲の限定・上限: 1つのコンテナで配置するアイテムは最大64個（`MAX_FLEX_ITEMS = 64`）で、超えた分は
   flex 行の後ろに縦に並べる（計算量はアイテム数に比例し、配置の予算内に収める）。粘着配置・絶対配置の
   個数上限（`MAX_STICKY = 64` など）はコンテナ内のアイテム全体で共有する。入れ子は既存の枠の深さ
-  上限（8）の範囲。`inline-grid`・`inline-flex`・`wrap-reverse`・`align-content`・`@layer`・動的疑似クラス・
+  上限（8）の範囲。`@layer`・動的疑似クラス・
   JS/Wasm 有効化・サブリソース取得・Cookie は対象外で、上限（全体10秒、転送5回、本文64 KiB、配置2秒、
   メモリ128 MiB）と信頼境界は変えていない。
 
@@ -2083,7 +2082,7 @@ Tk を模擬に置き換えた状態でだけ通過を確認し、実際の Tk �
   （名前は 33 本の線まで）。切り詰めたあとに続く語も検査し、不正な語があれば宣言を無視する。これらを含まない従来の宣言（`1fr 1fr ...` の 33 本以上、`repeat(33, ...)`）は従来どおり宣言ごと無視する。
   `MAX_GRID_ITEMS = 64`・`MAX_STICKY = 64`・`MAX_FLEX_ITEMS = 64`・全体10秒・転送5回・本文64 KiB・配置2秒・メモリ128 MiB は変えていない。
 - 未対応（宣言を無視し、`@supports` も偽）: `subgrid`、`repeat(auto-fill|auto-fit, ...)` の中の行名・内在寸法、`grid-template` 短縮形、
-  `fit-content()` を `minmax()` の引数にすること、`display: inline-flex`。
+  `fit-content()` を `minmax()` の引数にすること。
 - `@supports`・`@container style()`・カスケード:
   - 上記の行名・`calc()`・内在寸法・名前つきの配置指定は `@supports` で真、`@container style()` で比較できる。不正値・未対応は偽。
   - 宣言の扱い（詳細度・出現順序・`!important`・`@media`・継承しない）は段6bi〜6bk と同じ。行名と配置側の名前は大文字小文字を保つ
@@ -2103,3 +2102,59 @@ Tk を模擬に置き換えた状態でだけ通過を確認し、実際の Tk �
 `@supports` / `@container style()` の真偽一致、カスケード、非表示と検索・コピー・見出し一覧・リンク一覧の一致、拡大率100%・200%を確認した。
 従来 `min-content`・`max-content`・`fit-content()` を未対応代表値として検証していた `test_stage6bj.py`・`test_stage6bk.py` の期待は、
 未対応の値（`subgrid`・`fit-content(1fr)`・閉じない `[main` など）へ差し替えた。全量試験は CI に任せる。
+
+## 段6bm　flex 残り補完（`inline-flex`・`align-content`・`wrap-reverse`・`margin: auto` の余り吸収）
+
+段6bh の `display: flex` に、実ページで頻出する行内配置・複数行の位置揃え・折り返しの反転・余りの吸収を限定範囲で補完する。
+
+- `display: inline-flex`（`inline flex` の二語指定を含む）:
+  - 段6bk の `inline-grid` と同じ仕組みで、行内に収縮して置く。幅指定があればその幅、なければ直接の子の幅
+    （`flex-basis`・`width`・内容幅）の合計と `gap`（列方向は最大の子の幅）で、利用できる幅を上限にする。
+    前後の文字と同じ行に並び、行の高さは `inline-flex` の高さまで広がり、後続の要素はその下に続く。
+    `flex-wrap` が `wrap` / `wrap-reverse` のときの最小幅は最大の子の幅で、収まらなければ次の行へ折り返す。
+  - 浮動・`position: absolute` / `fixed`・flex / grid コンテナの子では行内にせず、従来の flex コンテナ（ブロック）と同じ扱い。
+  - 中の配置（方向・折り返し・`gap`・`justify-content`・`align-*`・`order`・`flex-*`・`margin: auto`）は `display: flex` と同じ。
+    直接の子がアイテムになる条件も `display: flex` と同じ（ブロック要素）。段6bh と同じく、`span` などの行内要素の子は
+    1 つの匿名アイテムにまとめる。
+- `align-content`（折り返すコンテナ。`flex-wrap: wrap` / `wrap-reverse` のとき）:
+  - 対応する値: `normal`・`stretch`（行の高さを余りで均等に広げ、`align-items: stretch` のアイテムの背景・罫線もその高さまで伸ばす）、
+    `flex-start`・`start`、`flex-end`・`end`、`center`、`space-between`・`space-around`・`space-evenly`。
+    `left`・`right`・不正値は宣言だけを無視する。
+  - 配るのはコンテナの `height` が確定していて、行の高さの合計より大きいとき（余りが正のとき）だけ。余りがない・負のとき、
+    高さが確定しないとき、`nowrap`（1 行）のときは動かさない。行が 1 本でも折り返すコンテナは `align-content` に従う
+    （`center` は 1 本でも中央）。`space-between` は行が 1 本なら `flex-start`。
+  - 配置後のコンテナの高さは確定した `height` で、後続の要素はその下に続く。`align-content` は継承しない。
+- `flex-wrap: wrap-reverse`:
+  - 行の積み順を反転する（最初の行が一番下、最後の行が一番上）。行の中の主軸の並びは `wrap` と同じ。
+  - 交差軸の始端と終端が入れ替わるので、`align-items` / `align-self` / `align-content` の `flex-start`・`flex-end` は上下が逆になる
+    （`center`・`stretch`・`space-*` は変わらない）。`row-reverse` との組み合わせも可。
+  - 列方向では折り返さず 1 列に積むが、交差軸（横）の始端と終端が入れ替わる（`align-items: flex-start` は右寄せ）。
+- アイテムの `margin: auto`（`margin`・`margin-top/right/bottom/left` の `auto` を flex アイテムの辺でだけ余りの吸収に使う）:
+  - 主軸（行方向は左右、列方向は上下。`row-reverse` / `column-reverse` では物理の左右・上下のまま、始端・終端が入れ替わる）:
+    `flex-grow` などで配った後の余りを、その行の `auto` の辺で等分して吸収する。吸収が起きる行では `justify-content` は無視する
+    （`auto` の辺がない行は従来どおり `justify-content`）。余りがない・負のときは動かさない。列方向は `height` が確定しているときだけ。
+  - 交差軸（行方向は上下、列方向は左右）: 行（列方向は全体）の余りを吸収し、`align-items` / `align-self`・`stretch` より優先する。
+    両側が `auto` なら中央、片側なら反対側へ寄せる。
+  - flex アイテム以外（ブロック・grid アイテム・表など）では `auto` は 0 のまま（従来どおり。ブロックの左右中央寄せは未対応）。
+    `margin: auto` を含む宣言は `@supports` で真。`auto` と長さ以外の語を含む宣言や 5 語以上は従来どおり宣言ごと無視する。
+    後続の宣言（`margin-left: 5px` や `margin: 0`）は `auto` を取り消す。`var()` 経由の `auto` も同じ。
+- 未対応: `align-content` の `baseline`・`safe` / `unsafe`、列方向の折り返し（`flex-wrap: wrap` の列）、ブロックの `margin: auto` による中央寄せ、`@layer`・`subgrid`（宣言を無視し、`@supports` も偽）。
+- `@supports`・`@container style()`・カスケード: `display: inline-flex`・`align-content` の各値・`flex-wrap: wrap-reverse`・`margin` の
+  `auto` は `@supports` で真、`@container style()` で比較できる。未対応・不正値は偽。詳細度・出現順序・`!important`・`var()`・`@media` は
+  他のプロパティと同じ。不正な値は宣言だけを無視し、後続の規則・要素を壊さない。
+- 上限: `MAX_FLEX_ITEMS = 64`・`MAX_GRID_ITEMS = 64`・`MAX_GRID_TRACKS = 32`・`MAX_STICKY = 64`・全体10秒・転送5回・本文64 KiB・配置2秒・メモリ128 MiB は
+  変えていない。信頼境界（HTTPS のみ、プライベート／ループバック／リンクローカル拒否、HTTP 転送拒否、サブリソース・Cookie なし、JS 既定無効、隔離、
+  WebMCP 読み取り専用）は変えていない。段6bh〜6bl の配置、float・`position`・grid・表・リスト・行内要素・リンク・非表示、検索・コピー・
+  見出し・リンク一覧、拡大率100%・200%は変えていない。
+
+### 実ページの確認（段6bm）
+
+この実装環境（クラウド実装セッション）は外部へ直接接続できないため、`fetch.fetch` による実ページの取得は行っていない。固定の試験ページ
+（`test_stage6bm.py` 30件）で、`inline-flex` の行内配置・行の高さ・後続要素・収縮幅・折り返し・二語指定・flex アイテムとしての扱い・リンク・拡大率追従、
+`align-content` の各値（`normal`/`stretch`/`start`/`end`/`center`/`space-*`）・適用条件（折り返し・高さ確定・余りの正負）・コンテナの高さ・
+不正値・背景の伸長、`wrap-reverse` の積み順・`align-items`/`align-content` の始端終端の入れ替え・`row-reverse`・列方向、`margin: auto` の主軸・
+交差軸・`justify-content`/`flex-grow` との関係・`row-reverse`・列方向・カスケード・`var()`・不正値・flex アイテム以外、段6bh の既存 flex との共存、
+`@supports` / `@container style()` の真偽一致、非表示・リンク・検索・コピーの一致、拡大率100%・200%、既存上限の維持を確認した。
+従来 `inline-flex`・`wrap-reverse`・`margin: auto` を未対応代表値として検証していた `test_stage6ae.py`・`6at.py`・`6ax.py`・`6be.py`・
+`6bh.py`・`6bi.py`・`6bj.py`・`6bk.py` の期待は、未対応の値（`inline-block`・`display: table`・`wrap-bogus`・`margin: 1px bogus`）へ差し替えた。
+全量試験は CI に任せる。

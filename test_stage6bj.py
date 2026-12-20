@@ -279,7 +279,7 @@ class CascadeSupportsAndCompatTests(unittest.TestCase):
             ("(align-content: stretch)", True),
             ("(align-content: left)", False),
             ("(align-content: bogus)", False),
-            ("(display: inline-flex)", False),
+            ("(display: inline-block)", False),
             ("(grid-template-columns: subgrid)", False),
             ("(grid-template-columns: fit-content(2fr))", False),
         ]:

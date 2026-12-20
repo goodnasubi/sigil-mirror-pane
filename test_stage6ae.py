@@ -29,7 +29,7 @@ class BoxTests(unittest.TestCase):
         for css in (b'border:none', b'border:0 solid red', b'border-width:0',
                     b'border-style:none'):
             self.assertEqual(layout(b'<p style="border:solid;' + css + b'">A</p>', 160), plain)
-        self.assertEqual(layout(b'<p style="margin:1px auto;padding:-2px;border:bad solid;'
+        self.assertEqual(layout(b'<p style="margin:1px bogus;padding:-2px;border:bad solid;'
                                 b'font-family:unknown">A</p>', 160), plain)
 
     def test_code_family(self):

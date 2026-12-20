@@ -170,7 +170,7 @@ class CascadeAndQueryTests(unittest.TestCase):
                          [0, 16, 32])
 
     def test_invalid_declarations_do_not_break_later_ones(self):
-        got = xs(flex("flex-direction:diagonal;flex-wrap:wrap-reverse;justify-content:center;gap:5px", ITEMS))
+        got = xs(flex("flex-direction:diagonal;flex-wrap:wrap-bogus;justify-content:center;gap:5px", ITEMS))
         self.assertEqual(got, xs(flex("justify-content:center;gap:5px")))
 
     def test_flex_properties_do_not_inherit(self):
@@ -179,9 +179,9 @@ class CascadeAndQueryTests(unittest.TestCase):
 
     def test_supports(self):
         for cond, expected in [
-            ("(display: flex)", True), ("(display: inline-block)", False), ("(display: inline-flex)", False),
+            ("(display: flex)", True), ("(display: inline-block)", False), ("(display: inline-flex)", True),
             ("(flex-direction: row-reverse)", True), ("(flex-direction: bogus)", False),
-            ("(flex-wrap: wrap)", True), ("(flex-wrap: wrap-reverse)", False),
+            ("(flex-wrap: wrap)", True), ("(flex-wrap: wrap-reverse)", True), ("(flex-wrap: wrap-bogus)", False),
             ("(justify-content: space-between)", True), ("(justify-content: bogus)", False),
             ("(align-items: center)", True), ("(align-self: auto)", True), ("(align-self: bogus)", False),
             ("(order: -1)", True), ("(order: 1.5)", False),
@@ -190,12 +190,12 @@ class CascadeAndQueryTests(unittest.TestCase):
             ("(flex-basis: 30%)", True), ("(flex-basis: -1px)", False),
             ("(gap: 4px 8px)", True), ("(row-gap: -1px)", False), ("(column-gap: 1em)", True),
             ("(display: flex) and (gap: 4px)", True), ("(display: flex) and (gap: bogus)", False),
-            ("not (display: inline-flex)", True),
+            ("not (display: inline-block)", True),
         ]:
             with self.subTest(cond=cond):
                 self.assertIs(supports_matches(cond), expected)
         css = ('<style>@supports (display: flex) and (gap: 8px){.s{display:flex;gap:8px}}'
-               '@supports (display: inline-flex){.t{display:flex;gap:8px}}</style>')
+               '@supports (display: inline-block){.t{display:flex;gap:8px}}</style>')
         self.assertEqual(xs(css + f'<div class="s">{ITEMS}</div>'), [0, 24, 48])
         self.assertEqual(xs(css + f'<div class="t">{ITEMS}</div>'), [0, 0, 0])
 
@@ -261,7 +261,7 @@ class CompatibilityTests(unittest.TestCase):
 
     def test_inline_flex_inline_grid_and_inline_tags_are_not_flex(self):
         plain = spots(f"<div>{ITEMS}</div>")
-        for display in ("inline-flex", "inline-block"):
+        for display in ("inline-block",):
             with self.subTest(display=display):
                 self.assertEqual(spots(f'<div style="display:{display}">{ITEMS}</div>'), plain)
         self.assertEqual(spots(f'<span style="display:flex">{ITEMS}</span>'), spots(f"<span>{ITEMS}</span>"))
