@@ -2082,7 +2082,7 @@ Tk を模擬に置き換えた状態でだけ通過を確認し、実際の Tk �
   （名前は 33 本の線まで）。切り詰めたあとに続く語も検査し、不正な語があれば宣言を無視する。これらを含まない従来の宣言（`1fr 1fr ...` の 33 本以上、`repeat(33, ...)`）は従来どおり宣言ごと無視する。
   `MAX_GRID_ITEMS = 64`・`MAX_STICKY = 64`・`MAX_FLEX_ITEMS = 64`・全体10秒・転送5回・本文64 KiB・配置2秒・メモリ128 MiB は変えていない。
 - 未対応（宣言を無視し、`@supports` も偽）: `subgrid`、`repeat(auto-fill|auto-fit, ...)` の中の行名・内在寸法、`grid-template` 短縮形、
-  `fit-content()` を `minmax()` の引数にすること。
+  `fit-content()` を `minmax()` の引数にすること。（`fit-content()` を `minmax()` の引数にすること以外は段6bn で対応した。）
 - `@supports`・`@container style()`・カスケード:
   - 上記の行名・`calc()`・内在寸法・名前つきの配置指定は `@supports` で真、`@container style()` で比較できる。不正値・未対応は偽。
   - 宣言の扱い（詳細度・出現順序・`!important`・`@media`・継承しない）は段6bi〜6bk と同じ。行名と配置側の名前は大文字小文字を保つ
@@ -2158,3 +2158,61 @@ Tk を模擬に置き換えた状態でだけ通過を確認し、実際の Tk �
 従来 `inline-flex`・`wrap-reverse`・`margin: auto` を未対応代表値として検証していた `test_stage6ae.py`・`6at.py`・`6ax.py`・`6be.py`・
 `6bh.py`・`6bi.py`・`6bj.py`・`6bk.py` の期待は、未対応の値（`inline-block`・`display: table`・`wrap-bogus`・`margin: 1px bogus`）へ差し替えた。
 全量試験は CI に任せる。
+
+## 段6bn　grid 残り補完4（`subgrid`・`grid-template` 短縮形・`repeat(auto-fill|auto-fit)` の中の行名と内在寸法）
+
+段6bl で未対応としていた grid の残りのうち、実ページで使われやすい 3 つを限定範囲で補完する。
+
+- `subgrid`（`grid-template-columns: subgrid` / `grid-template-rows: subgrid`）:
+  - 書き方: `subgrid` に続けて、線の名前 `[名前 ...]` だけを並べられる（`subgrid [a b] [c]`。i 番目が部分格子の i 本目の線に足す名前。
+    線は 33 本まで、1 本の線の名前は 16 個まで）。トラックの大きさ・`repeat()`・閉じない括弧・予約語の名前は不正で、宣言だけを無視する。
+  - 列: 親 grid が配置の直前に、部分格子が跨ぐ列の幅（`justify-content`・`auto-fit` の畳み・`fr` の配分を済ませた寸法）と親の列の間隔
+    （`column-gap`）を渡し、部分格子はそれをそのまま列にする。親と列の位置・幅がそろい、拡大率100%・200%に追従する。
+    部分格子自身の `column-gap` は使わず、親の間隔を使う。
+  - 行名: 親の対応する線の名前（`grid-template-areas` の領域が作る暗黙の `<名>-start`・`<名>-end` を含む）に、`subgrid` の後ろに書いた名前を
+    足す。配置側（`grid-column`・`grid-row`・`grid-area` の名前・序数・`span <名前>`）は通常の grid と同じに使える。
+  - 行（`grid-template-rows: subgrid`）: 親の跨ぐ行の本数と行名を引き継ぐ。**行の高さは親の行と共有しない**（高さは部分格子の中身で決まる。
+    親の行をそろえる用途は未対応）。
+  - 親が grid でない（通常の流れ・flex・`display:grid` のアイテムではない、`inline-grid` の直接の中身でない）ときは、`none` と同じ（宣言を無視した
+    のと同じ表示）。アイテムが指定のスパンを持たなければ 1 トラックを跨ぐ。
+  - 跨ぐ本数を超える数のアイテムは、通常の grid と同じく暗黙のトラック（`grid-auto-columns`/`rows`、既定は `auto`）へ置く。
+  - 部分格子の `padding`・`border` は、トラックを内側へずらす（親のトラックの位置から padding ぶんずれる近似）。入れ子の `subgrid`
+    （部分格子の中のアイテムがさらに `subgrid`）は対応する。
+  - 数え方: 部分格子のトラックは親の跨ぐトラック（親の `MAX_GRID_TRACKS = 32` の内）で、新しいトラックを増やさない。アイテムの上限
+    `MAX_GRID_ITEMS = 64` は、通常の入れ子 grid と同じくコンテナごとに数える（部分格子の中のアイテムも 64 まで。超えた分は縦に積む）。
+- `grid-template` 短縮形:
+  - `none`（列・行・領域をすべて解除）。
+  - `<行の一覧> / <列の一覧>`: どちらも `grid-template-rows` / `grid-template-columns` の値（行名・`repeat()`・`calc()`・内在寸法・
+    `none` 可。`subgrid` は不可）。`/` は必須。
+  - 領域名つき: `[名前]? "領域の行" <高さ>? [名前]? ... [ / <列の一覧> ]`。文字列は `grid-template-areas` と同じ規則（列数一致・矩形）で検査し、
+    行の高さは文字列の直後に 1 つだけ置ける（省略は `auto`）。名前は文字列の前後に置ける。列を省くと `none`。行は 32 本まで。
+  - 3 つの個別指定（`grid-template-columns`・`-rows`・`-areas`）をまとめて置き換える。宣言の順序・詳細度・`!important`・`@media` は個別指定と同じ。
+    不正な値は宣言だけを無視する。
+  - 未対応（宣言を無視し、`@supports` も偽）: `auto-flow` を含む `grid` 本体の書き方、`/` のない行だけの指定（領域なし）、`/` が 2 つ以上。
+- `repeat(auto-fill|auto-fit, ...)` の中の行名と内在寸法:
+  - 1 回ぶんの中に `[名前]` を置ける。展開後は、繰り返しの継ぎ目の線は前後の名前を合わせた線になり（`[a] 100px [b]` を 3 回なら
+    `a`、`b a`、`b a`、`b`）、繰り返しの前後に書いた名前もその線にまとまる。`auto-fit` で畳まれた列も、行名の位置は変わらない。
+  - 内在寸法は、回数を決められる形だけ使える: 片側が固定の `minmax()`（`minmax(min-content, 100px)`・`minmax(10px, max-content)`）。
+    回数は固定の側で決める。`min-content`・`max-content`・`fit-content()` だけのトラック、両側が内在寸法の `minmax()`、`fr`・`auto` だけの
+    トラックは CSS でも自動繰り返しに使えないので、宣言を無視する。自動繰り返しは 1 宣言に 1 つ。
+  - 1 回ぶんと他のトラックの合計が `MAX_GRID_TRACKS = 32` を超える宣言、自動繰り返しの外に固定でないトラックがある宣言は、従来どおり無視する。
+- 任意範囲の `fit-content()` を `minmax()` の引数にすること、`subgrid` の行の高さの共有、`grid` 本体の短縮形は本段でも未対応。
+- `@supports`・`@container style()`・カスケード:
+  - 上記の `subgrid`・`grid-template`・自動繰り返しの行名と内在寸法は `@supports` で真、`@container style()` で比較できる。不正値・未対応は偽。
+  - 宣言の扱い（詳細度・出現順序・`!important`・`@media`・継承しない）は段6bi〜6bl と同じ。
+  - 段6bi〜6bm の配置（固定・`%`・`fr`・`auto`・`minmax()`・`auto-fill`/`auto-fit`・領域・自動/明示配置・`span`・`order`・`justify`/`align`・
+    `inline-grid`・`grid-auto-flow`・個別指定・負行番号・行名・`calc()`・内在寸法・flex・`inline-flex`）、float・`position`・表・リスト・行内要素・
+    リンク・非表示、検索・コピー・見出し・リンク一覧、拡大率100%・200%は変えていない。上限（全体10秒・転送5回・本文64 KiB・配置2秒・
+    メモリ128 MiB・`MAX_GRID_TRACKS`・`MAX_GRID_ITEMS`・`MAX_FLEX_ITEMS`・`MAX_STICKY`）と信頼境界（HTTPS のみ、プライベート／ループバック／
+    リンクローカル拒否、HTTP 転送拒否、サブリソース・Cookie なし、JS 既定無効、隔離、WebMCP 読み取り専用）は変えていない。
+
+### 実ページの確認（段6bn）
+
+この実装環境（クラウド実装セッション）は外部へ直接接続できないため、`fetch.fetch` による実ページの取得は行っていない。固定の試験ページ
+（`test_stage6bn.py` 32件）で、`subgrid` の構文（名前・不正値・上限）、列の位置・幅・間隔の引き継ぎ、親の他のアイテムとの整列、拡大率200%、
+行名の引き継ぎと追加（領域の暗黙の線を含む）、跨ぐ本数を超えるアイテム、行の `subgrid`、親が grid でないときの `none` 相当、入れ子の
+`subgrid`、`padding` による位置、アイテム上限と時間、検索・コピー・非表示の一致、`grid-template` 短縮形の構文・不正値・配置・拡大率・
+個別指定とのカスケード・`@supports`・`@container style()`、自動繰り返しの行名（展開と継ぎ目の合成・配置・`auto-fit` の畳み・32 本の上限）と
+`minmax()` の内在寸法を確認した。従来の未対応代表値だった `subgrid`・自動繰り返しの中の行名・内在寸法の期待は、
+`test_stage6bi.py`・`test_stage6bj.py`・`test_stage6bk.py`・`test_stage6bl.py` で別の未対応値（`masonry`・閉じない `[a`・内在寸法だけの自動繰り返し）へ
+差し替えた。全量試験は CI に任せる。

@@ -34,7 +34,7 @@ class LineNameTests(unittest.TestCase):
         # 名前は大文字小文字を区別する。予約語・不正な名前・閉じない括弧・自動繰り返しの中の名前は宣言ごと無効。
         self.assertEqual(grid_tracks("[Main] 1fr [main]").names, (("Main",), ("main",)))
         for bad in ("[auto] 1fr", "[span] 1fr", "[1a] 1fr", "1fr [a", "[a [b]] 1fr", "[a] [b]",
-                    "repeat(auto-fill, [a] 50px)", "[a] repeat(auto-fill, 50px)"):
+                    "repeat(auto-fill, [a] 1fr)", "repeat(auto-fill, [a])"):
             with self.subTest(bad=bad):
                 self.assertIsNone(grid_tracks(bad))
 
@@ -177,7 +177,7 @@ class IntrinsicTrackTests(unittest.TestCase):
         self.assertEqual(tuple(grid_tracks("minmax(min-content, max-content) minmax(10px, min-content)")),
                          (("minmax", ("min-content",), ("max-content",)), ("minmax", ("len", 10.0), ("min-content",))))
         for bad in ("fit-content(1fr)", "fit-content(auto)", "fit-content()", "minmax(fit-content(10px), 1fr)",
-                    "minmax(1fr, 10px)", "repeat(auto-fill, min-content)", "min-content(1)", "subgrid"):
+                    "minmax(1fr, 10px)", "repeat(auto-fill, min-content)", "min-content(1)", "masonry"):
             with self.subTest(bad=bad):
                 self.assertIsNone(grid_tracks(bad))
 
@@ -238,8 +238,8 @@ class CombinationTests(unittest.TestCase):
         self.assertIsNone(grid_tracks("repeat(auto-fill, " + " ".join(["50px"] * (MAX_GRID_TRACKS + 8)) + ")"))
         self.assertIsNone(grid_tracks(" ".join(["10px"] * MAX_GRID_TRACKS) + " repeat(auto-fill, 50px)"))
         self.assertIsNotNone(grid_tracks(" ".join(["10px"] * (MAX_GRID_TRACKS - 1)) + " repeat(auto-fill, 50px)"))
-        # 自動繰り返しの中の内在寸法は（minmax() の中でも）対応外。
-        for bad in ("repeat(auto-fill, minmax(min-content, 100px))", "repeat(auto-fit, minmax(10px, max-content))",
+        # 自動繰り返しの中の、回数を決められない内在寸法（内在寸法だけのトラック）は対応外（段6bn で minmax() の片側が固定の形は対応）。
+        for bad in ("repeat(auto-fill, min-content)", "repeat(auto-fit, minmax(min-content, max-content))",
                     "repeat(auto-fill, fit-content(10px))"):
             with self.subTest(bad=bad):
                 self.assertIsNone(grid_tracks(bad))
@@ -347,10 +347,10 @@ class CombinationTests(unittest.TestCase):
             ("(grid-template-columns: calc(1px / 0))", False),
             ("(grid-template-columns: calc(10px + 1fr))", False),
             ("(grid-template-columns: [auto] 1fr)", False),
-            ("(grid-template-columns: repeat(auto-fill, [a] 10px))", False),
+            ("(grid-template-columns: repeat(auto-fill, [a 10px))", False),
             ("(grid-template-columns: fit-content(1fr))", False),
-            ("(grid-template-columns: subgrid)", False),
-            ("(grid-template-rows: subgrid)", False),
+            ("(grid-template-columns: masonry)", False),
+            ("(grid-template-rows: masonry)", False),
             ("(grid-column-start: span 0 main)", False),
             ("(grid-auto-columns: repeat(2, 10px))", False),
         ]:

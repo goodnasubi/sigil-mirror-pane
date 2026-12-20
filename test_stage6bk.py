@@ -198,7 +198,7 @@ class QueryCascadeAndCompatTests(unittest.TestCase):
             ("(grid-column-start: 0)", False),
             ("(grid-column-start: [main])", False),
             ("(grid-column-end: span 0)", False),
-            ("(grid-template-columns: subgrid)", False),
+            ("(grid-template-columns: masonry)", False),
             ("(grid-template-columns: [main)", False),
             ("(grid-template-columns: fit-content(auto))", False),
         ]:

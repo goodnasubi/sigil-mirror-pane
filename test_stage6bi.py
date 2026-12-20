@@ -196,7 +196,7 @@ class CascadeAndQueryTests(unittest.TestCase):
             ("(grid-template-columns: none)", True), ("(grid-template-rows: 30px auto 1fr)", True),
             ("(grid-template-columns: bogus)", False), ("(grid-template-columns: minmax(1fr, 1px))", False),
             ("(grid-template-columns: repeat(auto-fill, 1fr))", False),
-            ("(grid-template-areas: 'a a' 'a b')", False), ("(grid-template-columns: subgrid)", False),
+            ("(grid-template-areas: 'a a' 'a b')", False), ("(grid-template-columns: masonry)", False),
             ("(grid-column: 1 / 3)", True), ("(grid-column: span 2)", True), ("(grid-row: 2)", True),
             ("(grid-column: 0)", False), ("(grid-column-start: 0)", False),
             ("(justify-items: center)", True), ("(justify-items: bogus)", False),
