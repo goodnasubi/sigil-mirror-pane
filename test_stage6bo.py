@@ -119,8 +119,8 @@ class InlineBlockTests(unittest.TestCase):
 
     def test_supports_and_container_style(self):
         for cond, expected in [("(display: inline-block)", True), ("(display: inline flow-root)", True),
-                               ("(display: inline block)", False), ("(display: table-column-group)", False),
-                               ("(display: table-column)", False), ("not (display: inline-block)", False)]:
+                               ("(display: inline block)", False), ("(display: ruby-text-container)", False),
+                               ("(display: ruby-base-container)", False), ("not (display: inline-block)", False)]:
             with self.subTest(cond=cond):
                 self.assertIs(supports_matches(cond), expected)
         html = ('<style>@supports (display: inline-block){.t{display:inline-block;border:1px solid red}}'
