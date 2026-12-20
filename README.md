@@ -1907,7 +1907,7 @@ Tk を模擬に置き換えた状態でだけ通過を確認し、実際の Tk �
 - 範囲の限定・上限: 1つのコンテナで格子に置くアイテムは最大 64 個（`MAX_GRID_ITEMS = 64`）で、超えた分は格子の後ろに
   縦に積む。トラックは最大 32 本。計算量は（アイテム数 × 行数）程度に収まり、配置の予算（2秒）の範囲に入る。
   粘着配置・絶対配置の個数上限（`MAX_STICKY = 64` など）はコンテナ内のアイテム全体で共有する。入れ子は既存の枠の
-  深さ上限（8）の範囲。`inline-grid`・サブグリッド・`grid-template-areas`・`@layer`・動的疑似クラス・JS/Wasm 有効化・
+  深さ上限（8）の範囲。`inline-grid`・サブグリッド・`grid-template-areas`（段6bjで対応）・`@layer`・動的疑似クラス・JS/Wasm 有効化・
   サブリソース取得・Cookie は対象外で、上限（全体10秒、転送5回、本文64 KiB、配置2秒、メモリ128 MiB）と信頼境界は
   変えていない。
 
@@ -1923,3 +1923,63 @@ Tk を模擬に置き換えた状態でだけ通過を確認し、実際の Tk �
 この環境の Tk は文字を1文字ずつ別の Canvas 項目で描くため、変更前の main でも通らない
 `test_stage6be.ViewerCanvasTests.test_fixed_and_sticky_scroll_tab_history_resize_zoom` が1件失敗する
 （変更前後で同じ失敗）。全量試験は CI に任せる。
+
+## 段6bj　grid 残り補完（`minmax`・`auto-fill`/`auto-fit`・`grid-template-areas`・`justify`/`align-content`）
+
+段6bi の `display: grid` を拡張し、実ページで頻出するレスポンシブ格子・名前付き領域配置・トラック全体の位置揃えを
+限定範囲で補完する。
+
+- 対応するプロパティと値（追加・拡張分）:
+  - `minmax(<min>, <max>)` トラック（`grid-template-columns` / `grid-template-rows`、`repeat()` 内でも利用可）:
+    - `<min>` は長さ（`px`・`em`・`rem`、単位なしの `0`）・`%`・`auto`（`fr` や負の値は不可）。
+    - `<max>` は長さ・`%`・`fr`・`auto`（負の値は不可）。`<max>` が `<min>` を下回るときは `<min>` が優先する。
+    - 列幅の決定: 固定上限（長さ・`%`）を持つ `minmax` は空きがあれば上限まで均等に伸ばし、次に `fr` 上限のトラックへ
+      残りを比で分配する（各トラックの `<min>` を下限に固定して再配分。`minmax(0, 1fr)` は最小内容幅で押し広げない）。
+      `fr` がなく空きがあるときは `auto` 上限のトラックが `justify-content: normal` / `stretch` で伸び、溢れるときは
+      下限まで縮小する。
+    - 行高の決定: 確定した `height` があるときは固定上限・`fr` 上限・`auto` 上限へ配分し、未確定のときは `%` / `fr` 上限を
+      `auto` として中身と下限から決める。
+  - `repeat(auto-fill, <固定トラック>+)` / `repeat(auto-fit, <固定トラック>+)`:
+    - 1つのトラック列に最大1つまで。繰り返し内および同じトラック列の他トラックは固定寸法（長さ・`%`、または少なくとも片側が
+      長さ・`%` の `minmax()`）に限定する。`auto`・`fr`・`minmax(auto, 1fr)` だけを含む指定や複数の自動繰り返し、入れ子の
+      `repeat()` は不正として宣言を無視する。
+    - 繰り返し回数は利用可能幅（行では確定 `height`、未確定なら 1 回）と `gap` から算出する。算出されたトラック数が
+      `MAX_GRID_TRACKS = 32` を超える場合は宣言全体を無視せず、32 本以内で切り詰める。
+    - `auto-fill` は空のトラックをそのまま残す。`auto-fit` はアイテムが1つも置かれなかった繰り返しトラックを幅 0
+      （隣接する `gap` も畳む）として畳み、残りのトラックへ余りを配分・整列する。
+  - `grid-template-areas` と `grid-area`:
+    - `grid-template-areas`: `none` または引用符で囲んだ行文字列の並び。空白区切りの領域名（大文字小文字を区別する識別子）と
+      空セル（`.` または `...` などの連続ドット）を受け付ける。列数不一致・空行・不正文字・非矩形（L字や分離した同名領域）・
+      行または列が `MAX_GRID_TRACKS = 32` を超える定義は不正として宣言を無視する。`grid-template-columns` が省略または
+      列数不足のときは `grid-template-areas` の列数まで `auto` 列を補う（最大 32 列）。
+    - `grid-area`: `auto`、領域名（コンテナの `grid-template-areas` に一致する矩形へ配置。未定義の領域名は自動配置に
+      フォールバック）、または `/` 区切りの 2〜4 値短縮形（`<行> / <列> [/ <行終端> [/ <列終端>]]`）を `grid-row`・
+      `grid-column` に展開する。後続の `grid-column` / `grid-row` による片側の上書きもカスケードどおり効く。
+  - `justify-content` / `align-content`:
+    - `justify-content`: `start`・`flex-start`・`left`・`normal`・`end`・`flex-end`・`right`・`center`・
+      `space-between`・`space-around`・`space-evenly`・`stretch`（flex では `normal` / `stretch` は従来どおり `start` 扱い）。
+    - `align-content`: `start`・`flex-start`・`normal`・`end`・`flex-end`・`center`・`space-between`・
+      `space-around`・`space-evenly`・`stretch`（縦軸のため `left` / `right` は不正値として無視し、`@supports` も偽）。
+    - grid で余りがあるとき、`normal` / `stretch` は `auto` トラックを伸ばし、`start` / `end` / `center` /
+      `space-between` / `space-around` / `space-evenly` はトラックを伸ばさずトラック全体を配置する（`align-content` は
+      コンテナの `height` が確定しているとき）。複数トラックにまたがるアイテムは、配分後の隙間も含めたセル幅・セル高に合わせる。
+- 未対応（本段でも宣言を無視、`@supports` も偽）:
+  - `display: inline-grid`、`grid-auto-flow`、`grid-auto-columns` / `grid-auto-rows`、個別指定（`grid-column-start` 等）、
+    負の行番号・行名（`[name]`）・サブグリッド（`subgrid`）・`calc()` トラック・`min-content` / `max-content` / `fit-content()`。
+- `@supports`・`@container style()`・カスケード・上限・信頼境界:
+  - 対応したプロパティと値（`minmax()`・`repeat(auto-fill/auto-fit)`・`grid-template-areas`・`grid-area`・
+    `justify-content: stretch`・`align-content`）は `@supports` で真、`@container style()` で比較可能。未対応・不正値は偽。
+  - `grid-template-areas`・`grid-area`・`align-content` は継承しない。`var()`・`@media`・詳細度・`!important` と一貫する。
+  - 既存の上限（`MAX_GRID_ITEMS = 64`、`MAX_GRID_TRACKS = 32`、`MAX_STICKY = 64`、`MAX_FLEX_ITEMS = 64`、
+    全体10秒、転送5回、本文64 KiB、配置2秒、メモリ128 MiB）と信頼境界は変えていない。
+
+### 実ページの確認（段6bj）
+
+この実装環境（Antigravity Remote Agents）は外部への直接接続ができないため、`fetch.fetch` による実ページの取得は
+行っていない。固定の試験ページ（`test_stage6bj.py` 19件）で、`minmax()` の組み合わせ、`repeat(auto-fill/auto-fit)` の
+トラック数決定・空列畳み・上限32本での切り詰め、`grid-template-areas` / `grid-area`（`.` 空セル・非矩形等の不正定義無視）、
+`justify-content` / `align-content` の各値、カスケードと `@supports` / `@container style()` の真偽一致、段6bi・flex・float・
+`position` との共存、非表示と検索・コピー・リンク一覧の一致、拡大率100%・200%、既存上限の維持を確認した。
+従来「`minmax`・`auto-fill`・`grid-template-areas`・`grid-area` は未対応」を確かめていた `test_stage6bi.py` の不正値・
+`@supports` 試験は、本段でも不正／未対応の形へ更新した。関連試験（`test_stage6bi.py`・`test_stage6bh.py`）も実行し、
+全量試験は CI に任せる。

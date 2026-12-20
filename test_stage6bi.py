@@ -71,8 +71,8 @@ class TrackTests(unittest.TestCase):
         plain = at(grid(""))
         for bad in ("grid-template-columns:1fr bogus", "grid-template-columns:-1px 1fr",
                     "grid-template-columns:repeat(0,1fr)", "grid-template-columns:repeat(2)",
-                    "grid-template-columns:calc(10px + 1fr)", "grid-template-columns:minmax(10px,1fr)",
-                    "grid-template-columns:repeat(auto-fill,100px)", "grid-template-columns:",
+                    "grid-template-columns:calc(10px + 1fr)", "grid-template-columns:minmax(1fr,10px)",
+                    "grid-template-columns:repeat(auto-fill,1fr)", "grid-template-columns:",
                     "grid-template-columns:10", "grid-template-rows:1fr junk"):
             with self.subTest(bad=bad):
                 self.assertEqual(at(grid(bad)), plain)
@@ -194,11 +194,11 @@ class CascadeAndQueryTests(unittest.TestCase):
             ("(display: grid)", True), ("(display: inline-grid)", False),
             ("(grid-template-columns: 1fr 2fr)", True), ("(grid-template-columns: repeat(3, 100px))", True),
             ("(grid-template-columns: none)", True), ("(grid-template-rows: 30px auto 1fr)", True),
-            ("(grid-template-columns: bogus)", False), ("(grid-template-columns: minmax(1px, 1fr))", False),
-            ("(grid-template-columns: repeat(auto-fill, 10px))", False),
-            ("(grid-template-areas: 'a b')", False), ("(grid-auto-flow: row)", False),
+            ("(grid-template-columns: bogus)", False), ("(grid-template-columns: minmax(1fr, 1px))", False),
+            ("(grid-template-columns: repeat(auto-fill, 1fr))", False),
+            ("(grid-template-areas: 'a a' 'a b')", False), ("(grid-auto-flow: row)", False),
             ("(grid-column: 1 / 3)", True), ("(grid-column: span 2)", True), ("(grid-row: 2)", True),
-            ("(grid-column: 0)", False), ("(grid-area: 1 / 1)", False),
+            ("(grid-column: 0)", False), ("(grid-column-start: 1)", False),
             ("(justify-items: center)", True), ("(justify-items: bogus)", False),
             ("(justify-self: end)", True), ("(justify-self: auto)", True), ("(align-items: center)", True),
             ("(gap: 4px)", True), ("(display: grid) and (gap: 4px)", True),
