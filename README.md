@@ -2138,7 +2138,7 @@ Tk を模擬に置き換えた状態でだけ通過を確認し、実際の Tk �
   - flex アイテム以外（ブロック・grid アイテム・表など）では `auto` は 0 のまま（従来どおり。ブロックの左右中央寄せは未対応）。
     `margin: auto` を含む宣言は `@supports` で真。`auto` と長さ以外の語を含む宣言や 5 語以上は従来どおり宣言ごと無視する。
     後続の宣言（`margin-left: 5px` や `margin: 0`）は `auto` を取り消す。`var()` 経由の `auto` も同じ。
-- 未対応: `align-content` の `baseline`・`safe` / `unsafe`、列方向の折り返し（`flex-wrap: wrap` の列）、ブロックの `margin: auto` による中央寄せ、`@layer`・`subgrid`（宣言を無視し、`@supports` も偽）。
+- 未対応: `align-content` の `baseline`・`safe` / `unsafe`、列方向の折り返し（`flex-wrap: wrap` の列）、ブロックの `margin: auto` による中央寄せ（段6bo で対応）、`@layer`・`subgrid`（宣言を無視し、`@supports` も偽）。
 - `@supports`・`@container style()`・カスケード: `display: inline-flex`・`align-content` の各値・`flex-wrap: wrap-reverse`・`margin` の
   `auto` は `@supports` で真、`@container style()` で比較できる。未対応・不正値は偽。詳細度・出現順序・`!important`・`var()`・`@media` は
   他のプロパティと同じ。不正な値は宣言だけを無視し、後続の規則・要素を壊さない。
@@ -2216,3 +2216,50 @@ Tk を模擬に置き換えた状態でだけ通過を確認し、実際の Tk �
 `minmax()` の内在寸法を確認した。従来の未対応代表値だった `subgrid`・自動繰り返しの中の行名・内在寸法の期待は、
 `test_stage6bi.py`・`test_stage6bj.py`・`test_stage6bk.py`・`test_stage6bl.py` で別の未対応値（`masonry`・閉じない `[a`・内在寸法だけの自動繰り返し）へ
 差し替えた。全量試験は CI に任せる。
+
+## 段6bo　ブロック残り補完（`display: inline-block`・ブロックの `margin: auto` 左右中央寄せ）
+
+実ページで頻出するボタン・バッジ・ナビゲーションの行内ブロックと、幅指定コンテナの中央寄せを限定範囲で補完する。
+
+- `display: inline-block`:
+  - 書き方: `inline-block`、二語指定は CSS の仕様どおり `inline flow-root`（Issue の `inline block` は CSS では不正な値なので、
+    他の不正な `display` と同じく宣言だけを無視する）。`@supports (display: inline-block)` は真、`inline block`・`flow-root` 単独・
+    `inline-table` は偽。
+  - 行内配置: 段6bk の `inline-grid`・段6bm の `inline-flex` と同じ仕組み（行内の 1 つの箱）で、前後の文字・行内要素と同じ行に並ぶ。
+    箱の幅に収まらない行では箱ごと次の行へ折り返す。行の高さは箱の高さ（`height` 指定があればそれ）で決まり、後続の要素・親の高さを押し下げる。
+    親の `text-align`（`center`・`right`）に追従する。
+  - 収縮幅（shrink-to-fit）: `width` がなければ中身の自然な幅（内側の文字を折り返さない幅）に `padding`・`border` を足した幅になり、
+    利用できる幅を上限にする（収まらないときは利用できる幅まで縮み、中身は折り返す）。`width`（`%` を含む）・`min-width`・`max-width`・
+    `height`・`min-height`・`max-height` は指定どおり。`margin`・`padding`・`border`・背景は箱の外寸に反映する。`margin` の `auto` は 0。
+  - 中身は通常の流れ（ブロックの並び）で、中のブロック・行内要素・リンク・リスト・表・flex / grid・浮動・絶対配置は箱の中の独立した領域に置く。
+    中身が空でも `width` / `height` / 枠 / 背景があれば、その大きさの箱として場所を取る。入れ子の `inline-block` も使える。
+  - ブロック化: flex・grid コンテナの直接の子、`float`・`position: absolute` / `fixed` を指定した要素は、CSS と同じくブロックとして扱い、
+    行内の箱にしない（これまでと同じ表示）。`visibility: hidden` の箱は `inline-grid` と同じく箱を作らず、`display: none` は表示対象にしない。
+    表の部品（`table`・`td` など）と `html`・`body` の `display` は無視する。
+  - 検索・コピー・見出し一覧・リンク一覧は、箱の中の文字を含めて表示と一致する。リンク（`a`）に `inline-block` を付けても 1 つのリンクのまま。
+- ブロックの `margin: auto`（左右の中央寄せ）:
+  - 通常の流れのブロック（`div`・`p`・`ul`・`li`・`section` など。`body` を含む）の `margin-left` / `margin-right`（`margin` 短縮形を含む）の
+    `auto` が、親の幅と箱の外寸の幅の差（余り）を吸収する。両側 `auto` は半分ずつ（中央寄せ。奇数なら右が 1px 多い）、左だけ `auto` なら右寄せ、
+    右だけ `auto` なら左のまま（`auto` を 0 と扱うのと同じ）。
+  - `width` が確定している（`px`・`%`・`em` など）ときのほか、`width: auto` でも `max-width` で幅が決まって余りが出るときは余りを吸収する。
+    `width: auto` で全幅に広がるときは余りがなく、これまでと同じ。余りが負（箱が親より広い）ときは 0 として、これまでと同じに左端から置く。
+  - 上下の `margin: auto` は 0 のまま（任意範囲の縦方向の中央寄せは未対応）。
+  - 宣言の順序・詳細度・`!important`・`@media` は他の `margin` と同じ（後ろの `margin-left: 10px` は `auto` を取り消す）。不正な値は宣言だけを無視する。
+  - 対象外（`auto` は従来どおり 0）: 浮動する要素、`position: absolute` / `fixed`、grid アイテム、表（`table` の `margin: auto` による中央寄せは未対応）、行内要素。
+    flex アイテムの `margin: auto` は段6bm のまま。
+- 未対応: `display: flow-root`・`table`・`inline-table` など他の表示形式、`vertical-align`、`inline-block` の baseline 揃え（箱の下端は行の
+  最下部に近似）、上下の `margin: auto`、表の中央寄せ、`float` した要素の `margin: auto`。
+- 上限・信頼境界: 全体10秒・転送5回・本文64 KiB・配置2秒・メモリ128 MiB・`MAX_GRID_ITEMS`・`MAX_GRID_TRACKS`・`MAX_FLEX_ITEMS`・`MAX_STICKY` は変えていない。
+  信頼境界（HTTPS のみ、プライベート／ループバック／リンクローカル拒否、HTTP 転送拒否、サブリソース・Cookie なし、JS 既定無効、隔離、
+  WebMCP 読み取り専用）も変えていない。段6bh〜6bn の配置、float・`position`・表・リスト・行内要素・リンク・非表示、拡大率100%・200%は変えていない。
+
+### 実ページの確認（段6bo）
+
+この実装環境（クラウド実装セッション）は外部へ直接接続できないため、`fetch.fetch` による実ページの取得は行っていない。固定の試験ページ
+（`test_stage6bo.py` 26件）で、`inline-block` の収縮幅・前後の文字との並び・折り返し・`text-align` 追従・`width` / `height`・中のブロック・
+`margin` の反映・空の箱・入れ子・flex / float / 絶対配置でのブロック化・拡大率200%・非表示と検索・コピー・リンク・300 個の箱の時間、
+`@supports` / `@container style()` の真偽、ブロックの `margin: auto` の両側・片側・`%` 幅・`max-width`・`padding` / `border` つき・余りが負のとき・
+カスケードと不正値・`@media`・入れ子・`body`・`li`・拡大率200%・対象外（浮動・絶対配置・grid アイテム・表）・flex アイテム（段6bm）を確認した。
+従来 `inline-block` を未対応の代表値として検証していた `test_stage6at.py`・`test_stage6ax.py`・`test_stage6be.py`・`test_stage6bh.py`・
+`test_stage6bi.py`・`test_stage6bj.py`・`test_stage6bk.py`・`test_stage6bm.py` の期待は `inline-table` へ、段6bm の「ブロックの `margin: auto` は 0 のまま」の
+試験はこの段の対応に合わせて差し替えた。全量試験は CI に任せる。
