@@ -176,9 +176,10 @@ class RowspanValignTests(unittest.TestCase):
 
 class SupportsTests(unittest.TestCase):
     def test_supported_and_unsupported_forms(self):
-        for decl in ("min-width:128px", "max-width:32px", "min-height:100px", "height:50%"):
+        for decl in ("min-width:128px", "max-width:32px", "min-height:100px", "height:50%",
+                     "box-sizing:border-box"):  # 段6by で対応したため真に変わった
             self.assertTrue(supports_matches(f"({decl})"), decl)
-        for decl in ("min-width:weird", "max-height:weird", "box-sizing:border-box"):
+        for decl in ("min-width:weird", "max-height:weird", "box-sizing:weird"):
             self.assertFalse(supports_matches(f"({decl})"), decl)
 
     def test_invalid_limits_are_ignored(self):
