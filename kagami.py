@@ -11,6 +11,7 @@ import os
 import re
 from html import unescape
 from html.parser import HTMLParser
+from itertools import islice
 from pathlib import Path
 import subprocess
 import sys
@@ -784,6 +785,9 @@ class Box:
                                 padding=box_px(e.padding, width / scale)) for e in edges]
         horizontal = sum((e.margin + e.padding + e.width) * scale
                          for e in (edges[1], edges[3]))
+        # 段6bc: 浮動の向きと、position:relative の % を解決する包含ブロックの幅。
+        self.floating = None
+        self.containing = width
         self.inset = []
         self.margin = []
         self.lines = []
@@ -1022,8 +1026,19 @@ LENGTH = re.compile(r"([+-]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+))(px|em|rem|%|cq(?:m
 WIDTH_KEYS = ("width", "min-width", "max-width")
 HEIGHT_KEYS = ("height", "min-height", "max-height")
 SIZE_KEYS = WIDTH_KEYS + HEIGHT_KEYS
+# 段6bc: position:relative のずらし量。負の値と auto を受け付け、継承しない。
+OFFSET_KEYS = ("top", "right", "bottom", "left")
+LENGTH_KEYS = SIZE_KEYS + OFFSET_KEYS
+FLOATS = ("left", "right", "none")
+CLEARS = ("left", "right", "both", "none")
+POSITIONS = ("static", "relative", "absolute", "fixed", "sticky")
+# 配置領域（文書・表のセル）ごとに同時に回り込み対象とする浮動要素の上限。
+MAX_FLOATS = 64
 BoxStart = namedtuple("BoxStart", "style")
-Frame = namedtuple("Frame", "edges widths heights clip background")
+# float は "left"・"right"、clear は "left"・"right"・"both"、offset は position:relative の
+# (top, right, bottom, left)。いずれも要素自身の指定だけで、継承しない。
+Frame = namedtuple("Frame", "edges widths heights clip background float clear offset",
+                   defaults=(None, None, None))
 EMPTY_EDGES = (Edge(0, 0, 0, "none", "transparent"),) * 4
 
 
@@ -1080,12 +1095,12 @@ def parse_value(name, value):
                     return {name: None}
                 if length is False:
                     return result
-                if name in SIZE_KEYS or name in ("font-size", "text-indent"):
+                if name in LENGTH_KEYS or name in ("font-size", "text-indent"):
                     return {name: None}
                 if name in ("letter-spacing", "word-spacing") and "%" not in value:
                     return {name: None}
             elif length:
-                if (name in SIZE_KEYS or name in ("text-indent", "font-size", "line-height")
+                if (name in LENGTH_KEYS or name in ("text-indent", "font-size", "line-height")
                         or (name in ("letter-spacing", "word-spacing") and "%" not in value)):
                     result[name] = Relative(value)
             return result
@@ -1099,7 +1114,7 @@ def parse_value(name, value):
             elif number > 0:
                 result[name] = min(number, 192 if length else 4), length
         elif length:
-            if name in SIZE_KEYS or name == "text-indent":
+            if name in LENGTH_KEYS or name == "text-indent":
                 result[name] = Relative(value) if "%" in value else (max(-1638400, min(1638400, number)), False)
             elif name in ("letter-spacing", "word-spacing") and "%" not in value:
                 result[name] = max(-1638400, min(1638400, number))
@@ -1123,11 +1138,11 @@ def parse_value(name, value):
     elif name == "opacity":
         if (match := LENGTH.fullmatch(value)) and match[2] in (None, "%"):
             result[name] = min(1, max(0, float(match[1]) / (100 if match[2] else 1)))
-    elif name in SIZE_KEYS or name in ("text-indent", "letter-spacing", "word-spacing"):
+    elif name in LENGTH_KEYS or name in ("text-indent", "letter-spacing", "word-spacing"):
         spacing = name.endswith("-spacing")
         if spacing and value == "normal":
             result[name] = 0
-        elif name in SIZE_KEYS and value == ("none" if name.startswith("max-") else "auto"):
+        elif name in LENGTH_KEYS and value == ("none" if name.startswith("max-") else "auto"):
             result[name] = None
         elif match := LENGTH.fullmatch(value):
             number, unit = float(match[1]), match[2]
@@ -1142,6 +1157,13 @@ def parse_value(name, value):
             # 表示幅の上限 16384px を超える値も有限のまま扱う。
             number = min(1638400, max(-1638400, number))
             result[name] = number if spacing else (number, unit == "%")
+    elif name == "float" and value in FLOATS:
+        result[name] = value
+    elif name == "clear" and value in CLEARS:
+        result[name] = value
+    elif name == "position" and value in POSITIONS:
+        # absolute・fixed・sticky はカスケードでは勝つが、配置では従来どおり無視する。
+        result[name] = value
     elif name == "text-align" and value in ("left", "center", "right", "justify"):
         result[name] = value
     elif name == "text-decoration":
@@ -1620,10 +1642,11 @@ def media_matches(source, width):
 
 
 SUPPORTS_RULE = re.compile(r"@supports(?=\s|\(|$)", re.I | re.ASCII)
-VARIABLE_PROPERTIES = set(SIZE_KEYS) | set("""
+VARIABLE_PROPERTIES = set(LENGTH_KEYS) | set("""
 content display overflow visibility font-weight font-style text-transform opacity text-indent
 letter-spacing word-spacing text-align text-decoration line-height font-size
 color background-color font-family container-type container-name container
+float clear position
 """.split())
 SUPPORTS_TERM = re.compile(r"([\w-]*)\(")
 SUPPORTS_OPERATOR = re.compile(r"\s+(and|or)\s+", re.I | re.ASCII)
@@ -1657,6 +1680,9 @@ def supports_declaration(name, value):
         value = "".join("var(--x)" if isinstance(p, tuple) else p for p in parts)
     # display の受理だけでは flex・grid 等の配置には対応していない。
     if name == "display" and value not in ("none", "block", "inline"):
+        return False
+    # position は static・relative だけを配置に反映する。
+    if name == "position" and value not in ("static", "relative"):
         return False
     return bool(parse_value(name, value))
 
@@ -1931,6 +1957,10 @@ def container_prop_value(key, tag, props, style, attributes):
         return props.get("display", "none" if "hidden" in attributes else "block" if tag in BLOCKS else "inline")
     if key == "overflow":
         return props.get("overflow", "visible")
+    if key in ("float", "clear"):
+        return props.get(key, "none")
+    if key == "position":
+        return props.get(key, "static")
     if key == "container-type":
         return props.get("container-type", "normal")
     if key == "container-name":
@@ -2703,9 +2733,22 @@ class Stylesheet:
             if definite is not None:
                 definite = max(low or 0, min(definite, high if high is not None else definite))
             sized = any(v is not None for v in heights)
-            if (edges or any(limits) or sized) and len(boxes) < 8:
+            floating = clear = offset = None
+            if tag in BLOCKS and tag not in TABLE_TAGS:
+                # 段6bc: 表の内部・html・body・行内要素の指定は無視する。非表示の要素は浮動させない。
+                if visible and props.get("float") in ("left", "right"):
+                    floating = props["float"]
+                if props.get("clear") in ("left", "right", "both"):
+                    clear = props["clear"]
+                if props.get("position") == "relative":
+                    offset = tuple(v._replace(cq=cq) if isinstance(v, Relative) else v
+                                   for v in (props.get(key) for key in OFFSET_KEYS))
+                    if not any(v is not None for v in offset):
+                        offset = None
+            if (edges or any(limits) or sized or floating or clear or offset) and len(boxes) < 8:
                 clip = sized and props.get("overflow") in ("hidden", "clip")
-                boxes += (Frame(edges or EMPTY_EDGES, limits, heights, clip, background if sized else None),)
+                boxes += (Frame(edges or EMPTY_EDGES, limits, heights, clip, background if sized else None,
+                                floating, clear, offset),)
         elif edges:
             inline = edges
         return Style(color, props.get("font-size", parent.size),
@@ -3610,6 +3653,30 @@ class Document(PageParser):
         previous = None
         scale = self.zoom // 100
         active = []
+        # 段6bc: この配置領域の浮動要素（向き、左端、右端、上端、下端）。
+        floats = []
+
+        def band(y, x, width, minimum):
+            # 浮動要素を避けた [x, x + width) の範囲。minimum に満たなければ
+            # 重なる浮動要素の最も浅い下端まで下げる。y は毎回増えるため必ず止まる。
+            while True:
+                lo, hi, bottoms = x, x + width, []
+                for side, fl, fr, top, bottom in floats:
+                    if top <= y < bottom and fl < x + width and fr > x:
+                        if side == "left":
+                            lo = max(lo, fr)
+                        else:
+                            hi = min(hi, fl)
+                        bottoms.append(bottom)
+                if not bottoms or hi - lo >= min(minimum, width):
+                    return y, lo, max(0, hi - lo)
+                y = min(bottoms)
+
+        def cleared(y, side):
+            for floated, _, _, _, bottom in floats:
+                if side in ("both", floated):
+                    y = max(y, bottom)
+            return y
 
         def close_boxes(count):
             nonlocal y
@@ -3642,8 +3709,17 @@ class Document(PageParser):
                         0, (x + l, top + t, x + width - r, y - b, frame.background))
                 if first < len(out):
                     box.paint(out[first], x, top, width, y - top)
+                if frame.offset and first < len(out):
+                    self.offset_rows(out, first, frame.offset, box.containing)
+                if box.floating:
+                    # 浮動要素は通常の流れを進めず、置く前の位置から後続を回り込ませる。
+                    floats.append((box.floating, x, x + width, top, y))
+                    y = box.flow
+                    # 同じ高さの本文とつなげず、全文・範囲コピーでは別の行にする。
+                    for row in out[first:]:
+                        row.setdefault("copy_line", (first, row["y"]))
 
-        for depth, quote, figures, section, block in blocks:
+        for position, (depth, quote, figures, section, block) in enumerate(blocks):
             unit = 16 * scale
             reserve = unit
             if isinstance(block, (Rule, Table, Disclosure, BoxStart)):
@@ -3664,6 +3740,9 @@ class Document(PageParser):
                     break
                 common += 1
             close_boxes(common)
+            if floats and not any(entry[1].floating for entry in active):
+                # 開いた浮動要素がなければ y は戻らない。通り過ぎた浮動要素を外す。
+                floats[:] = [f for f in floats if f[4] > y]
             x, width = left, available
             gap = unit // 2 if previous is not None and previous is not section else 0
             before = y
@@ -3671,22 +3750,41 @@ class Document(PageParser):
             containing = available
             for index, frame in enumerate(style.boxes):
                 if index >= common:
+                    floating = frame.float if frame.float and len(floats) < MAX_FLOATS else None
+                    flow = y
+                    if frame.clear and floats:
+                        # 浮動要素自身の clear はその要素だけを下げ、後続の流れは変えない。
+                        y = cleared(y, frame.clear)
+                    if (floats and not floating
+                            and (frame.background or any(e.width for e in frame.edges))):
+                        # 背景・枠線のある枠は浮動要素の下に描かず、横へ避ける。
+                        y, x, width = band(y, x, width, unit)
                     preferred, minimum, maximum = frame.widths
                     box = Box(frame.edges, width, reserve, scale)
+                    box.floating, box.flow = floating, flow
                     if frame.clip:
                         box.first_anchor = len(self.anchor_order)
                         box.first_heading = len(self.headings)
                     sides = box.inset[1] + box.inset[3]
-                    target = min(pixels(preferred, width, scale, width),
+                    natural = width
+                    if floating and preferred is None:
+                        natural = self.natural_width(blocks, position, index, frame)
+                    target = min(pixels(preferred, width, scale, natural),
                                  pixels(maximum, width, scale, width))
                     content = max(1, pixels(minimum, width, scale), target)
                     box.width = min(width, content + sides)
+                    if floating:
+                        # 先に置いた浮動要素より上には置かない。重ならない位置に置き、
+                        # 収まらなければ下へ回る。
+                        y = max([y] + [f[3] for f in floats])
+                        y, lo, room = band(y, x, width, box.width)
+                        x = lo if floating == "left" else lo + max(0, room - box.width)
                     active.append((frame, box, x, y, box.width, len(out)))
                     y += box.inset[0]
                     self.custom_heights += 1
                     self.box_count += 1
                 else:
-                    box = active[index][1]
+                    box, x = active[index][1:3]
                 x += box.inset[3]
                 width = box.width - box.inset[1] - box.inset[3]
                 if index < style.container:
@@ -3697,6 +3795,9 @@ class Document(PageParser):
             margin = min((depth + figures) * unit, width // 3, max(0, width - unit))
             quote_left = x
             x, width = x + margin, width - margin
+            if floats and isinstance(block, (Rule, Table)):
+                # 表と水平線は開始位置で浮動要素を避けた幅にまとめて置く。
+                y, x, width = band(y, x, width, unit)
             first_run, top = len(out), y
             if isinstance(block, Rule):
                 style = block.style
@@ -3711,11 +3812,17 @@ class Document(PageParser):
                 y += size * 5 // 4
             elif isinstance(block, Table):
                 y = self.place_table(block, x, width, y, out, bold)
-            elif isinstance(block, Disclosure):
-                if block.summary is None:
-                    y = self.place_text(("summary", [], True, 0, block), x, width, y, out, bold)
             else:
-                y = self.place_text(block, x, width, y, out, bold, containing)
+                lines = None
+                if floats:
+                    def lines(line_y, minimum, x=x, width=width):
+                        return band(line_y, x, width, minimum)
+                if isinstance(block, Disclosure):
+                    if block.summary is None:
+                        y = self.place_text(("summary", [], True, 0, block), x, width, y, out, bold,
+                                            band=lines)
+                else:
+                    y = self.place_text(block, x, width, y, out, bold, containing, band=lines)
             if len(out) == first_run:
                 if y == top:
                     # 空の表などは今回開いた枠と節間の隙間をまとめて戻す。
@@ -3727,6 +3834,8 @@ class Document(PageParser):
                     for i in range(common, len(active)):
                         edges, box, bx, by, bw, first = active[i]
                         active[i] = edges, box, bx, by - gap, bw, first
+                        if box.floating:
+                            box.flow -= gap
                 continue
             previous = section
             if depth:
@@ -3736,7 +3845,100 @@ class Document(PageParser):
                     line += (composite("#657589", quote.paper, quote.background, quote.opacity),)
                 out[first_run].setdefault("quotes", []).append(line)
         close_boxes(0)
+        if floats:
+            # 配置領域（文書・表のセル）は浮動要素の下端までを含む。
+            y = max(y, max(f[4] for f in floats))
         return y
+
+    def offset_rows(self, out, first, offset, containing):
+        # 段6bc: position:relative は描画位置だけをずらす。y（コピー・検索・一覧の行頭）と
+        # 後続の配置は変えない。上下の % は包含ブロックの高さが定まらないため auto とする。
+        top, right, bottom, left = offset
+        scale = self.zoom // 100
+        limit = 16384 * scale
+        dx = dy = 0
+        if left is not None:
+            dx = pixels(left, containing, scale)
+        elif right is not None:
+            dx = -pixels(right, containing, scale)
+        for value, sign in ((top, 1), (bottom, -1)):
+            if value is None:
+                continue
+            if isinstance(value, Relative) and "%" in value.source or isinstance(value, tuple) and value[1]:
+                continue
+            dy = sign * pixels(value, 0, scale)
+            break
+        dx, dy = max(-limit, min(limit, dx)), max(-limit, min(limit, dy))
+        if not dx and not dy:
+            return
+        for row in out[first:]:
+            row["x"] += dx
+            if dy:
+                row["dy"] = row.get("dy", 0) + dy
+                if not row["dy"]:
+                    del row["dy"]
+            if "fills" in row:
+                row["fills"] = [(l + dx, t + dy, r + dx, b + dy, c) for l, t, r, b, c in row["fills"]]
+            if "borders" in row:
+                row["borders"] = [(l + dx, t + dy, r + dx, b + dy, lines)
+                                  for l, t, r, b, lines in row["borders"]]
+            if "quotes" in row:
+                row["quotes"] = [(l + dx, t + dy, b + dy, *rest) for l, t, b, *rest in row["quotes"]]
+
+    @staticmethod
+    def block_style(block):
+        if isinstance(block, (Rule, Table, Disclosure, BoxStart)):
+            if isinstance(block, Disclosure) and block.summary is not None:
+                return None
+            return block.style
+        parts = block[1]
+        if not parts or (not block[4] and all(not pre and data and data.isspace()
+                                              for data, _, _, _, pre, *_ in parts)):
+            return None
+        return parts[0][3]
+
+    def natural_width(self, blocks, start, level, frame):
+        # 段6bc: 幅指定のない浮動要素の内容幅（折り返さない最長行の px）。
+        # 浮動要素に属する連続したブロックだけを調べる。
+        scale = self.zoom // 100
+        unit = 16 * scale
+
+        def sides(edges):
+            return sum(box_px(e.margin, 0) + box_px(e.padding, 0) + e.width
+                       for e in (edges[1], edges[3])) * scale
+
+        best = 0
+        for depth, _, figures, _, block in islice(blocks, start, None):
+            style = self.block_style(block)
+            if style is None:
+                continue
+            if len(style.boxes) <= level or style.boxes[level] is not frame:
+                break
+            if isinstance(block, Table):
+                width = self.measure([(depth, None, figures, None, block)]) * unit
+            elif isinstance(block, (Rule, BoxStart)):
+                width = 0
+            elif isinstance(block, Disclosure):
+                width = 3 * unit
+            else:
+                used = width = unit if block[4] else 0
+                default = 24 * scale if block[0] in HEADINGS else unit
+                inline = None
+                for cell in self.cells(block[1], default):
+                    if cell[0] == "\n":
+                        used, inline = 0, None
+                        continue
+                    edges = cell[4].inline
+                    if edges and edges is not inline:
+                        used += sides(edges)
+                    inline = edges
+                    width = max(width, used + cell[-1])
+                    used += advance(cell, scale)
+                width += (depth + figures) * unit
+            if not isinstance(block, Table):
+                width += sum(sides(inner.edges) for inner in style.boxes[level + 1:])
+            best = max(best, width)
+        return best
 
     def line_height(self, cell):
         size = cell[-1]
@@ -3751,11 +3953,15 @@ class Document(PageParser):
         height = round(amount * (self.zoom / 100 if pixels else size))
         return max(size, min(height, 4 * size))
 
-    def place_text(self, block, x, width, y, out, bold, containing=0):
+    def place_text(self, block, x, width, y, out, bold, containing=0, band=None):
         tag, parts, label, indent, summary = block
         first_run = len(out)
         size = (24 if tag in HEADINGS else 16) * self.zoom // 100
         offset = min(indent, max(0, width // size - 1)) * size
+        # 段6bc: 浮動要素の高さの範囲では行ごとに利用可能な範囲を縮める。
+        line_x, line_width = x, width
+        if band:
+            y, line_x, line_width = band(y, size)
         # 通常文字の上端を基準に、上下それぞれに必要な高さを確保する。
         used = below = above = 0
         indent_x = offset
@@ -3764,7 +3970,7 @@ class Document(PageParser):
             style = summary.summary or summary.style
             marker = ("▼" if summary.opened else "▶") + ("" if summary.summary else "詳細")
             marker_size = (style.size or 16) * self.zoom // 100
-            out.append(dict(tag="summary", text="", decoration=marker, x=x + offset,
+            out.append(dict(tag="summary", text="", decoration=marker, x=line_x + offset,
                             preceding_links=summary.preceding_links, y=y, size=marker_size,
                             color=style.color, background=style.background))
             offset += len(marker) * marker_size
@@ -3777,20 +3983,20 @@ class Document(PageParser):
             first = parts[0][3]
             delta = pixels(first.indent, containing, scale)
             reserve = first.size * scale if first.size else size
-            offset += max(-x - offset, min(delta, max(0, width - offset - reserve)))
+            offset += max(-line_x - offset, min(delta, max(0, line_width - offset - reserve)))
         fragments = []
         cached = None
 
         def emit(wrapped):
             # 末尾には次の文字への送りを加えない。
             tail = advance(line[-1], scale) - line[-1][-1] if line else 0
-            spare = max(0, width - offset - used + tail)
+            spare = max(0, line_width - offset - used + tail)
             align = line[0][4].align if line else "left"
             dx = spare if align == "right" else spare // 2 if align == "center" else 0
             if offset != indent_x and summary:
                 out[first_run]["x"] += dx
             stretch = spare if wrapped and align == "justify" else 0
-            origin = x + offset + dx
+            origin = line_x + offset + dx
             out.extend(runs(tag, line, origin, y, above, bold or label, stretch,
                             fragments, above + below, scale))
             fragments.clear()
@@ -3800,17 +4006,19 @@ class Document(PageParser):
             new = not line or edges is not line[-1][4].inline
             box = None
             if edges and new:
-                box = Box(edges, width - offset, cell[-1], scale)
+                box = Box(edges, line_width - offset, cell[-1], scale)
             extra = box.inset[1] + box.inset[3] if box else 0
-            if cell[0] == "\n" or (below and used + cell[-1] + extra > width - offset):
+            if cell[0] == "\n" or (below and used + cell[-1] + extra > line_width - offset):
                 emit(cell[0] != "\n")
                 y += above + (below or self.line_height(cell))
+                if band:
+                    y, line_x, line_width = band(y, size)
                 line = []
                 offset = indent_x
                 new = True
                 if edges:
                     if cached is None or cached[0] is not edges or cached[1] != cell[-1]:
-                        cached = edges, cell[-1], Box(edges, width - offset, cell[-1], scale)
+                        cached = edges, cell[-1], Box(edges, line_width - offset, cell[-1], scale)
                     box = cached[2]
                 used = below = above = 0
             if cell[0] != "\n":
