@@ -118,8 +118,9 @@ class ContainingBlockTests(unittest.TestCase):
         # BotL (h=20): y = doc_height - 20
         self.assertEqual(at(rows, "BotL"), (0, meta["height"] - 20))
 
-    def test_fixed_and_sticky_ancestors_not_containing_block(self):
-        for pos in ("fixed", "sticky"):
+    def test_fixed_and_sticky_ancestors_are_containing_block(self):
+        # 段6be: fixed/sticky は absolute の包含ブロックになる（パディングボックス基準）。
+        for pos, expected in (("fixed", (20, 40)), ("sticky", (20, 40))):
             with self.subTest(pos=pos):
                 html = (
                     f'<p>Lead</p><div style="position:{pos};margin:20px">'
@@ -127,8 +128,7 @@ class ContainingBlockTests(unittest.TestCase):
                     '<p>In</p></div>'
                 )
                 rows = place(html)
-                # fixed/sticky は包含ブロックにならず文書全体基準 (0, 0)
-                self.assertEqual(at(rows, "A"), (0, 0))
+                self.assertEqual(at(rows, "A"), expected)
 
     def test_follows_relative_ancestor_offset(self):
         html = (
@@ -270,8 +270,8 @@ class ScopeAndCascadeTests(unittest.TestCase):
 
     def test_supports_and_container_style(self):
         self.assertIs(supports_matches("(position: absolute)"), True)
-        self.assertIs(supports_matches("(position: fixed)"), False)
-        self.assertIs(supports_matches("(position: sticky)"), False)
+        self.assertIs(supports_matches("(position: fixed)"), True)
+        self.assertIs(supports_matches("(position: sticky)"), True)
         css = (
             '<style>.c{container-type:inline-size;position:absolute;width:200px}'
             '@container style(position: absolute){p{color:red}}</style>'
@@ -288,12 +288,10 @@ class ScopeAndCascadeTests(unittest.TestCase):
         rows2 = place('<p style="position:bogus;left:bad;top:10px;color:red">A</p><p>B</p>')
         self.assertEqual(at(rows2, "A"), (0, 0))
         self.assertEqual(at(rows2, "B"), (0, 20))
-        # fixed/sticky はカスケードで absolute に勝って無視される。
-        for pos in ("fixed", "sticky"):
-            with self.subTest(pos=pos):
-                plain = place('<p>A</p><div>B</div>')
-                over = place(f'<style>p{{position:absolute;left:50px}}</style><p style="position:{pos}">A</p><div>B</div>')
-                self.assertEqual(over, plain)
+        # static はカスケードで absolute に勝って通常フローに戻る。
+        plain = place('<p>A</p><div>B</div>')
+        over = place('<style>p{position:absolute;left:50px}</style><p style="position:static">A</p><div>B</div>')
+        self.assertEqual(over, plain)
 
     def test_table_inline_html_body_ignored(self):
         # html・body・行内要素・表要素の position:absolute は無視し、既存配置を壊さない。
