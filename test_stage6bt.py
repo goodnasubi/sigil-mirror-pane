@@ -412,6 +412,18 @@ class FourthReviewFixTests(unittest.TestCase):
                     self.assertEqual(at(got, text), at(block, text))
 
 
+class FifthReviewFixTests(unittest.TestCase):
+    def test_inline_table_measure_keeps_one_char_per_column(self):
+        for style, html in (("", '<tr><td colspan="2">a</td><td>b</td></tr>'),
+                            ("", "<tr><td></td><td>b</td></tr>"),
+                            (";border-spacing:64px 0", '<tr><td colspan="2">a</td><td>b</td></tr>')):
+            table = '<table style="display:%s%s">' + html + "</table>"
+            block = spots(table % ("table", style), width=600)
+            got = spots((table % ("inline-table", style)) + "<span>AFTER</span>", width=600)
+            self.assertEqual(at(got, "b"), at(block, "b"))
+            self.assertGreater(at(got, "AFTER")[0], at(got, "b")[0])
+
+
 class ExistingBehaviourTests(unittest.TestCase):
     def test_colspan_rowspan_caption_and_groups(self):
         html = ("<table><caption>cap</caption><tfoot><tr><td>f1</td><td>f2</td></tr></tfoot>"

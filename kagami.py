@@ -7685,7 +7685,7 @@ class Document(PageParser):
                 # place_table と同じ列の割り当て（colspan の上限・rowspan の占有）で列ごとの幅を求める。
                 grid = table_grid(ordered, 1 << 30)
                 rows, count = grid if grid else ([], 0)
-                natural = [0] * count
+                natural = [1] * count
                 spanning = []
                 for cells in rows:
                     for cell, column, span in cells:
