@@ -2245,10 +2245,10 @@ Tk を模擬に置き換えた状態でだけ通過を確認し、実際の Tk �
     `width: auto` で全幅に広がるときは余りがなく、これまでと同じ。余りが負（箱が親より広い）ときは 0 として、これまでと同じに左端から置く。
   - 上下の `margin: auto` は 0 のまま（任意範囲の縦方向の中央寄せは未対応）。
   - 宣言の順序・詳細度・`!important`・`@media` は他の `margin` と同じ（後ろの `margin-left: 10px` は `auto` を取り消す）。不正な値は宣言だけを無視する。
-  - 対象外（`auto` は従来どおり 0）: 浮動する要素、`position: absolute` / `fixed`、grid アイテム、表（`table` の `margin: auto` による中央寄せは未対応）、行内要素。
+  - 対象外（`auto` は従来どおり 0）: 浮動する要素、`position: absolute` / `fixed`、grid アイテム、表（`table` の `margin: auto` による中央寄せは段6bp で対応）、行内要素。
     flex アイテムの `margin: auto` は段6bm のまま。
 - 未対応: `display: flow-root`・`table`・`inline-table` など他の表示形式、`vertical-align`、`inline-block` の baseline 揃え（箱の下端は行の
-  最下部に近似）、上下の `margin: auto`、表の中央寄せ、`float` した要素の `margin: auto`。
+  最下部に近似）、上下の `margin: auto`、`float` した要素の `margin: auto`。
 - 上限・信頼境界: 全体10秒・転送5回・本文64 KiB・配置2秒・メモリ128 MiB・`MAX_GRID_ITEMS`・`MAX_GRID_TRACKS`・`MAX_FLEX_ITEMS`・`MAX_STICKY` は変えていない。
   信頼境界（HTTPS のみ、プライベート／ループバック／リンクローカル拒否、HTTP 転送拒否、サブリソース・Cookie なし、JS 既定無効、隔離、
   WebMCP 読み取り専用）も変えていない。段6bh〜6bn の配置、float・`position`・表・リスト・行内要素・リンク・非表示、拡大率100%・200%は変えていない。
@@ -2263,3 +2263,48 @@ Tk を模擬に置き換えた状態でだけ通過を確認し、実際の Tk �
 従来 `inline-block` を未対応の代表値として検証していた `test_stage6at.py`・`test_stage6ax.py`・`test_stage6be.py`・`test_stage6bh.py`・
 `test_stage6bi.py`・`test_stage6bj.py`・`test_stage6bk.py`・`test_stage6bm.py` の期待は `inline-table` へ、段6bm の「ブロックの `margin: auto` は 0 のまま」の
 試験はこの段の対応に合わせて差し替えた。全量試験は CI に任せる。
+
+## 段6bp　表示形式残り補完（`display: flow-root`・`table` / `inline-table`・表の `margin: auto` 左右中央寄せ）
+
+段6bo で未対応だった表示形式を限定範囲で補完する。
+
+- `display: flow-root`（`block flow-root` の二語指定を含む）:
+  - ブロック要素（`div`・`section`・`ul` など。表の部品を除く）が浮動要素を内包する。内側の `float: left` / `right` の下端までを箱の高さに含め、
+    後続の要素・親ボックスは箱の下から始まる（通常のブロックのように浮動要素の横へ回り込まない）。内側の浮動要素は箱の外へ影響しない
+    （箱の外の `clear` は内側の浮動要素を見ない）。入れ子の `flow-root` も使える。`width`・`margin: auto` は通常のブロックと同じ。
+  - 親子の `margin` の相殺: このエンジンは通常のブロックでも親子の `margin` を相殺しないため、`flow-root` でも余白は変わらない
+    （変わるのは浮動要素を含めた高さだけ）。
+  - 適用外（`display` の指定を無視してこれまでと同じ表示）: flex・grid の子、`float`・`position: absolute` / `fixed` の要素、`span` などブロックでない要素、
+    表の部品。箱の外の浮動要素との回り込み回避（BFC が外の浮動要素を避けること）は未対応。
+- `display: table`（`block table` を含む）:
+  - ブロック要素に指定すると、幅が中身に収縮する（shrink-to-fit）ブロックになる。`width` / `min-width` / `max-width` は指定どおり。`margin: auto` で中央寄せ
+    できる（段6bo と同じ規則）。中身は通常のブロックの並びで、`table-row`・`table-cell` を持つ本物の表としては扱わない（近似）。
+  - 表の部品（`table-row`・`table-cell`・`table-row-group`・`table-caption`・`table-column` など）の `display` は未対応（宣言を無視し、`@supports` も偽）。
+    表の見た目が要るときは `<table>` 要素を使う。`table` 要素の `display` は従来どおり無視する（`inline-table` だけ後述）。
+  - flex・grid の子、`float`・絶対配置、ブロックでない要素（`span` など）の `display: table` は無視する。
+- `display: inline-table`（`inline table` を含む）:
+  - 段6bo の `inline-block` と同じ行内の箱で並べる（収縮幅・折り返し・行の高さ・`text-align` 追従・`margin` / `padding` / `border` の反映・拡大率追従）。
+    `span` などの要素のほか `<table>` 要素に指定すると、表を行内の箱に包んで前後の文字や別の `inline-table` と同じ行に並べる。
+  - flex・grid の子、`float`・絶対配置の `inline-table` はブロックとして置く（`inline-block` と同じ）。`visibility: hidden` は箱を作らない。
+- 表（`<table>`）の `margin: auto`:
+  - 左右の `margin: auto` で左右中央（または右寄せ）に寄る。`width` がなければ表を中身の幅（収縮幅）に合わせたうえで余りを分ける。`width` があればその幅で寄せる。
+    規則（両側は半分ずつ・左だけは右寄せ・右だけは左のまま・余りが負なら 0・上下の `auto` は 0）は段6bo のブロックと同じ。
+  - 対象外: flex アイテムの表（段6bm の規則）、`float` を指定した表（これまでどおり `float` は無視されるが、`auto` は 0 のまま）。`margin` の宣言順序・
+    詳細度・`!important`・`@media` は他の `margin` と同じ。
+- 未対応: `vertical-align`、`inline-block` / `inline-table` の baseline 揃え、上下の `margin: auto` による中央寄せ、表の部品の `display`、箱の外の浮動要素を避ける
+  `flow-root`。
+- `@supports`・`@container style()`: `flow-root`・`block flow-root`・`table`・`block table`・`inline-table`・`inline table` は真。`table-cell` など表の部品・
+  `flow`・`inline block` は偽（不正な値は宣言だけを無視する）。
+- 上限・信頼境界: 全体10秒・転送5回・本文64 KiB・配置2秒・メモリ128 MiB・`MAX_GRID_ITEMS`・`MAX_GRID_TRACKS`・`MAX_FLEX_ITEMS`・`MAX_STICKY` は変えていない。
+  信頼境界（HTTPS のみ、プライベート／ループバック／リンクローカル拒否、HTTP 転送拒否、サブリソース・Cookie なし、JS 既定無効、隔離、WebMCP 読み取り専用）も変えていない。
+  段6bh〜6bo の配置、float・`position`・表・リスト・行内要素・リンク・非表示、拡大率100%・200%は変えていない。
+
+### 実ページの確認（段6bp）
+
+この実装環境（クラウド実装セッション）は外部へ直接接続できないため、`fetch.fetch` による実ページの取得は行っていない。固定の試験ページ
+（`test_stage6bp.py` 26件）で、`flow-root` の浮動要素の内包（左・右・入れ子・`clear`）・margin・適用外（flex の子・`display: none`・`span`）・検索・コピー・非表示、
+`display: table` の収縮幅と中央寄せ・表の部品の未対応・拡大率、`inline-table`（`span`・`<table>` 要素・`text-align`・拡大率・リンク・非表示・200 個の時間）、
+表の `margin: auto`（収縮幅・`width` 指定・片側・負の余り・カスケードと不正値・`@media`・flex アイテム・`float`・リンク）、`@supports` / `@container style()` の真偽、
+従来の表・ブロック・`inline-block` が変わらないことを確認した。従来 `inline-table`・`table` を未対応の代表値として検証していた
+`test_stage6at.py`・`test_stage6ax.py`・`test_stage6be.py`・`test_stage6bh.py`・`test_stage6bi.py`・`test_stage6bj.py`・`test_stage6bk.py`・`test_stage6bm.py` の期待は
+`table-cell`・`table-row` へ、段6bo の「表の `margin: auto` は 0 のまま」の試験はこの段の対応に合わせて差し替えた。全量試験は CI に任せる。

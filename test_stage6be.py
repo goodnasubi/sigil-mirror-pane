@@ -241,9 +241,9 @@ class CascadeSupportsAndScopeTests(unittest.TestCase):
             ("(z-index: 1.5)", False),
             ("(z-index: 10px)", False),
             ("(display: flex)", True),
-            ("(display: table)", False),
+            ("(display: table-row)", False),
             ("(display: grid)", True),
-            ("(display: inline-table)", False),
+            ("(display: table-cell)", False),
         ]:
             with self.subTest(cond=cond):
                 self.assertIs(supports_matches(cond), expected)
@@ -286,9 +286,9 @@ class CascadeSupportsAndScopeTests(unittest.TestCase):
             '<table><tr><td>A</td><td>B</td></tr></table><p><span>In</span>Text</p>'
         )
         self.assertEqual(styled, plain)
-        # inline-table は未対応で無視される（flex は段6bh、grid は段6bi、inline-grid は段6bk、inline-flex は段6bm で対応）。
+        # table-cell は未対応で無視される（flex は段6bh、grid は段6bi、inline-grid は段6bk、inline-flex は段6bm で対応）。
         self.assertEqual(
-            place('<div style="display:inline-table"><p>A</p><p>B</p></div>'),
+            place('<div style="display:table-cell"><p>A</p><p>B</p></div>'),
             place('<div><p>A</p><p>B</p></div>'),
         )
         # セル内のブロック要素の fixed は表罫線 │ を増やさずセル高さも広げない。
