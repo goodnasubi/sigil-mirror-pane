@@ -227,6 +227,8 @@ class Table:
         # 段6bu: visibility: collapse の列（列の番号）と、キャプションを表の下に置くか。
         self.collapsed = set()
         self.caption_bottom = False
+        # 段6bw: <tr height> 属性（px）。次のセルへ引き継ぐ。
+        self.row_height = None
 
 
 class CssTable:
@@ -248,6 +250,8 @@ class Cell:
         self.width = None
         self.hide_empty = False
         self.fixed_height = False
+        # 段6bw: height 属性（px）。CSS の height があれば CSS を優先して使わない。
+        self.attr_height = None
         self.blocks = []
 
 
@@ -286,6 +290,34 @@ def fixed_height(boxes):
 def own_width(style):
     # 段6bv: その要素自身の width が指定されているか（auto・未指定は偽）。
     return len(style.boxes) > style.container and style.boxes[style.container].widths[0] is not None
+
+
+def table_frame(table):
+    # 段6bw: 表自身の枠。HTML の <table> は自身の枠、display: table は親（その要素）の最後の枠。なければ None。
+    style = table.style
+    if table.css:
+        frame = style.boxes[-1] if style.boxes else None
+        if frame is not None and isinstance(frame.flex, BlockBox) and frame.flex.kind == "table":
+            return frame
+        return None
+    return style.boxes[style.container] if len(style.boxes) > style.container else None
+
+
+def own_table_width(table):
+    # 段6bw: 表自身の width（HTML の <table>・display: table とも）が指定されているか。auto・未指定・% 以外の不明は偽。
+    frame = table_frame(table)
+    return frame is not None and frame.widths[0] is not None
+
+
+def frame_height(boxes):
+    # 段6bw: 行グループ・行・セルの枠に指定された確定した height のうち最大のもの（なければ 0）。
+    return max((frame.heights[0] for frame in boxes if frame.heights[0] is not None), default=0)
+
+
+def legacy_height(text):
+    # 段6bw: HTML 属性の height。px だけ対応し、% と不正な値は None。
+    value = legacy_width(text)
+    return None if value is None or value[1] else value[0]
 
 
 def collapse_columns(table, rows, count):
@@ -4585,6 +4617,8 @@ class Document(PageParser):
                             ct.implicit_row = True
                         cell = Cell(False, 1, 1, style.visible, None)
                         cell.hide_empty = style.ecells == "hide"
+                        # 段6bw: 表の外側の祖先の枠は、通常のセルと同じく数えない。
+                        cell.fixed_height = fixed_height(style.boxes[ct.base_boxes_len:])
                         table.current_row.append(cell)
                         self.enter_container(cell.blocks)
                         self.css_parts.append((len(self.stack) - 1, "anon_td", ct, True))
@@ -4631,6 +4665,7 @@ class Document(PageParser):
                         trimmed = style._replace(valign=None, boxes=style.boxes[drop:],
                                                  container=max(0, style.container - drop))
                         cell.fixed_height = fixed_height(trimmed.boxes)
+                        cell.attr_height = frame_height(trimmed.boxes) or None
                         self.stack[-1] = (tag, trimmed, pre)
                         style = trimmed
                         self.enter_container(cell.blocks)
@@ -4776,6 +4811,7 @@ class Document(PageParser):
             elif tag == "tr":
                 table = self.tables[-1]
                 table.current_row = []
+                table.row_height = legacy_height(dict(attrs).get("height"))
                 if style.displayed:
                     table.rows.append((table.group, table.group_id, table.current_row))
             elif tag in CELLS:
@@ -4786,6 +4822,13 @@ class Document(PageParser):
                 cell.width = style.cwid if style.cwid is not None else legacy_width(values.get("width"))
                 cell.hide_empty = style.ecells == "hide"
                 cell.fixed_height = fixed_height(style.boxes)
+                # 段6bw: 最低限の高さ。CSS の height（空のセルでも行を伸ばす）があればそれを使い、なければ height 属性（td・th と、その行の tr）。
+                wanted = frame_height(style.boxes)
+                if not cell.fixed_height:
+                    wanted = max(legacy_height(values.get("height")) or 0, self.tables[-1].row_height or 0)
+                if wanted:
+                    cell.attr_height = wanted
+                    cell.fixed_height = True
                 if style.displayed:
                     self.tables[-1].current_row.append(cell)
                 self.enter_container(cell.blocks)
@@ -7914,9 +7957,12 @@ class Document(PageParser):
         for column, w in enumerate(natural):
             starts.append(starts[-1] + natural[column - 1] + gap if starts else 0)
         color = table.style.color
-        for cells in rows:
+        row_tops = []
+        table_top = y
+        for index, cells in enumerate(rows):
             bottom = y
             first_run = len(out)
+            row_tops.append(first_run)
             heights = self.custom_heights
             edges = []
             cell_starts = []
@@ -7933,6 +7979,9 @@ class Document(PageParser):
                 cell_bottom = self.place(cell.blocks, x + left * size,
                                          (right - left) * size, y, out,
                                          bold or cell.header)
+                if cell.attr_height:
+                    # 段6bw: height 属性。中身が超えるときは伸ばし、切り詰めない。
+                    cell_bottom = max(cell_bottom, y + round(cell.attr_height * scale))
                 bottom = max(bottom, cell_bottom)
                 # セル上部の余白は描画位置に残し、先頭行のコピー位置を揃える。
                 if start < len(out) and before != self.box_count:
@@ -8012,7 +8061,17 @@ class Document(PageParser):
                     out.append(dict(tag="table", text=SEPARATOR, x=edge, y=line,
                                     size=size, color=color))
             y = bottom + row_gap
-        return y - row_gap if rows else y
+        y = y - row_gap if rows else y
+        frame = table_frame(table)
+        if rows and frame is not None and frame.heights[0] is not None:
+            # 段6bw: 表自身の height（px・calc() など）が行の合計より大きいときは、余りを行の高さへ等しく配る。
+            extra = round(frame.heights[0] * scale) - (y - table_top)
+            if extra > 0:
+                share = extra // len(rows)
+                for position in range(1, len(rows)):
+                    self.move_rows(out, row_tops[position], 0, share)
+                y += extra
+        return y
 
     def table_gaps(self, table):
         # 段6bt: border-spacing（separate のときだけ）。横は列の間隔（字数。最小 1）、縦は行の間の高さ。
@@ -8051,10 +8110,19 @@ class Document(PageParser):
             for cell, column, span in rows[0] if rows else ():
                 if cell.width is not None and span == 1 and wanted[column] is None:
                     wanted[column] = chars(cell.width)
-            if all(w is None for w in wanted) and not (not table.css and own_width(table.style)):
+            own = own_table_width(table)
+            if all(w is None for w in wanted) and not own:
                 return
             fixed = sum(w for w in wanted if w is not None)
             blank = [c for c, w in enumerate(wanted) if w is None]
+            if own and not blank and 0 < fixed < room:
+                # 段6bw: 全列の幅が指定されていて、表の幅に余りがあるときは、余りを各列の幅に比例して配る。
+                left = room - fixed
+                for column in range(len(wanted)):
+                    wanted[column] += left * wanted[column] // fixed
+                left = room - sum(wanted)
+                for column in range(left):
+                    wanted[column % len(wanted)] += 1
             share, extra = divmod(max(len(blank), room - fixed), len(blank)) if blank else (0, 0)
             for column in range(len(natural)):
                 if wanted[column] is not None:

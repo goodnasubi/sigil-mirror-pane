@@ -2446,15 +2446,36 @@ Tk を模擬に置き換えた状態でだけ通過を確認し、実際の Tk �
 - `display: table` / `inline-table` の収縮幅にキャプションの幅を数える。狭い表に長いキャプションを置いても 1 字ずつ折り返さない（`caption-side: top` / `bottom` のどちらも）。内容の幅よりキャプションが広いときは、表の幅がキャプションに合う（列は従来どおり内容の幅）。
 - `table-layout: fixed` の表自身の `width`:
   - `<table>` に `width`（`px`・`%`・`calc()` など既存の幅指定の対応範囲）が指定されているとき、その幅を使い、列要素・先頭行のセルの `width` がない列で等分する（列に幅の指定があれば、残りを指定のない列で等分する。従来と同じ）。`width` が `auto`・未指定のときは従来どおり、使える幅が基準で、幅の指定が 1 つもなければ `auto` と同じ。`table-layout: auto` では表の `width` で列を配分しない。
-  - 未対応: `min-width` / `max-width` との組み合わせによる配分、列幅の合計が表の幅に満たないときの余りの配分、`display: table`（CSS 表）の表自身の `width` による配分（従来どおり）。
+  - 未対応: `min-width` / `max-width` との組み合わせによる配分、列幅の合計が表の幅に満たないときの余りの配分、`display: table`（CSS 表）の表自身の `width` による配分（段6bw で限定的に対応）。
 - 行・行グループ・セルの `height`（`px`・`calc()` など確定する値）:
   - HTML の `<tr>`・`<thead>` 等・`<td>` と、CSS の `display: table-row` / 行グループ / `table-cell` の `height` で行の高さを決める。行の高さは、行・行グループ・セルの `height` と中身の高さのうち最も高いもの（中身が指定の高さを超えるときは切り捨てず、行を伸ばす）。`%` の `height` は従来どおり、基準の高さが決まらないため無視する。拡大率 100%・200% の両方で追従する。
   - `vertical-align`（`top` / `middle` / `bottom`）は、`height` を指定した行・セルでは、指定した高さではなく中身の高さで揃える（指定した高さの中で下・中央に寄る）。`height` を指定していないセルは従来どおり。
   - `visibility: collapse` で詰めた行の `height` は数えない。
-  - 未対応: `table` 自身の `height` による行への配分、`rowspan` を跨ぐ行の高さの按分、`height` 属性（`<td height="60">`）。
+  - 未対応: `table` 自身の `height` による行への配分、`rowspan` を跨ぐ行の高さの按分、`height` 属性（`<td height="60">`）（段6bw で限定的に対応）。
 - `@supports` と `@container style()`: 本段で新しく解釈する値はない。`height`・`width`・`table-layout` の既存の対応した書き方は真、未対応・不正な値は偽で、不正な値はその宣言だけを無視し後続の規則を壊さない。
 - 既存の表示（`colspan`・`rowspan`・キャプション・行グループの並べ替え・セル内 `vertical-align`・段6btの列要素・`border-collapse` / `border-spacing`・段6buの `empty-cells` / `caption-side` / `visibility: collapse`・`inline-table`・flex・grid）は、これらの指定を使わないページでは変わらない。上限（`MAX_TABLE_DEPTH = 8`・`MAX_SPAN = 1000`・`MAX_COLS = 64`・`MAX_GRID_ITEMS`・`MAX_GRID_TRACKS`・`MAX_FLEX_ITEMS`・`MAX_STICKY`・`MAX_LAYERS` など。全体 10 秒・転送 5 回・本文 64 KiB・配置 2 秒・メモリ 128 MiB）と信頼境界（HTTPS のみ・サブリソースなし・Cookie なし・JS 既定無効・WebMCP 読み取り専用）は変えていない。
 
 ### 実ページの確認（段6bv）
 
 この環境では実ページの取得をしていないため、固定の試験ページ（`test_stage6bv.py` 28 件）で確認しました。指摘 3 件の修正、キャプション幅（`display: table`・`inline-table`・上下・拡大率）、固定配置の表 `width`（`px`・`%`・`calc()`・列要素との併用・未指定）、行・行グループ・セルの `height`（HTML・CSS・`vertical-align`・`%`・拡大率・詰めた行）、不正値の無視、`@supports`・`@container style()` の真偽、既存の表の配置が変わらないこと、詰めた行・非表示の行が検索に出ないことを扱います。
+
+## 段6bw　表残り補完5（CSS表の `table-layout: fixed` 配分・列幅の余り・表の `height`・`height` 属性・段6bv の軽微所見）
+
+段6bv で残した表まわりの未対応を限定的に補います（`test_stage6bw.py`）。
+
+- 段6bv の軽微所見の確認:
+  - `height` を持つ行・セルの `vertical-align`（`top` / `middle` / `bottom`）は、中身の高さで揃える方針のまま、境界を次のように決めて試験で固定した。中身の高さは**文字の下端**で測る。画像（代替文字）・入れ子の表・`inline-block` も中の文字の下端で揃え、枠・余白は数えない。文字のない（空の）セルは揃える対象がなく、行の高さだけを保つ（空のセルでも、CSS の `height`・`height` 属性があれば行は伸びる）。中身が指定の高さを超えるときは、行が中身に合わせて伸び、切り詰めも負のずれも起きない。`%` の `height` は無視する。
+  - CSS 表の匿名セルが表の外側の祖先の枠（`height` など）を引き継ぐ不具合は、再現しなかった（祖先の枠は数えていない）。通常のセルと同じく表の外側の枠を除いて高さを判定する形にそろえ、試験で固定した。
+- `display: table`（CSS 表）自身の `width` による `table-layout: fixed` の配分を、HTML の `<table>` と同じ規則（`px`・`%`・`calc()`。列の指定がない列で等分）で行う。`width` が `auto`・未指定、`table-layout: auto` では従来どおり。
+- `table-layout: fixed` で、全ての列に幅が指定され、表自身の `width` が指定の合計より広いときは、余りを各列の幅に比例して配る（端数は左の列から 1 字ずつ）。表の `width` がないときと、合計が表の幅を超えるときは従来どおり。表の `min-width` / `max-width` は表の外側の箱の幅として従来どおり先に効き、その幅で配る。列・セルの `min-width` / `max-width` による配分は未対応。
+- 表自身の `height`（`px`・`calc()` など確定する値。HTML の `<table>`・CSS の `display: table`）が行の合計より大きいときは、余りを行の高さへ等しく配る（端数は最後の行）。行の中の文字は行の上端に置き、区切りの縦線は元の行の高さまで描く。`%`・`auto` や、行の合計より小さい値は従来どおり（行を切り詰めない）。
+- `rowspan` を跨ぐ行の高さの按分は、本段では行わない（従来どおり、跨ぐセルを含む最初の行が伸びる）。按分すると、これらの指定を使わない既存の表（段6n の `rowspan` の行位置）まで配置が変わるため見送った。
+- `height` 属性: `<td height="60">`・`<th height="60">`・`<tr height="60">`（`px` の数値だけ。`%`・負の値・不正な値は無視）。その行の高さの最低値になり、中身が超えるときは行を伸ばす。CSS の `height` があれば CSS が優先。`vertical-align` は他の `height` と同じく中身の高さで揃える。
+- 行内に収まらない長い `inline-table` の後ろの文字: 再現を確認した結果、単語の途中で折り返すのは表に限らない仕様だった（単語境界の折り返しは行わない。上の段6a の方針）。表の後ろの文字も通常の文字と同じ送りで折り返し、収縮幅が行いっぱいのときは次の行から始まる。挙動は変えず、試験で固定した。
+- 未対応: 列・セルの `min-width` / `max-width` による配分、`rowspan` を跨ぐ行の高さの按分（既存の行位置が変わるため。仕様変更として別に判断が必要）、`rowspan` を跨ぐセルの `vertical-align`、表の `height` を `%` で与えた場合の配分、表の `height` に border・padding があるときの内寸の計算（本段では未検証）。
+- `@supports` と `@container style()`: 本段で新しく解釈する値はない。対応した書き方は真、未対応・不正な値は偽で、不正な値はその宣言だけを無視し後続の規則を壊さない。
+- 既存の表示は、これらの指定（CSS 表の `width`・表の `height`・`height` 属性）を使わないページでは変わらない。上限（`MAX_TABLE_DEPTH = 8`・`MAX_SPAN = 1000`・`MAX_COLS = 64` など。全体 10 秒・転送 5 回・本文 64 KiB・配置 2 秒・メモリ 128 MiB）と信頼境界（HTTPS のみ・サブリソースなし・Cookie なし・JS 既定無効・WebMCP 読み取り専用）は変えていない。
+
+### 実図ページの確認（段6bw）
+
+この環境では実ページの取得をしていないため、固定の試験ページ（`test_stage6bw.py` 34 件）で確認しました。`vertical-align` の境界（文字・画像・入れ子の表・空・超過・`%`）、匿名セルの祖先枠、CSS 表の固定配置（`px`・`calc()`・`%`・拡大率・未指定）、列幅の余りと表の `min-width` / `max-width`、表の `height` の配分（HTML・CSS・拡大率）、`rowspan` の行高が従来どおりであること、`height` 属性（`td`・`th`・`tr`・不正値・CSS の優先・拡大率）、`inline-table` の後ろの折り返し、不正値の無視と `@supports`・`@container style()` の真偽、既存の表の配置を扱います。

@@ -117,10 +117,11 @@ class FixedWidthTests(unittest.TestCase):
         got = spots(f'<table style="table-layout:fixed;width:160px">{ROW}</table>', width=640, zoom=200)
         self.assertEqual(at(got, "b")[0], 128)
 
-    def test_css_table_is_not_affected(self):
+    def test_css_table_width_is_shared_since_6bw(self):
+        # 段6bw で display: table の width も HTML の <table> と同じ規則で配る（段6bv では対象外だった）。
         html = ('<div style="display:table;table-layout:fixed;width:160px"><div style="display:table-row">'
                 '<div style="display:table-cell">a</div><div style="display:table-cell">b</div></div></div>')
-        self.assertEqual(at(spots(html), "b")[0], 32)
+        self.assertEqual(at(spots(html), "b")[0], 96)
 
 
 class HeightTests(unittest.TestCase):
