@@ -4410,9 +4410,16 @@ class Document(PageParser):
             if tag in TABLE_TAGS and not self.open_table_part(tag):
                 return
             if tag == "colgroup" and not self.ignored and self.tables and not self.tables[-1].css \
-                    and not self.https and self.stack and self.stack[-1][0] == "colgroup":
-                # 終了タグを省略した直前の colgroup は、次の colgroup の開始で閉じる。
-                self.pop_element()
+                    and not self.https:
+                # 終了タグを省略した直前の colgroup は、中の未閉鎖の要素ごと、次の colgroup の開始で閉じる。
+                for index in range(len(self.stack) - 1, -1, -1):
+                    name = self.stack[index][0]
+                    if name == "colgroup":
+                        while len(self.stack) > index:
+                            self.pop_element()
+                        break
+                    if name in ("table", "caption") + CELLS:
+                        break
             if tag in BLOCKS:
                 while self.positions["rt"] or self.positions["rp"]:
                     self.pop_element()
@@ -7695,7 +7702,7 @@ class Document(PageParser):
                         else:
                             spanning.append((column, span, need))
                 for column in range(count):
-                    natural[column] = max(natural[column], self.column_chars(block, column))
+                    natural[column] = max(natural[column], self.column_chars(block, column, rows[0] if rows else ()))
                 for column, span, need in spanning:
                     have = sum(natural[column:column + span]) + (span - 1) * gap
                     natural[column + span - 1] += max(0, need - have)
@@ -7874,19 +7881,14 @@ class Document(PageParser):
         step = size * 5 // 4
         return max(1, round(table.spacing[0] * scale / size)), round(table.spacing[1] * scale / step) * step
 
-    def column_chars(self, table, index):
+    def column_chars(self, table, index, first=()):
         # 列要素の width（固定配置では先頭行のセルの width）を字数へ。割合は表の幅が定まる前なので 0 として扱う。
+        # first は table_grid が決めた見た目の先頭行の (セル, 列, span)。column_widths と同じ列位置で引く。
         spec = table.cols[index] if index < len(table.cols) else None
-        if spec is None and table.fixed and table.rows:
-            # 見た目の先頭行（thead・本体・tfoot の順）で、列の位置が index に一致する span 1 のセル。
-            first = min(table.rows, key=lambda row: {"thead": -1, "tfoot": 1}.get(row[0], 0))[2]
-            column = 0
-            for cell in first:
-                if column == index and cell.span == 1:
+        if spec is None and table.fixed:
+            for cell, column, span in first:
+                if column == index and span == 1:
                     spec = cell.width
-                    break
-                column += cell.span
-                if column > index:
                     break
         if spec is None:
             return 0

@@ -424,6 +424,23 @@ class FifthReviewFixTests(unittest.TestCase):
             self.assertGreater(at(got, "AFTER")[0], at(got, "b")[0])
 
 
+class SixthReviewFixTests(unittest.TestCase):
+    def test_fixed_first_row_overlarge_colspan_matches_clamped_grid(self):
+        def page(span):
+            return ('<table style="display:inline-table;table-layout:fixed"><tr><td colspan="%d">a</td>'
+                    '<td width="160">b</td></tr><tr><td>1</td><td>2</td></tr></table><span>AFTER</span>' % span)
+        self.assertEqual(spots(page(5), width=600), spots(page(2), width=600))
+
+    def test_unclosed_colgroup_with_open_child_still_closes(self):
+        closed = spots('<table style="visibility:hidden"><colgroup hidden width="100"><span></span></colgroup>'
+                       '<colgroup width="64"></colgroup><tr style="visibility:visible"><td>a</td><td>b</td>'
+                       '<td>c</td></tr></table>', width=600)
+        omitted = spots('<table style="visibility:hidden"><colgroup hidden width="100"><span>'
+                        '<colgroup width="64"><tr style="visibility:visible"><td>a</td><td>b</td>'
+                        '<td>c</td></tr></table>', width=600)
+        self.assertEqual(closed, omitted)
+
+
 class ExistingBehaviourTests(unittest.TestCase):
     def test_colspan_rowspan_caption_and_groups(self):
         html = ("<table><caption>cap</caption><tfoot><tr><td>f1</td><td>f2</td></tr></tfoot>"
