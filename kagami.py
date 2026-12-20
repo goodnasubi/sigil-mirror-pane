@@ -4786,7 +4786,9 @@ class Document(PageParser):
                         y = self.place_text(("summary", [], True, 0, block), x, width, y, cur_out, bold,
                                             band=lines)
                 else:
-                    y = self.place_text(block, x, width, y, cur_out, bold, containing, band=lines)
+                    counts = [abs_count, sticky_count]
+                    y = self.place_text(block, x, width, y, cur_out, bold, containing, band=lines, budget=counts)
+                    abs_count, sticky_count = counts
             if len(cur_out) == first_run:
                 if y == top:
                     # 空の表などは今回開いた枠と節間の隙間をまとめて戻す。
@@ -5978,7 +5980,7 @@ class Document(PageParser):
         content = max(1, pixels(lo_w, max_width, scale), target)
         return min(max_width, content + sides)
 
-    def place_inline_grid(self, ig, gx, max_width, gy, bold):
+    def place_inline_grid(self, ig, gx, max_width, gy, bold, budget=None):
         # 段6bk: 行内格子を独立した小領域として配置し、外寸 (gw, gh) と出力行を返す。
         frame = ig.frame
         scale = self.zoom // 100
@@ -5989,8 +5991,9 @@ class Document(PageParser):
         inner_w = max(1, gw - box.inset[1] - box.inset[3])
         inner_y = gy + box.inset[0]
         tmp_out = []
-        budget = [0, 0]
-        bottom = self.place_grid(frame, ig.blocks, ig.index, inner_x, inner_w, inner_y, tmp_out, bold, budget)
+        # 絶対配置・sticky の個数と abs_id は、呼び出し元の配置領域と共有する（上限の迂回と番号の重複を防ぐ）。
+        bottom = self.place_grid(frame, ig.blocks, ig.index, inner_x, inner_w, inner_y, tmp_out, bold,
+                                 budget if budget is not None else [0, 0])
         content_h = max(0, bottom - inner_y)
         definite, low_h, high_h = frame.heights
         if definite is not None:
@@ -6013,7 +6016,7 @@ class Document(PageParser):
         self.box_count += 1
         return tmp_out, gw, gh
 
-    def place_text(self, block, x, width, y, out, bold, containing=0, band=None):
+    def place_text(self, block, x, width, y, out, bold, containing=0, band=None, budget=None):
         tag, parts, label, indent, summary = block
         first_run = len(out)
         size = (24 if tag in HEADINGS else 16) * self.zoom // 100
@@ -6124,7 +6127,7 @@ class Document(PageParser):
                         self.anchors[identifier] = y
                 pending.clear()
                 gx = line_x + offset + used
-                tmp_out, gw, gh = self.place_inline_grid(ig, gx, line_width - offset, y, bold)
+                tmp_out, gw, gh = self.place_inline_grid(ig, gx, line_width - offset, y, bold, budget)
                 segments.append(("grid", used, tmp_out, gx, y, cell[4].align))
                 used += gw
                 seg_start = used

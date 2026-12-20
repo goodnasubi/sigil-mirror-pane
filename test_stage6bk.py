@@ -3,7 +3,7 @@
 import unittest
 
 from kagami import (
-    MAX_FLEX_ITEMS, MAX_GRID_ITEMS, MAX_GRID_TRACKS, MAX_STICKY,
+    MAX_ABSOLUTES, MAX_FLEX_ITEMS, MAX_GRID_ITEMS, MAX_GRID_TRACKS, MAX_STICKY,
     layout, supports_matches,
 )
 from viewer import document_text, find_matches
@@ -278,6 +278,41 @@ class QueryCascadeAndCompatTests(unittest.TestCase):
         self.assertEqual(len(xs), MAX_GRID_TRACKS)
         self.assertEqual(xs[:3], [0, 8, 16])
         self.assertEqual(len(got), 40)
+
+
+class InlineGridBudgetTests(unittest.TestCase):
+    """PR #148 のレビュー指摘 P2: 行内グリッドは絶対配置・sticky の予算を呼び出し元と共有する。"""
+
+    @staticmethod
+    def cells(count, style):
+        return ('<span style="display:inline-grid"><div style="%s">Z</div></span>' % style) * count
+
+    def test_absolute_limit_is_shared_across_inline_grids(self):
+        count = MAX_ABSOLUTES + 6
+        rows = render('<div style="position:relative">' + self.cells(count, "position:absolute;left:100px;top:0") + "</div>")
+        zs = [r for r in rows if r["text"] == "Z"]
+        self.assertEqual(len(zs), count)
+        placed = [r for r in zs if r["x"] >= 100]
+        self.assertEqual(len(placed), MAX_ABSOLUTES)
+
+    def test_absolute_limit_counts_outer_and_inner_together(self):
+        outer = 10
+        html = ('<div style="position:relative">'
+                + '<div style="position:absolute;left:100px;top:0">Z</div>' * outer
+                + self.cells(MAX_ABSOLUTES, "position:absolute;left:100px;top:0") + "</div>")
+        zs = [r for r in render(html) if r["text"] == "Z"]
+        self.assertEqual(len([r for r in zs if r["x"] >= 100]), MAX_ABSOLUTES)
+
+    def test_absolute_ids_are_unique_for_copy_order(self):
+        html = ('<div style="position:relative"><div style="position:absolute;left:100px;top:0">Z</div>'
+                + self.cells(3, "position:absolute;left:100px;top:0") + "</div>")
+        keys = [r["copy_line"][0] for r in render(html) if r["text"] == "Z" and "copy_line" in r]
+        self.assertEqual(len(keys), len(set(keys)))
+
+    def test_sticky_limit_is_shared_across_inline_grids(self):
+        rows = render(self.cells(MAX_STICKY + 6, "position:sticky;top:0"))
+        self.assertLessEqual(sum(1 for r in rows if r.get("sticky")), MAX_STICKY)
+        self.assertEqual(len([r for r in rows if r["text"] == "Z"]), MAX_STICKY + 6)
 
 
 if __name__ == "__main__":
