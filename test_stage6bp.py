@@ -71,6 +71,40 @@ class FlowRootTests(unittest.TestCase):
         self.assertEqual(len(list(find_matches(rows, "alpha"))), 1)
 
 
+class FlowRootOuterFloatTests(unittest.TestCase):
+    OUT = '<div style="float:left;width:50px;height:80px">F</div>'
+
+    def test_outer_float_is_not_absorbed(self):
+        # 外側の浮動要素は flow-root に内包されず、枠線の有無でも後続の配置は変わらない。
+        plain = spots(f'{self.OUT}<div>in</div><p>after</p>')
+        bare = spots(f'{self.OUT}<div style="display:flow-root">in</div><p>after</p>')
+        bordered = spots(f'{self.OUT}<div style="display:flow-root;border:1px solid #000">in</div><p>after</p>')
+        self.assertEqual(at(plain, "after")[0], 50)
+        self.assertEqual(at(bare, "after")[0], 50)
+        self.assertEqual(at(bordered, "after")[0], 50)
+        self.assertEqual(at(bare, "after")[1], at(plain, "after")[1])
+
+    def test_inner_clear_ignores_outer_float(self):
+        got = spots(f'{self.OUT}<div style="display:flow-root"><div style="clear:both">cl</div></div>')
+        self.assertEqual(at(got, "cl")[1], 0)
+
+    def test_inner_float_still_contained_with_outer_float(self):
+        inner = '<div style="float:left;width:30px;height:40px">I</div>'
+        got = spots(f'{self.OUT}<div style="display:flow-root">{inner}</div><p>after</p>')
+        self.assertEqual(at(got, "F"), (0, 0))
+        self.assertGreaterEqual(at(got, "after")[1], 0)
+        self.assertEqual(at(got, "after")[0], 50)
+
+
+class TableInlineBlockIgnoredTests(unittest.TestCase):
+    def test_table_with_inline_block_is_not_inline(self):
+        # <table> の display は inline-table 以外は従来どおり無視する。
+        for disp in ("inline-block", "inline flow-root"):
+            got = spots(f'<p>a</p><table style="display:{disp}"><tr><td>T</td></tr></table><p>b</p>')
+            self.assertGreater(at(got, "b")[1], at(got, "T")[1], disp)
+            self.assertEqual(at(got, "T")[0], at(got, "a")[0], disp)
+
+
 class DisplayTableTests(unittest.TestCase):
     def test_shrink_to_fit_block(self):
         # display:table の div は幅を中身に合わせて収縮し、margin:auto で中央に寄る。

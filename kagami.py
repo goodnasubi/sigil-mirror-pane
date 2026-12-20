@@ -3761,7 +3761,8 @@ class Stylesheet:
         is_inline_flex = (visible and tag not in ("html", "body") and tag not in TABLE_TAGS
                           and disp_val in ("inline-flex", "inline flex"))
         is_inline_block = (visible and tag not in ("html", "body") and (tag not in TABLE_TAGS or tag == "table")
-                           and (disp_val in ("inline-block", "inline flow-root", "inline-table", "inline table")))
+                           and (disp_val in ("inline-table", "inline table") if tag == "table"
+                                else disp_val in ("inline-block", "inline flow-root", "inline-table", "inline table")))
         is_inline_box = is_inline_grid or is_inline_flex or is_inline_block
         is_grid_child = parent.flexc == "grid" and tag not in ("html", "body") and tag not in TABLE_TAGS
         if tag in BLOCKS or tag in ("html", "body") or is_inline_box or is_grid_child:
@@ -5027,7 +5028,17 @@ class Document(PageParser):
                 y = min(bottoms)
 
         def cleared(y, side):
-            for floated, _, _, _, bottom in floats:
+            # 段6bp: 内側の clear は、直近の flow-root を開く前にあった（外側の）浮動要素を見ない。
+            outer = ()
+            for entry in reversed(active):
+                held = getattr(entry[1], "outer_floats", None)
+                if held is not None:
+                    outer = {id(f) for f in held}
+                    break
+            for entry in floats:
+                if id(entry) in outer:
+                    continue
+                floated, bottom = entry[0], entry[4]
                 if side in ("both", floated):
                     y = max(y, bottom)
             return y
@@ -5041,10 +5052,12 @@ class Document(PageParser):
                 if (isinstance(frame.flex, BlockBox) and frame.flex.kind == "flow-root"
                         and not (box.absolute or box.fixed)):
                     # 段6bp: 内側の浮動要素の下端まで高さに含め、外の流れには回り込ませない。
-                    inside = [f for f in floats if f[3] >= start]
+                    # 開いた時点で既にあった（外側の）浮動要素は対象にしない。
+                    outer_ids = {id(f) for f in getattr(box, "outer_floats", ())}
+                    inside = [f for f in floats if id(f) not in outer_ids]
                     if inside:
                         natural = max(natural, max(f[4] for f in inside) - start)
-                        floats[:] = [f for f in floats if f[3] < start]
+                        floats[:] = [f for f in floats if id(f) in outer_ids]
                 preferred, low, high = frame.heights
                 height = natural if preferred is None else round(preferred * scale)
                 if high is not None:
@@ -5336,6 +5349,8 @@ class Document(PageParser):
                             y = max([y] + [f[3] for f in floats])
                             y, lo, room = band(y, x, width, box.width)
                             x = lo if floating == "left" else lo + max(0, room - box.width)
+                        if isinstance(frame.flex, BlockBox) and frame.flex.kind == "flow-root":
+                            box.outer_floats = floats[:]
                         active.append((frame, box, x, y, box.width, len(cur_out)))
                         y += box.inset[0]
                         self.custom_heights += 1
