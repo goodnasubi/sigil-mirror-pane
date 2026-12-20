@@ -313,6 +313,15 @@ class ScopeAndCascadeTests(unittest.TestCase):
         self.assertEqual(at(rows, "Cell")[1], at(rows, "X")[1])
         self.assertGreater(at(rows, "Row2")[1], at(rows, "Cell")[1])
 
+        # 表のセル内の絶対配置要素が行の下にはみ出しても、表の外に罫線 │ を描かずコピーにも混ぜない。
+        overflow_rows = render(
+            '<table><tr><td><div style="position:relative">A'
+            '<div style="position:absolute;top:30px">B</div></div></td>'
+            '<td>C</td></tr></table><p>N</p>'
+        )
+        self.assertFalse(any(r["text"] == "│" and r["y"] >= 20 for r in overflow_rows))
+        self.assertEqual(document_text(overflow_rows), "A│C\nN\nB")
+
     def test_generated_block_absolute(self):
         html = (
             '<style>.b::before{content:"!";display:block;position:absolute;top:0;left:50px}</style>'
@@ -371,15 +380,30 @@ class LimitTests(unittest.TestCase):
     def test_absolute_limit(self):
         count = MAX_ABSOLUTES + 4
         page = "".join(f'<div style="position:absolute;top:0;left:{i * 2}px">{i % 10}</div>'
-                       for i in range(count)) + "<p>End</p>"
+                       for i in range(count)) + '<div style="position:absolute;top:30px;left:50px">Z</div><p>End</p>'
         rows = render(page)
-        # 上限 64 個までは絶対配置（y=0, copy_line あり）、超えた 4 個は通常フロー（copy_line なし）。
+        # 上限 64 個までは絶対配置（y=0, copy_line あり）、超えた分は通常フロー（copy_line なし、left/top によるずらしも無し）。
         self.assertEqual(["copy_line" in r for r in rows],
-                         [True] * MAX_ABSOLUTES + [False] * 4 + [False])
+                         [True] * MAX_ABSOLUTES + [False] * 5 + [False])
+        self.assertEqual(rows[MAX_ABSOLUTES]["x"], 0)
         self.assertEqual(rows[MAX_ABSOLUTES]["y"], 0)
+        self.assertNotIn("dy", rows[MAX_ABSOLUTES])
+        self.assertEqual(rows[MAX_ABSOLUTES + 1]["x"], 0)
         self.assertEqual(rows[MAX_ABSOLUTES + 1]["y"], 20)
+        z_row = rows[MAX_ABSOLUTES + 4]
+        self.assertEqual(z_row["text"], "Z")
+        self.assertEqual((z_row["x"], z_row["y"]), (0, 80))
+        self.assertNotIn("dy", z_row)
         self.assertEqual(rows[-1]["text"], "End")
-        self.assertEqual(rows[-1]["y"], 80)
+        self.assertEqual(rows[-1]["y"], 100)
+
+    def test_relative_only_does_not_consume_frame_depth(self):
+        inner = '<div style="border:2px solid red;padding:10px;background:yellow">X</div><p>Y</p>'
+        nested = '<div style="position:relative">' * 8 + inner + '</div>' * 8
+        rel_placed = place(nested)
+        self.assertEqual(at(rel_placed, "X"), (12, 12))
+        self.assertEqual(at(rel_placed, "Y"), (0, 44))
+        self.assertEqual(render(nested), render(inner))
 
     def test_time_within_limit(self):
         items = "".join(f'<div style="position:absolute;top:{i * 3}px;left:{i * 2}px">A{i}</div>'

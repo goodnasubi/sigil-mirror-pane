@@ -2760,7 +2760,13 @@ class Stylesheet:
                         floating = props["float"]
                     if props.get("clear") in ("left", "right", "both"):
                         clear = props["clear"]
-            if (edges or any(limits) or sized or floating or clear or offset or position) and len(boxes) < 8:
+            real_frame = bool(edges or any(limits) or sized or floating or clear or offset
+                              or position == "absolute")
+            real_count = sum(1 for f in boxes
+                             if f.edges is not EMPTY_EDGES or any(f.widths)
+                             or any(v is not None for v in f.heights)
+                             or f.float or f.clear or f.offset or f.position == "absolute")
+            if (real_frame and real_count < 8) or (position == "relative" and not real_frame and len(boxes) < 64):
                 clip = (sized or position == "absolute") and props.get("overflow") in ("hidden", "clip")
                 frame_bg = background if (sized or position == "absolute") else None
                 boxes += (Frame(edges or EMPTY_EDGES, limits, heights, clip, frame_bg,
@@ -3875,13 +3881,15 @@ class Document(PageParser):
                 elif not frame.clip:
                     height = max(height, natural)
                 y = start + height + box.inset[2]
+                has_bg = bool(frame.background
+                              and (frame.position != "absolute" or any(v is not None for v in frame.heights)))
                 if (first == len(cur_out) and y > top + box.margin[0] + box.margin[2]
-                        and (frame.background or box.lines) and any(v is not None for v in frame.heights)):
+                        and (has_bg or box.lines) and any(v is not None for v in frame.heights)):
                     cur_out.append(dict(tag="div", text="", x=x, y=top, size=unit, color="#000000"))
                 if (abs_row_ids and first < len(cur_out)
-                        and (frame.background or box.lines) and id(cur_out[first]) in abs_row_ids):
+                        and (has_bg or box.lines) and id(cur_out[first]) in abs_row_ids):
                     cur_out.insert(first, dict(tag="div", text="", x=x, y=top, size=unit, color="#000000"))
-                if frame.background and first < len(cur_out):
+                if has_bg and first < len(cur_out):
                     t, r, b, l = box.margin
                     cur_out[first].setdefault("fills", []).insert(
                         0, (x + l, top + t, x + width - r, y - b, frame.background))
@@ -3896,7 +3904,7 @@ class Document(PageParser):
                     resolved_bottom = self.resolve_absolutes(
                         box.pending_absolutes, pad_l, pad_t, pad_w, pad_h, scale, clip_y)
                     max_abs_bottom = max(max_abs_bottom, resolved_bottom)
-                if frame.offset and first < len(cur_out):
+                if frame.offset and frame.position != "absolute" and first < len(cur_out):
                     self.offset_rows(cur_out, first, frame.offset, box.containing)
                 if box.floating:
                     # 浮動要素は通常の流れを進めず、置く前の位置から後続を回り込ませる。
@@ -4437,9 +4445,10 @@ class Document(PageParser):
                         lines[run["copy_line"]] = (lines.get(run["copy_line"], True)
                                                    and run.get("clipped", False))
                 for key, clipped in lines.items():
-                    for edge in edges:
-                        out.append(dict(tag="table", text=SEPARATOR, x=edge, y=key[1],
-                                        size=size, color=color, copy_line=key, clipped=clipped))
+                    if y <= key[1] < bottom:
+                        for edge in edges:
+                            out.append(dict(tag="table", text=SEPARATOR, x=edge, y=key[1],
+                                            size=size, color=color, copy_line=key, clipped=clipped))
                 y = bottom
                 continue
             if heights != self.custom_heights:
