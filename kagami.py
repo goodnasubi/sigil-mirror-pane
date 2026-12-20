@@ -3742,6 +3742,48 @@ class Document(PageParser):
                     row["links"] = [indices.get(i) for i in row["links"]]
         return out
 
+    @staticmethod
+    def shift_sticky(row, dx, dy):
+        sticky = row.get("sticky")
+        if not sticky:
+            return
+        if isinstance(sticky, list):
+            if dy:
+                sticky[0] += dy
+        else:
+            if dy:
+                if "top" in sticky:
+                    sticky["top"][0] += dy
+                if "bottom" in sticky:
+                    sticky["bottom"][0] += dy
+            if dx:
+                if "left" in sticky:
+                    sticky["left"][0] += dx
+                if "right" in sticky:
+                    sticky["right"][0] += dx
+
+    def apply_stickies(self, stickies, cb_left, cb_top, cb_right, cb_bottom):
+        for srows, s_top, s_bot, s_left, s_right, (top_px, right_px, bottom_px, left_px) in stickies:
+            max_down = max(0, cb_bottom - s_bot)
+            max_up = max(0, s_top - cb_top)
+            max_right = max(0, cb_right - s_right)
+            max_left = max(0, s_left - cb_left)
+            if top_px is not None and right_px is None and bottom_px is None and left_px is None:
+                for r in srows:
+                    r["sticky"] = [s_top, top_px, max_down]
+            else:
+                spec = {}
+                if top_px is not None:
+                    spec["top"] = [s_top, top_px, max_down]
+                if bottom_px is not None:
+                    spec["bottom"] = [s_bot, self.viewport_height - bottom_px, max_up]
+                if left_px is not None:
+                    spec["left"] = [s_left, left_px, max_right]
+                if right_px is not None:
+                    spec["right"] = [s_right, self.viewport_width - right_px, max_left]
+                for r in srows:
+                    r["sticky"] = {k: v[:] for k, v in spec.items()}
+
     def resolve_absolutes(self, pending, cb_left, cb_top, cb_width, cb_height, scale, clip_bottom=None):
         limit = 16384 * scale
         max_bottom = cb_top
@@ -3779,11 +3821,11 @@ class Document(PageParser):
                                    self.resolve_absolutes(abox.pending_absolutes, pad_l, pad_t,
                                                           pad_w, pad_h, scale, child_clip))
             if abox.pending_stickies and not abox.fixed:
-                parent_bottom = final_h - abox.inset[2]
-                for srows, stop_y, sbot_y, top_px in abox.pending_stickies:
-                    max_shift = max(0, parent_bottom - sbot_y)
-                    for r in srows:
-                        r["sticky"] = [stop_y, top_px, max_shift]
+                cb_l = abox.inset[3]
+                cb_t = abox.inset[0]
+                cb_r = max(cb_l, awidth - abox.inset[1])
+                cb_b = max(cb_t, final_h - abox.inset[2])
+                self.apply_stickies(abox.pending_stickies, cb_l, cb_t, cb_r, cb_b)
             if arows:
                 if aframe.background and final_h > abox.margin[0] + abox.margin[2]:
                     mt, mr, mb, ml = abox.margin
@@ -3810,8 +3852,7 @@ class Document(PageParser):
                         continue
                     row["x"] += ax
                     row["y"] += ay
-                    if ay and "sticky" in row:
-                        row["sticky"][0] += ay
+                    self.shift_sticky(row, ax, ay)
                     if "fills" in row:
                         row["fills"] = [(l + ax, t + ay, r + ax, b + ay, c)
                                         for l, t, r, b, c in row["fills"]]
@@ -3979,17 +4020,25 @@ class Document(PageParser):
                         box.pending_absolutes, pad_l, pad_t, pad_w, pad_h, scale, clip_y)
                     max_abs_bottom = max(max_abs_bottom, resolved_bottom)
                 if box.pending_stickies:
-                    parent_bottom = start + height
-                    for srows, stop_y, sbot_y, top_px in box.pending_stickies:
-                        max_shift = max(0, parent_bottom - sbot_y)
-                        for r in srows:
-                            r["sticky"] = [stop_y, top_px, max_shift]
-                if box.sticky and frame.offset and frame.offset[0] is not None and first < len(cur_out):
+                    cb_l = x + box.inset[3]
+                    cb_t = start
+                    cb_r = max(cb_l, x + width - box.inset[1])
+                    cb_b = start + height
+                    self.apply_stickies(box.pending_stickies, cb_l, cb_t, cb_r, cb_b)
+                if box.sticky and frame.offset and first < len(cur_out):
                     limit = 16384 * scale
-                    top_px = max(-limit, min(limit, pixels(frame.offset[0], self.viewport_height, scale)))
+                    top_val, right_val, bottom_val, left_val = frame.offset
+                    top_px = (max(-limit, min(limit, pixels(top_val, self.viewport_height, scale)))
+                              if top_val is not None else None)
+                    right_px = (max(-limit, min(limit, pixels(right_val, self.viewport_width, scale)))
+                                if right_val is not None else None)
+                    bottom_px = (max(-limit, min(limit, pixels(bottom_val, self.viewport_height, scale)))
+                                 if bottom_val is not None else None)
+                    left_px = (max(-limit, min(limit, pixels(left_val, self.viewport_width, scale)))
+                               if left_val is not None else None)
                     srows = [r for r in cur_out[first:] if not r.get("fixed") and "sticky" not in r]
                     if srows:
-                        sentry = (srows, top, y, top_px)
+                        sentry = (srows, top, y, x, x + width, (top_px, right_px, bottom_px, left_px))
                         if active:
                             parent_box = active[-1][1]
                             if parent_box.pending_stickies is None:
@@ -4238,10 +4287,7 @@ class Document(PageParser):
             # 段6bd: 文書全体の高さ・スクロール範囲には絶対配置要素の下端を含める（固定配置は含めない）。
             y = max(y, max_abs_bottom)
         if root_stickies:
-            for srows, stop_y, sbot_y, top_px in root_stickies:
-                max_shift = max(0, y - sbot_y)
-                for r in srows:
-                    r["sticky"] = [stop_y, top_px, max_shift]
+            self.apply_stickies(root_stickies, left, initial_y, left + available, y)
         return y
 
     def offset_rows(self, out, first, offset, containing):
@@ -4274,8 +4320,7 @@ class Document(PageParser):
                 row["dy"] = row.get("dy", 0) + dy
                 if not row["dy"]:
                     del row["dy"]
-                if "sticky" in row:
-                    row["sticky"][0] += dy
+            self.shift_sticky(row, dx, dy)
             if "fills" in row:
                 row["fills"] = [(l + dx, t + dy, r + dx, b + dy, c) for l, t, r, b, c in row["fills"]]
             if "borders" in row:

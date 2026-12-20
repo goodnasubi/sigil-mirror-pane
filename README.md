@@ -1745,4 +1745,49 @@ Tk を模擬に置き換えた状態でだけ通過を確認し、実際の Tk �
 `test_tables`・`test_viewer` 計149件）の通過を確認した。全量試験は CI に任せる。
 
 
+## 段6bg　`position: sticky` の `bottom` / `left` / `right` 方向への拡張
+
+- 段6be で `top` のみ対応していた `position: sticky` を `bottom`・`left`・`right` の各方向へ拡張した。
+  - 対応方向と値型: `top`・`bottom`・`left`・`right` の全4方向に対応し、受け入れる値型は既存の `top` と
+    同一（`px`・`em`・`rem`・`%`・`cq*`・`calc()` / `min()` / `max()` / `clamp()`・`var()`・負の値・`auto`）。
+    `%` の基準は `top` / `bottom` が表示領域高さ（`viewport_height`）、`left` / `right` が表示領域幅
+    （`viewport_width`）とする。
+  - 通常フローと留まる範囲: 対象要素は通常フロー上の位置を基本とし、後続要素の配置・親ボックスの高さを
+    壊さない。粘着移動は直近の囲む枠のコンテンツ領域（上端・下端・左端・右端）の内側に収め、囲む枠が
+    ない場合は文書・表示領域の範囲（縦 `0`〜文書高さ、横 `0`〜表示領域幅）に収める。
+  - 複数方向の同時指定と対向方向の優先順位:
+    - 直交方向（例: `top` と `left`、`bottom` と `right`）は縦軸・横軸を独立して評価し破綻しない。
+    - 対向方向（`top` と `bottom`、`left` と `right`）の同時指定時は、要素寸法がインセット後の表示領域に
+      収まる場合は通過した側の端へ粘着し、収まらない過拘束時は **`top` を `bottom` より優先**、**`left` を
+      `right` より優先**する（`bottom` / `right` を先に適用し、`top` / `left` で上書きクランプ）。
+  - 包含ブロック・祖先との連携: `position: sticky` 要素内の `position: absolute` 子孫は粘着の縦横移動に
+    一緒に追従する。`position: relative` / `absolute` の祖先による移動も粘着の基準座標へ縦横とも反映する。
+  - 閲覧器（`viewer.py`）の追従: 初回描画時およびスクロール時に縦横の粘着シフトを Canvas 項目へ反映し、
+    リンクフォーカス枠・ドラッグ選択・検索ハイライトも粘着後の視覚座標へ追従する。
+- カスケード・詳細度・出現順序・インライン指定・`!important`・`var()`・`@media`・`@supports`・
+  `@container`（`style()` を含む）と一貫する。`top`・`bottom`・`left`・`right` は継承せず、不正値・未知値は
+  宣言だけを無視して後続の規則・要素を壊さない。`@supports` と `@container style()` の真偽判定は実装範囲と
+  一致する。
+- 非表示（`display:none` / `visibility:hidden` / `hidden`）の要素は表示・粘着対象にせず、検索・コピー・
+  見出し一覧・リンク一覧の対象の一致およびリンク既存動作を保つ。段6be までの配置・表・リストおよび段6bf の
+  行内要素の既存表示を壊さない。拡大率 100%・200% の両方で追従する。
+- 未対応範囲・上限・信頼境界:
+  - 閲覧器の Canvas は従来どおり縦スクロールのみ（横スクロールバー UI は未追加）。`flex` / `grid` 配置、
+    `@layer` / `@font-face` / `@keyframes` 等の他 at 規則、動的疑似クラス（`:hover` 等）、サブリソース取得、
+    Cookie、JS 実行範囲拡大、WebMCP 書き込みは引き続き未対応。
+  - 粘着要素の個数上限（配置領域ごとに最大64個、`MAX_STICKY = 64`）は全方向合算で維持する。全体10秒、
+    転送5回、本文64 KiB、配置2秒、メモリ128 MiB の上限と信頼境界は変えていない。
+
+### 実ページの確認（段6bg、agy）
+
+本実行環境（Ubuntu 24.04 / CPython 3.12）は外部通信が非公開（内部）IP 経由となる構成のため、
+`fetch.fetch("https://example.com/")` は信頼境界どおり「内部IPなど公開先以外への接続を遮断しました」で
+拒否され、実ページへの直接接続確認は実施できないことを確認した。`xvfb-run` 下で固定試験
+`test_stage6bg.py`（実 Tk の `ViewerCanvasStickyDirTests` を含む14件）および関連回帰試験
+（`test_stage6be.py` 20件・`test_stage6bf.py` 11件・`test_stage6bd.py` 26件・`test_stage6bc.py` 24件・
+`test_tables.py` 16件・`test_links.py` 4件、計115件）の通過を確認した（`test_viewer.py` の隔離・タイムアウト
+依存3件を除く11件も通過）。全量試験は CI に任せる。
+
+
+
 
