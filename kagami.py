@@ -3356,8 +3356,8 @@ class Stylesheet:
                     names = [name.strip() for name in prelude.split(",")]
                     if all(LAYER_NAME.fullmatch(name) for name in names):
                         for name in names:
-                            if (path := self.layer_path(layer, name)) is None:
-                                break
+                            # 上限を超える名前だけを飛ばし、後ろの名前の判定は続ける。
+                            self.layer_path(layer, name)
                     continue
                 if prelude and not LAYER_NAME.fullmatch(prelude):
                     continue

@@ -228,6 +228,16 @@ class LimitTests(unittest.TestCase):
         css = fill + f"@layer a{{}} @layer a.b{{p{{color:{GREEN}}}}}"
         self.assertEqual(color(css), GREEN)
 
+    def test_statement_skips_over_limit_name_and_continues(self):
+        fill = "".join(f"@layer l{i}{{}}" for i in range(kagami.MAX_LAYERS - 1))
+        css = (fill + f"@layer a.b, z; @layer y{{}} @layer z{{p{{color:{GREEN}}}}} @layer a{{p{{color:{BLUE}}}}}")
+        self.assertEqual(color(css), GREEN)
+
+    def test_statement_skips_too_deep_name_and_continues(self):
+        deep = ".".join("abcdefghi")
+        css = (f"@layer {deep}, z; @layer y{{}} @layer z{{p{{color:{GREEN}}}}} @layer y{{p{{color:{BLUE}}}}}")
+        self.assertEqual(color(css), BLUE)
+
     def test_other_limits_unchanged(self):
         self.assertEqual((kagami.MAX_GRID_ITEMS, kagami.MAX_GRID_TRACKS, kagami.MAX_FLEX_ITEMS, kagami.MAX_STICKY),
                          (64, 32, 64, 64))
