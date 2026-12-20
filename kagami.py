@@ -7957,9 +7957,6 @@ class Document(PageParser):
         for column, w in enumerate(natural):
             starts.append(starts[-1] + natural[column - 1] + gap if starts else 0)
         color = table.style.color
-        # 段6bw: rowspan のセルは、またがる最後の行までの高さに按分する（同じ行グループの中まで）。
-        groups = [group for _, group, _ in ordered]
-        spans = []
         row_tops = []
         table_top = y
         for index, cells in enumerate(rows):
@@ -7985,14 +7982,7 @@ class Document(PageParser):
                 if cell.attr_height:
                     # 段6bw: height 属性。中身が超えるときは伸ばし、切り詰めない。
                     cell_bottom = max(cell_bottom, y + round(cell.attr_height * scale))
-                last = index
-                if cell.rowspan > 1 and len(groups) == len(rows):
-                    while last < len(rows) - 1 and last - index < cell.rowspan - 1 and groups[last + 1] == groups[index]:
-                        last += 1
-                if last > index:
-                    spans.append((last, y, cell_bottom - y))
-                else:
-                    bottom = max(bottom, cell_bottom)
+                bottom = max(bottom, cell_bottom)
                 # セル上部の余白は描画位置に残し、先頭行のコピー位置を揃える。
                 if start < len(out) and before != self.box_count:
                     first_normal = next((r for r in out[start:] if not r.get("fixed")), None)
@@ -8008,11 +7998,7 @@ class Document(PageParser):
                     texts = [r for r in out[start:] if r.get("text") and not r.get("fixed")]
                     if texts:
                         content = min(content, max(r["y"] + r.get("dy", 0) + r["size"] * 5 // 4 for r in texts) - y)
-                if last == index:
-                    cell_info.append((cell, start, len(out), content))
-            for end, top, need in spans:
-                if end == index:
-                    bottom = max(bottom, top + need)
+                cell_info.append((cell, start, len(out), content))
             # 段6br: 表セル（td/th）の vertical-align（top / middle / bottom / baseline）。
             if any(c.valign is not None for c, _, _, _ in cell_info):
                 has_baseline = any(c.valign is not None and c.valign not in ("top", "middle", "bottom")
