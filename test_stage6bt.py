@@ -225,7 +225,7 @@ class SupportsTests(unittest.TestCase):
 
     def test_unsupported_forms_are_false(self):
         for decl in ("table-layout:weird", "border-collapse:inherit2", "border-spacing:-1px", "border-spacing:10%",
-                     "border-spacing:1px 2px 3px", "display:table-column-weird", "empty-cells:hide", "caption-side:bottom"):
+                     "border-spacing:1px 2px 3px", "display:table-column-weird", "empty-cells:weird", "caption-side:inline-start"):
             self.assertFalse(supports_matches(f"({decl})"), decl)
 
     def test_supports_blocks_apply_or_not(self):
