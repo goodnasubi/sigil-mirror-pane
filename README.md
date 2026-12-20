@@ -828,7 +828,7 @@ Tab で操作欄から本文にフォーカスを移すか、本文の余白を�
 
 - 値を問わず `hidden` 属性のある要素は既定で非表示にする。同じ要素に有効な
   `display` 指定があればそちらを優先する。`none` は子孫ごと配置せず、表の行やセルも詰める。
-  `block`、`inline` などは表示の判定だけに使い（`flex` は段6bhで配置する）、配置方式は変えない。
+  `block`、`inline` などは表示の判定だけに使い（`flex` は段6bh、`grid` は段6biで配置する）、配置方式は変えない。
 - `visibility:hidden` と `collapse` は行とセルの場所を保つ。親から継承し、
   子孫の `visibility:visible` で再表示できる。どちらのプロパティも段6sの優先順位を使う。
 - 非表示の文字は検索・本文コピー・見出しとリンクの一覧に含めない。非表示のリンクは
@@ -1289,7 +1289,7 @@ Tk の描画先などを置き換えて検索・コピー・一覧・移動と�
 
 - `@supports (color: red) { ... }` のように、対応する宣言を条件にして内側の規則を
   適用する。`display` の条件は `none`・`block`・`inline` に限る。配置に対応しない
-  `inline-flex`・`grid`、未対応のプロパティや値は偽になる（`flex` は段6bhで真）。カスタムプロパティと
+  `inline-flex`・`inline-grid`、未対応のプロパティや値は偽になる（`flex` は段6bh、`grid` は段6biで真）。カスタムプロパティと
   対応プロパティの値全体を指定する `var()` は構文を判定し、実際の値は要素ごとに展開する。
 - `selector(...)` は対応するセレクター1個を受け付ける。段6avで対応したもの以外の疑似要素、
   動的疑似クラス、`font-tech()`・`font-format()` は未対応。
@@ -1551,7 +1551,7 @@ Tk を模擬に置き換えた状態でだけ通過を確認し、実際の Tk �
   `auto` として扱う。`cqw` 等のコンテナ相対単位は上下左右とも祖先コンテナの寸法で解決する。ずらし量は表示幅の上限（16384px）で止める。背景・枠線・引用線も一緒にずらす。
   回り込みの範囲は浮動要素のずらす前の位置で決まる。
 - `position: absolute` / `fixed` / `sticky` はカスケードでは通常どおり競合するが、配置では
-  従来どおり無視して通常の流れに置く（ずらし量も適用しない）。grid 配置は未対応のまま（flex は段6bh）。
+  従来どおり無視して通常の流れに置く（ずらし量も適用しない）。`inline-grid` は未対応のまま（flex は段6bh、grid は段6bi）。
   `@supports` では `float`・`clear`・`top` 等の宣言と `position: static` / `relative` を真、
   `position: absolute` / `fixed` / `sticky` を偽とする。
 - 範囲の限定:
@@ -1679,7 +1679,7 @@ Tk を模擬に置き換えた状態でだけ通過を確認し、実際の Tk �
   - `position: fixed` / `sticky` 要素のパディングボックスを `position: absolute` 子孫の包含ブロックとし、
     スクロール時も一緒に追従する（段6bdの除外扱いを更新）。
   - `@supports` と `@container style()` で `position: fixed` / `sticky` と `z-index` を真とする。
-  - grid 配置は本段でも未対応で、従来どおり無視する（flex は段6bh）。
+  - `inline-grid` は本段でも未対応で、従来どおり無視する（flex は段6bh、grid は段6bi）。
 - 範囲の限定・個数上限:
   - 表の要素（`table`・行・セル等）、`html`・`body`、行内要素の `position: fixed` / `sticky` と
     `z-index` は無視し、既存の表・行内配置を壊さない（段6bdと一貫）。セル内のブロック要素の
@@ -1776,7 +1776,7 @@ Tk を模擬に置き換えた状態でだけ通過を確認し、実際の Tk �
 - 範囲の限定・個数上限: 粘着配置は方向をまたいで配置領域ごとに最大64個（`MAX_STICKY = 64`、
   `top`/`bottom`/`left`/`right` で共有）で、超えた分は通常の流れで置く。非表示（`display:none` /
   `visibility:hidden` / `hidden`）の要素は対象にせず、検索・コピー・見出し一覧・リンク一覧の対象の
-  一致を保つ。flex / grid 配置、`@layer` などの at 規則、JS/Wasm 有効化、サブリソース取得、Cookie は
+  一致を保つ。`inline-grid`、`@layer` などの at 規則、JS/Wasm 有効化、サブリソース取得、Cookie は
   本段でも対象外で、上限（全体10秒、転送5回、本文64 KiB、配置2秒、メモリ128 MiB）と信頼境界は変えていない。
 
 ### 実ページの確認（段6bg）
@@ -1793,7 +1793,7 @@ Tk を模擬に置き換えた状態でだけ通過を確認し、実際の Tk �
 
 - `display: flex`（`block flex` を含む）のブロック要素を flex コンテナとして配置する。直接の子要素が
   アイテムになる。直接の文字・インライン要素の並びは1つの匿名アイテムにまとめる（インライン子は分割しない）。
-  `html`・`body` の flex 指定は従来どおり無視する。`display: inline-flex` と `grid` は未対応で、
+  `html`・`body` の flex 指定は従来どおり無視する。`display: inline-flex` と `inline-grid` は未対応で（`grid` は段6bi）、
   従来どおり通常の流れで置く。
 - 対応するプロパティと値（コンテナ）:
   - `flex-direction`: `row`・`row-reverse`・`column`・`column-reverse`（`row-reverse` は x を左右反転、
@@ -1832,7 +1832,7 @@ Tk を模擬に置き換えた状態でだけ通過を確認し、実際の Tk �
 - 検索・コピー・見出し一覧・リンク一覧: コピー・検索の行は見えている順（上から、同じ高さなら左から）。
   アイテムごとに別の行として扱い、リンクの位置・フォーカス枠・選択は配置後の位置に合わせる。
   内容の集合は通常ページと一致する。拡大率100%・200%で寸法と間隔が比例する。
-- `@supports`・`@container style()`: `display: flex` と上記のプロパティ・値は真、`inline-flex`・`grid`・
+- `@supports`・`@container style()`: `display: flex` と上記のプロパティ・値は真、`inline-flex`・`inline-grid`・
   `wrap-reverse` など未対応の値と未知のプロパティは偽（`style()` は不明扱いで一致しない）。
   カスケード・詳細度・`!important`・`var()`・`@media` との関係は他のプロパティと同じ。不正な値は
   その宣言だけを無視し、後続の規則は壊さない。`@container style()` では `gap`・`flex` の短縮形を
@@ -1840,7 +1840,7 @@ Tk を模擬に置き換えた状態でだけ通過を確認し、実際の Tk �
 - 範囲の限定・上限: 1つのコンテナで配置するアイテムは最大64個（`MAX_FLEX_ITEMS = 64`）で、超えた分は
   flex 行の後ろに縦に並べる（計算量はアイテム数に比例し、配置の予算内に収める）。粘着配置・絶対配置の
   個数上限（`MAX_STICKY = 64` など）はコンテナ内のアイテム全体で共有する。入れ子は既存の枠の深さ
-  上限（8）の範囲。`grid`・`inline-flex`・`wrap-reverse`・`align-content`・`@layer`・動的疑似クラス・
+  上限（8）の範囲。`inline-grid`・`inline-flex`・`wrap-reverse`・`align-content`・`@layer`・動的疑似クラス・
   JS/Wasm 有効化・サブリソース取得・Cookie は対象外で、上限（全体10秒、転送5回、本文64 KiB、配置2秒、
   メモリ128 MiB）と信頼境界は変えていない。
 
@@ -1854,3 +1854,70 @@ Tk を模擬に置き換えた状態でだけ通過を確認し、実際の Tk �
 この環境の Tk は文字を1文字ずつ別の Canvas 項目で描くため、変更前の main でも通らない
 `test_stage6be.ViewerCanvasTests.test_fixed_and_sticky_scroll_tab_history_resize_zoom` が1件失敗する
 （変更前後で同じ失敗）。全量試験を変更前後で比べると、失敗の差は上記の更新した3件だけだった。全量試験は CI に任せる。
+
+## 段6bi　`display: grid` の限定範囲に対応
+
+- `display: grid`（`block grid` を含む）のブロック要素を grid コンテナとして格子に置く。直接の子が grid
+  アイテムになる。直接の文字・インライン要素の並びは1つの匿名アイテムにまとめる（段6bhの flex と同じ）。
+  `html`・`body` の grid 指定は従来どおり無視する。`display: inline-grid` は未対応で、従来どおり通常の流れに置く
+  （`@supports (display: inline-grid)` も偽）。
+- 対応するプロパティと値（コンテナ）:
+  - `grid-template-columns` / `grid-template-rows`: `none`、または空白区切りのトラック。トラックは長さ（`px`・`em`・
+    `rem`、単位なしの `0`）・`%`・`fr`・`auto`、および `repeat(<回数>, <トラック>+)`（回数は整数。入れ子の `repeat`・
+    `auto-fill`・`auto-fit`・`minmax()`・`fit-content()`・`calc()`・`[行名]`・`min-content`/`max-content` は未対応で、
+    これらを含む宣言は丸ごと無視する）。列・行のトラックは合計 `MAX_GRID_TRACKS = 32` まで。超える宣言と負の値は無視する。
+    指定のない列は 1 列（`auto`）、指定のない行は `auto`（暗黙の行）。暗黙の列は作らない。
+  - `gap` / `row-gap` / `column-gap`: 段6bhと共通（長さ・`%`・`normal`、`gap` は1〜2語の短縮形、負の値は無視）。
+  - `justify-items`（横）/ `align-items`（縦）: `stretch`・`normal`・`start`・`flex-start`・`self-start`・`left`・
+    `end`・`flex-end`・`self-end`・`right`・`center`（`baseline` は `start` に近似）。既定は `stretch`。
+- 対応するプロパティと値（アイテム）:
+  - `justify-self` / `align-self`（`auto` はコンテナの `justify-items` / `align-items` に従う）、`order`（整数、
+    同順位は元の順に自動配置する）。
+  - `grid-column` / `grid-row`: `auto`、行番号、`span <数>`、`<行番号> / <行番号>`、`<行番号> / span <数>`
+    （行番号は 1 〜 65 の正の整数）。負の行番号・行名・`span` が先頭の2値形・`grid-column-start` などの個別指定・
+    `grid-area`・`grid-template-areas`・`grid-auto-flow`・`grid-auto-columns` / `grid-auto-rows`・`justify-content` /
+    `align-content` は未対応で、宣言を無視する（`@supports` も偽。詰め込みは行方向に固定）。
+- 自動配置は行方向に詰める（行優先・sparse）。まず行・列とも明示されたアイテム、次に行だけ明示されたアイテム
+  （その行の最初の空き）、最後に残りを順に置く。列を明示したアイテムは、現在位置より左なら次の行へ送る。
+  `span` はコンテナの列数に収まるよう丸め、明示した開始列が列数を超えるときは最後の列に収める（暗黙の列は作らない）。
+- 列の幅: `px`・`em`・`rem`・`%`（コンテナ幅の割合）は固定、`auto` はその列の1列分アイテムの自然幅の最大、`fr` は
+  残りを比で分ける（アイテムの最小内容幅を下回らない。下回る列は固定して残りを再配分）。`fr` がなく空きがあるとき、
+  `auto` の列は空きを等分して広がり、溢れるときは最小内容幅まで縮める。`span` するアイテムは列の幅の決定に使わない。
+  固定幅の合計がコンテナ幅を超えても溢れたまま置く。
+- 行の高さ: 行はアイテムの中身の高さで決め、`px` はその高さに固定する。`%` と `fr` の行は、コンテナの `height` が確定して
+  いるときだけ `height` の割合・余りの配分に使い、確定していないときは `auto`（中身の高さ）として扱う。`height` が確定していて
+  余りがあるとき、`fr` の行があれば比で、なければ `auto` の行へ等分して配る。複数行に `span` するアイテムの高さは、
+  最後の行が不足分を受け持つ。
+- アイテム内の位置揃え: 横は `justify`（`stretch` は `width` が `auto` のアイテムだけがセルの幅になり、それ以外は
+  自然幅または `width`）、縦は `align`。`center`・`end` は描画だけを縦にずらし（コピー・検索の行は変えない）、
+  `stretch` は `height` が `auto` のアイテムの背景・罫線をセルの高さまで伸ばす。
+- 配置の扱い（段6bhの flex と同じ）: 浮動（`float`）と `clear` はアイテムでは無視する。`position: absolute` / `fixed`
+  の子はアイテムにせず、コンテナの内容領域を基準に従来どおり置く。`relative` / `sticky` はアイテム内で効く。
+  `display:none`・`hidden` のアイテムは配置せず、`visibility:hidden` は場所だけ残す。コピー・検索の行は見えている順
+  （上から、同じ高さなら左から）で、アイテムごとに別の行として扱い、内容の集合は通常ページと一致する。
+  リンクの位置・フォーカス枠・選択は配置後の位置に合わせる。flex と grid は互いに入れ子にできる。
+  拡大率100%・200%で寸法と間隔が比例する。
+- `@supports`・`@container style()`: `display: grid`、上記のプロパティと値は真、`inline-grid` と未対応の
+  プロパティ・値は偽（`style()` は不明扱いで一致しない）。カスケード・詳細度・`!important`・`var()`・`@media` との関係は
+  他のプロパティと同じで、`grid-*` は継承しない。不正な値はその宣言だけを無視し、後続の規則は壊さない。
+  `@container style()` では省略時を既定値（`grid-template-*: none`・`justify-items: stretch`・`grid-column`/`grid-row: auto` など）
+  として比較する。
+- 範囲の限定・上限: 1つのコンテナで格子に置くアイテムは最大 64 個（`MAX_GRID_ITEMS = 64`）で、超えた分は格子の後ろに
+  縦に積む。トラックは最大 32 本。計算量は（アイテム数 × 行数）程度に収まり、配置の予算（2秒）の範囲に入る。
+  粘着配置・絶対配置の個数上限（`MAX_STICKY = 64` など）はコンテナ内のアイテム全体で共有する。入れ子は既存の枠の
+  深さ上限（8）の範囲。`inline-grid`・サブグリッド・`grid-template-areas`・`@layer`・動的疑似クラス・JS/Wasm 有効化・
+  サブリソース取得・Cookie は対象外で、上限（全体10秒、転送5回、本文64 KiB、配置2秒、メモリ128 MiB）と信頼境界は
+  変えていない。
+
+### 実ページの確認（段6bi）
+
+この実装環境（クラウド実装セッション）は外部への直接接続ができないため、`fetch.fetch` による実ページの
+取得は行っていない。固定の試験ページ（`test_stage6bi.py` 33件）で、トラック（長さ・`%`・`fr`・`auto`・`repeat()`）・
+`gap`・自動配置と明示配置（行・列・`span`・`order`）・`justify`/`align` の各値・カスケードと `@supports`/
+`@container style()` の真偽・既存の配置（flex・float・`position`）との共存・非表示とリンク・拡大率100%・200%・
+アイテム数の上限を確認した。従来「grid は無視」と確かめていた `test_stage6at`・`test_stage6bb`・`test_stage6be`・
+`test_stage6bh` の期待値は本段に合わせて `inline-grid` へ更新した。関連試験（`test_stage6t`・`test_stage6bc`・
+`test_stage6bd`・`test_stage6bf`・`test_stage6bg`・`test_stage6bh`・`test_viewer`）も実行した。
+この環境の Tk は文字を1文字ずつ別の Canvas 項目で描くため、変更前の main でも通らない
+`test_stage6be.ViewerCanvasTests.test_fixed_and_sticky_scroll_tab_history_resize_zoom` が1件失敗する
+（変更前後で同じ失敗）。全量試験は CI に任せる。
