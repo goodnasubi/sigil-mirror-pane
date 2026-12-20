@@ -253,6 +253,77 @@ class SupportsTests(unittest.TestCase):
         self.assertEqual(xs(got), [0, 64, 128])
 
 
+class ReviewFixTests(unittest.TestCase):
+    def test_large_spacing_keeps_columns_on_screen(self):
+        for spacing in ("200px", "5000px", "4096px 4096px"):
+            got = spots(f'<table style="border-spacing:{spacing}"><tr><td>hello world</td><td>foo bar</td><td>baz</td></tr></table>')
+            self.assertTrue(got)
+            self.assertTrue(all(0 <= x < 320 for _, x, _ in got), spacing)
+            self.assertTrue(all(y >= 0 for _, _, y in got), spacing)
+        got = spots('<table style="border-spacing:5000px"><tr><td>a</td><td>b</td></tr></table>')
+        self.assertLess(at(got, "b")[0], 320)
+
+    def test_empty_table_with_spacing_does_not_rewind(self):
+        got = spots('<p>before</p><table style="border-spacing:32px"><caption>cap</caption></table><p>after</p>')
+        self.assertEqual([at(got, t)[1] for t in ("before", "cap", "after")], [0, 20, 40])
+        got = spots('<div style="border-spacing:32px"><p>x</p><div style="display:table-column;width:80px">y</div><p>z</p></div>')
+        self.assertEqual([at(got, t)[1] for t in ("x", "z")], [0, 20])
+
+    def test_table_column_group_content_is_hidden(self):
+        html = ('<div style="display:table"><div style="display:table-column-group">hidden_cg</div>'
+                '<div style="display:table-row"><div style="display:table-cell">a</div></div></div>')
+        self.assertEqual([t for t, _, _ in spots(html)], ["a"])
+        got = spots('<p>x</p><div style="display:table-column-group">hidden_out</div><p>z</p>')
+        self.assertEqual([t for t, _, _ in got], ["x", "z"])
+        html = ('<div style="display:table"><div style="display:table-column-group">'
+                '<div style="display:table-column;width:80px"></div><div>leak</div></div>'
+                '<div style="display:table-row"><div style="display:table-cell">a</div>'
+                '<div style="display:table-cell">b</div></div></div>')
+        got = spots(html)
+        self.assertNotIn("leak", [t for t, _, _ in got])
+        self.assertEqual(at(got, "b")[0], 96)
+        css = '.cg::before{content:"GEN"} .cg::after{content:"END"}'
+        got = spots(f'<style>{css}</style><div style="display:table"><div class="cg" style="display:table-column-group"></div>'
+                    '<div style="display:table-row"><div style="display:table-cell">a</div></div></div>')
+        self.assertEqual([t for t, _, _ in got], ["a"])
+
+    def test_container_style_query_defaults_and_inheritance(self):
+        def colored(css, body):
+            rows = layout(f"<style>{css}</style>{body}".encode(), 320, 100)
+            return [r["color"] for r in rows if r["text"]][0]
+
+        base = ".c{container-type:inline-size}"
+        for query in ("table-layout:auto", "border-collapse:separate", "border-spacing:0"):
+            css = f"{base} @container style({query}){{p{{color:#ff0000}}}}"
+            self.assertEqual(colored(css, "<div class='c'><p>t</p></div>"), "#ff0000", query)
+        for query in ("table-layout:fixed", "border-collapse:collapse", "border-spacing:8px"):
+            css = f"{base} @container style({query}){{p{{color:#ff0000}}}}"
+            self.assertEqual(colored(css, "<div class='c'><p>t</p></div>"), "#000000", query)
+        parent = "<div style='border-collapse:collapse;border-spacing:32px'><div class='c'><p>t</p></div></div>"
+        for query in ("border-collapse:collapse", "border-spacing:32px", "border-spacing:32px 32px"):
+            css = f"{base} @container style({query}){{p{{color:#ff0000}}}}"
+            self.assertEqual(colored(css, parent), "#ff0000", query)
+        css = f"{base} @container style(table-layout:fixed){{p{{color:#ff0000}}}}"
+        self.assertEqual(colored(css, "<div class='c' style='table-layout:fixed'><p>t</p></div>"), "#ff0000")
+
+    def test_css_table_cell_width_in_fixed_layout(self):
+        html = ('<div style="display:table;table-layout:fixed"><div style="display:table-row">'
+                '<div style="display:table-cell;width:64px">a</div><div style="display:table-cell">b</div>'
+                '<div style="display:table-cell">c</div></div></div>')
+        got = spots(html)
+        self.assertEqual([at(got, t)[0] for t in "abc"], [0, 80, 112])
+        got = spots(html.replace("table-layout:fixed", "table-layout:auto"))
+        self.assertEqual([at(got, t)[0] for t in "abc"], [0, 32, 64])
+
+    def test_hidden_colgroup_children_are_ignored(self):
+        got = spots('<table><colgroup style="display:none"><col width="100"></colgroup><tr><td>a</td><td>b</td></tr></table>')
+        self.assertEqual(at(got, "b")[0], 32)
+        got = spots('<table><colgroup hidden><col width="100"></colgroup><tr><td>a</td><td>b</td></tr></table>')
+        self.assertEqual(at(got, "b")[0], 32)
+        got = spots('<table><colgroup><col width="100"></colgroup><tr><td>a</td><td>b</td></tr></table>')
+        self.assertEqual(at(got, "b")[0], 112)
+
+
 class ExistingBehaviourTests(unittest.TestCase):
     def test_colspan_rowspan_caption_and_groups(self):
         html = ("<table><caption>cap</caption><tfoot><tr><td>f1</td><td>f2</td></tr></tfoot>"

@@ -2394,11 +2394,11 @@ Tk を模擬に置き換えた状態でだけ通過を確認し、実際の Tk �
   - `<col>` の `width`（CSS の `width` が優先。属性は `100`（px）と `30%`）と `span`、`<colgroup>` の `span` と `width`（子の `<col>` があれば、子だけが列の指定になる）。長さは `px`・`em`・`rem`・`%`・`calc()`。不正な値（負・不正な文字列など）は幅の指定なしとして扱い、他の列を壊さない。
   - 既定（`table-layout: auto`）では、列要素の幅は列の最小幅（内容がそれより広ければ内容が優先）。割合は表の使える幅に対する比。表より多い列要素は無視。`display: none` の `<col>` は数えない。
 - `display: table-column` / `table-column-group`:
-  - `div`・`span` 等に指定すると、段6bs の CSS 表（`display: table` 等）の列・列グループとして、`<col>` / `<colgroup>` と同じ列幅の指定になる（グループは、子の列が無ければ 1 列分）。内容は表示しない（表の外に置いても表示しない）。
+  - `div`・`span` 等に指定すると、段6bs の CSS 表（`display: table` 等）の列・列グループとして、`<col>` / `<colgroup>` と同じ列幅の指定になる（グループは、子の列が無ければ 1 列分）。内容（テキスト・列以外の子要素・`::before` / `::after`）は表示しない（表の外に置いても表示しない）。`display: none` の列グループ内の列は数えない。
 - `table-layout`: `auto`（既定）と `fixed`。
   - `fixed` では、列要素の幅、なければ先頭行のセルの `width`（CSS または `width` 属性。`colspan` 付きのセルは対象外）から列幅を決め、指定のない列は残りの幅を等しく分ける（内容の広さで決めない）。指定が 1 つもなければ `auto` と同じ。合計が表の幅を超えるときは既存の縮小規則に従う。`auto` ではセルの `width` は使わない。
 - `border-collapse` / `border-spacing`:
-  - `border-spacing` は 1 値（縦横共通）または 2 値（横 縦）で、`px`・`em`・`rem` の非負の長さ。横は列の間隔（字数。最小 1 字）、縦は行の間の高さ（行の高さ単位に丸める）に反映する。`border-collapse` と `border-spacing` は継承する。
+  - `border-spacing` は 1 値（縦横共通）または 2 値（横 縦）で、`px`・`em`・`rem` の非負の長さ（4096px で打ち切る）。横は列の間隔（字数。最小 1 字。各列に最低 1 字は残るよう、列が多いときは間隔を縮める）、縦は行の間の高さ（行の高さ単位に丸める。行のない表では効かない）に反映する。`border-collapse` と `border-spacing` は継承する。
   - `border-collapse: collapse` のときは `border-spacing` を無効にする（隣り合うセルの罫線の重ね合わせ描画は行わない）。`separate`（既定）では `border-spacing` を使う。
   - 不正な値（負・`%`・3 値以上・単位なしの 0 以外・未対応の単位）はその宣言だけを無視する。
 - 上限（本段で追加）: 列要素による列の指定は表ごとに 64 列まで（`MAX_COLS`。超える分は無視）。既存の上限（`MAX_TABLE_DEPTH = 8`・`MAX_SPAN = 1000`・`MAX_GRID_ITEMS`・`MAX_GRID_TRACKS`・`MAX_FLEX_ITEMS`・`MAX_STICKY`・`MAX_LAYERS` など）と、全体 10 秒・転送 5 回・本文 64 KiB・配置 2 秒・メモリ 128 MiB は変えていません。
@@ -2408,4 +2408,4 @@ Tk を模擬に置き換えた状態でだけ通過を確認し、実際の Tk �
 
 ### 実ページの確認（段6bt）
 
-この環境では実ページの取得をしていないため、固定の試験ページ（`test_stage6bt.py` 52 件）で確認しました。`<col>`・`<colgroup>`・CSS の列、`table-layout`、`border-spacing` / `border-collapse`、不正値の無視、`@supports`・`@container style()` の真偽、`var()`・`@layer`・`!important`、拡大率 100%・200%、既存の表（`colspan`・`rowspan`・キャプション・行グループ・セル内 `vertical-align`・入れ子・flex・`inline-table`）、非表示の表が検索とリンクに出ないことを扱います。従来、未対応の代表値として `table-column` / `table-column-group` を使っていた既存の試験（6at・6ax・6be・6bh・6bi・6bj・6bk・6bm・6bo・6bp・6bs）は、`ruby-base-container` / `ruby-text-container` へ差し替えました。
+この環境では実ページの取得をしていないため、固定の試験ページ（`test_stage6bt.py` 58 件）で確認しました。`<col>`・`<colgroup>`・CSS の列、`table-layout`、`border-spacing` / `border-collapse`、不正値の無視、`@supports`・`@container style()` の真偽、`var()`・`@layer`・`!important`、拡大率 100%・200%、既存の表（`colspan`・`rowspan`・キャプション・行グループ・セル内 `vertical-align`・入れ子・flex・`inline-table`）、非表示の表が検索とリンクに出ないことを扱います。従来、未対応の代表値として `table-column` / `table-column-group` を使っていた既存の試験（6at・6ax・6be・6bh・6bi・6bj・6bk・6bm・6bo・6bp・6bs）は、`ruby-base-container` / `ruby-text-container` へ差し替えました。

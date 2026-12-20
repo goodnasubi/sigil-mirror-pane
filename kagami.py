@@ -2258,7 +2258,7 @@ def parse_value(name, value):
             if number < 0 or not math.isfinite(number):
                 sizes = None
                 break
-            sizes.append(min(1638400, number * (16 if match[2] in ("em", "rem") else 1)))
+            sizes.append(min(4096.0, number * (16 if match[2] in ("em", "rem") else 1)))
         if sizes:
             result[name] = (sizes[0], sizes[-1])
     elif name == "text-decoration":
@@ -3085,6 +3085,12 @@ def container_prop_value(key, tag, props, style, attributes):
         return props.get(key, "static")
     if key in FLEX_DEFAULTS:
         return props.get(key, FLEX_DEFAULTS[key])
+    if key == "table-layout":
+        return props.get("table-layout", "auto")
+    if key == "border-collapse":
+        return style.bcoll or "separate"
+    if key == "border-spacing":
+        return style.bspace or (0.0, 0.0)
     if key == "container-type":
         return props.get("container-type", "normal")
     if key == "container-name":
@@ -4482,7 +4488,10 @@ class Document(PageParser):
                               and isinstance(style.boxes[-1].flex, (GridBox, FlexBox, BlockBox))
                               and style.boxes[-1].flex.inline
                               and len(style.boxes) > len(parent.boxes))
-            role = style.table_role if (style.displayed and not is_inline_grid) else None
+            in_colgroup = (self.css_parts and self.css_parts[-1][1] == "colgroup"
+                           and self.css_parts[-1][0] == len(self.stack) - 2)
+            role = style.table_role if ((style.displayed or (in_colgroup and style.table_role == "col"))
+                                        and not is_inline_grid) else None
             css_active = False
             if role is None:
                 if self.css_tables and len(self.containers) == self.css_tables[-1].container_depth:
@@ -4529,6 +4538,7 @@ class Document(PageParser):
                             table.rows.append((table.group, table.group_id, table.current_row))
                             ct.implicit_row = True
                         cell = Cell(False, 1, 1, style.visible, style.valign)
+                        cell.width = style.cwid
                         table.current_row.append(cell)
                         drop = ct.base_boxes_len if len(self.stack) - 1 == ct.parent_depth else 0
                         trimmed = style._replace(valign=None, boxes=style.boxes[drop:],
@@ -4547,7 +4557,8 @@ class Document(PageParser):
                         add_columns(table, style.cwid, 1)
                         self.css_parts.append((len(self.stack) - 1, "col", ct, False))
                     elif role == "colgroup":
-                        trimmed = style._replace(boxes=(), container=0)
+                        # 内容は表示しない。子の table-column だけは列の指定として拾う（下の role の判定）。
+                        trimmed = style._replace(displayed=False, boxes=(), container=0)
                         self.stack[-1] = (tag, trimmed, pre)
                         style = trimmed
                         self.colgroups.append([table, 1, style.cwid, False])
@@ -4767,7 +4778,7 @@ class Document(PageParser):
 
     def add_col(self, props, attributes):
         # 段6bt: <col>（span 列）。CSS の width を優先し、なければ width 属性（px・%）。非表示の列は幅を数えない。
-        if props.get("display") == "none":
+        if props.get("display") == "none" or not self.stack[-1][1].displayed:
             return
         spec = props.get("width")
         if spec is None:
@@ -7705,6 +7716,9 @@ class Document(PageParser):
         rows, count = grid
         scale = self.zoom // 100
         gap, row_gap = self.table_gaps(table)
+        if count > 1:
+            # 間隔が大きくても、各列に最低 1 字は残す。
+            gap = max(1, min(gap, (available - count) // (count - 1)))
         natural = [1] * count
         spanning = []
         for cells in rows:
@@ -7827,7 +7841,7 @@ class Document(PageParser):
                     out.append(dict(tag="table", text=SEPARATOR, x=edge, y=line,
                                     size=size, color=color))
             y = bottom + row_gap
-        return y - row_gap
+        return y - row_gap if rows else y
 
     def table_gaps(self, table):
         # 段6bt: border-spacing（separate のときだけ）。横は列の間隔（字数。最小 1）、縦は行の間の高さ。
@@ -7839,11 +7853,16 @@ class Document(PageParser):
         return max(1, round(table.spacing[0] * scale / size)), round(table.spacing[1] * scale / step) * step
 
     def column_chars(self, table, index):
-        # 列要素の width を字数へ（割合は表の幅が定まる前なので 0 として扱う）。
-        if index >= len(table.cols) or table.cols[index] is None:
+        # 列要素の width（固定配置では先頭行のセルの width）を字数へ。割合は表の幅が定まる前なので 0 として扱う。
+        spec = table.cols[index] if index < len(table.cols) else None
+        if spec is None and table.fixed and table.rows:
+            first = table.rows[0][2]
+            if index < len(first) and first[index].span == 1:
+                spec = first[index].width
+        if spec is None:
             return 0
         scale = self.zoom // 100
-        px = pixels(table.cols[index], 0, scale, None)
+        px = pixels(spec, 0, scale, None)
         return max(1, round(px / (16 * scale))) if px else 0
 
     def column_widths(self, table, rows, natural, room, size, scale):
