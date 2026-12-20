@@ -1,8 +1,9 @@
 """段6bl　grid 残り補完3（行名・calc() トラック・min-content / max-content / fit-content()）。"""
 
+import time
 import unittest
 
-from kagami import MAX_GRID_TRACKS, grid_line_edge, grid_tracks, layout, parse_calc, supports_matches
+from kagami import MAX_GRID_TRACKS, MAX_LINE_NAMES, grid_line_edge, grid_tracks, layout, parse_calc, supports_matches
 from viewer import document_text, find_matches
 
 
@@ -231,6 +232,58 @@ class CombinationTests(unittest.TestCase):
         self.assertIsNone(grid_tracks(f"repeat({MAX_GRID_TRACKS + 1}, 10px)"))
         # 新しい書き方を含む repeat() は 32 本で切り詰め。
         self.assertEqual(len(grid_tracks("repeat(40, min-content)")), MAX_GRID_TRACKS)
+
+    def test_auto_repeat_respects_track_limit_and_rejects_intrinsic(self):
+        # repeat(auto-fill|auto-fit, ...) も MAX_GRID_TRACKS を超える宣言は従来どおり無視する（迂回しない）。
+        self.assertIsNone(grid_tracks("repeat(auto-fill, " + " ".join(["50px"] * (MAX_GRID_TRACKS + 8)) + ")"))
+        self.assertIsNone(grid_tracks(" ".join(["10px"] * MAX_GRID_TRACKS) + " repeat(auto-fill, 50px)"))
+        self.assertIsNotNone(grid_tracks(" ".join(["10px"] * (MAX_GRID_TRACKS - 1)) + " repeat(auto-fill, 50px)"))
+        # 自動繰り返しの中の内在寸法は（minmax() の中でも）対応外。
+        for bad in ("repeat(auto-fill, minmax(min-content, 100px))", "repeat(auto-fit, minmax(10px, max-content))",
+                    "repeat(auto-fill, fit-content(10px))"):
+            with self.subTest(bad=bad):
+                self.assertIsNone(grid_tracks(bad))
+                self.assertIs(supports_matches(f"(grid-template-columns: {bad})"), False)
+        self.assertIsNotNone(grid_tracks("repeat(auto-fill, minmax(10px, 100px))"))
+
+    def test_line_names_per_line_are_bounded(self):
+        # 1 本の線へまとめた名前は 16 個まで。超える宣言は（括弧を分けても）無視する。計算量も上限で抑える。
+        ok = " ".join(f"[a{i}]" for i in range(MAX_LINE_NAMES)) + " 1fr"
+        self.assertEqual(len(grid_tracks(ok).names[0]), MAX_LINE_NAMES)
+        self.assertIsNone(grid_tracks(" ".join(f"[a{i}]" for i in range(MAX_LINE_NAMES + 1)) + " 1fr"))
+        self.assertIsNone(grid_tracks("1fr " + " ".join(f"[a{i}]" for i in range(MAX_LINE_NAMES + 1))))
+        big = " ".join("[" + " ".join(f"n{i * 16 + j}" for j in range(16)) + "]" for i in range(3000)) + " 1fr"
+        start = time.monotonic()
+        self.assertIsNone(grid_tracks(big))
+        self.assertLess(time.monotonic() - start, 0.5)
+        # 同じ名前の重複は 1 つに数える。
+        self.assertEqual(grid_tracks(" ".join(["[x]"] * 100) + " 1fr").names[0], ("x",))
+
+    def test_inline_grid_fit_content_keeps_min_content_floor(self):
+        body = "<span>aaaa bbbb</span><span>B</span>"
+        block = grid("grid-template-columns:fit-content(20px) 10px", "<div>aaaa bbbb</div><div>B</div>")
+        inline = spots(f"<p><span style='display:inline-grid;grid-template-columns:fit-content(20px) 10px'>{body}</span>Z</p>")
+        # 外寸が下限（最小幅 80px）を守るので、B の位置はブロックの格子と同じで、後続テキストもその右に来る。
+        self.assertEqual(at(inline, "B")[0], at(block, "B")[0])
+        self.assertEqual(at(inline, "Z")[0], at(block, "B")[0] + 10)
+        # minmax() の内在寸法も同じ下限・上限で外寸に反映される。
+        for cols in ("minmax(min-content, 20px) 10px", "minmax(min-content, min-content) 10px", "min-content 10px"):
+            with self.subTest(cols=cols):
+                block = grid(f"grid-template-columns:{cols}", "<div>aaaa bbbb</div><div>B</div>")
+                inline = spots(f"<p><span style='display:inline-grid;grid-template-columns:{cols}'>{body}</span>Z</p>")
+                self.assertEqual(at(inline, "B")[0], at(block, "B")[0])
+
+    def test_invalid_token_after_truncation_and_non_finite_calc_are_invalid(self):
+        names = " ".join(f"[n{i}] 10px" for i in range(MAX_GRID_TRACKS + 1))
+        self.assertIsNotNone(grid_tracks(names))
+        self.assertIsNone(grid_tracks(names + " bogus"))
+        self.assertIsNone(grid_tracks(names + " [auto]"))
+        self.assertIsNone(grid_tracks(f"repeat({MAX_GRID_TRACKS + 4}, min-content) bogus"))
+        huge = "9" * 400
+        for expr in (f"{huge}px * 0", f"{huge}px", f"{huge}px - {huge}px", f"1e5px"):
+            with self.subTest(expr=expr):
+                self.assertIsNone(parse_calc(expr))
+                self.assertIsNone(grid_tracks(f"calc({expr}) 1fr"))
 
     def test_existing_grid_features_unchanged_with_names(self):
         # 6bi〜6bk: areas・auto-fill・auto-flow・span・order と組み合わせても配置が崩れない。

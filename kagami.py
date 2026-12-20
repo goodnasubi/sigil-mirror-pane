@@ -1149,6 +1149,8 @@ def _calc_tokens(text):
                 if not match:
                     return None
                 value = float(match[1]) * (-1 if ch == "-" else 1)
+                if not math.isfinite(value):
+                    return None
                 tokens.append(("num", value, match[2]))
                 i = match.end()
             elif not sign and i > 0 and text[i - 1].isspace() and i + 1 < n and text[i + 1].isspace():
@@ -1160,7 +1162,10 @@ def _calc_tokens(text):
             match = CALC_NUMBER.match(text, i)
             if not match:
                 return None
-            tokens.append(("num", float(match[1]), match[2]))
+            value = float(match[1])
+            if not math.isfinite(value):
+                return None
+            tokens.append(("num", value, match[2]))
             i = match.end()
     return tokens
 
@@ -1237,6 +1242,8 @@ def parse_calc(text):
     result = expr(0)
     if result is None or pos != len(tokens) or result[0] != "l":
         return None
+    if not (math.isfinite(result[2]) and math.isfinite(result[3])):
+        return None  # 桁あふれで inf・nan になる式は不正
     return result[2], result[3]
 
 
@@ -1369,6 +1376,13 @@ def _uses_new_grid_syntax(track):
     return track[0] == "minmax" and (_uses_new_grid_syntax(track[1]) or _uses_new_grid_syntax(track[2]))
 
 
+def _has_intrinsic(track):
+    # min-content・max-content・fit-content() を（minmax() の中を含めて）含むか。
+    if track[0] in INTRINSIC_TRACKS or track[0] == "fit-content":
+        return True
+    return track[0] == "minmax" and (_has_intrinsic(track[1]) or _has_intrinsic(track[2]))
+
+
 def _line_names(token):
     # `[a b]` の中身を名前の組にする。名前は大文字小文字を区別する識別子。不正は None。
     names = tuple(token[1:-1].split())
@@ -1400,27 +1414,36 @@ def grid_tracks(value):
     named = False
 
     def add_names(names):
+        # 1 本の線へまとめた名前は MAX_LINE_NAMES 個まで。超えたら False（宣言を無視）。
         nonlocal named
-        if names:
+        if names and not truncated:
             named = True
-            lines[-1].extend(n for n in names if n not in lines[-1])
+            line = lines[-1]
+            for n in names:
+                if n not in line:
+                    line.append(n)
+            if len(line) > MAX_LINE_NAMES:
+                return False
+        return True
 
     def add_track(track):
-        nonlocal fixed_count, new_syntax
+        # 32 本を超える分は加えない（切り詰め。後続の語は検査だけ続ける）。
+        nonlocal fixed_count, new_syntax, truncated
+        if truncated:
+            return
         if fixed_count >= MAX_GRID_TRACKS:
-            return False
+            truncated = True
+            return
         new_syntax = new_syntax or _uses_new_grid_syntax(track)
         fixed_count += 1
         tracks.append(track)
         lines.append([])
-        return True
 
     for token in tokens:
         if token.startswith("["):
             names = _line_names(token)
-            if names is None:
+            if names is None or not add_names(names):
                 return None
-            add_names(names)
         elif token.lower().startswith("repeat(") and token.endswith(")"):
             body = token[7:-1]
             comma = body.find(",")
@@ -1446,10 +1469,14 @@ def grid_tracks(value):
             if not inner_tracks:
                 return None
             if head in ("auto-fill", "auto-fit"):
-                if auto_repeat or not all(_is_fixed_track(t) for t in inner_tracks):
+                # 自動繰り返しの中は固定の長さ・%・calc()・minmax() だけ（内在寸法・行名は対応外）。
+                if auto_repeat or not all(_is_fixed_track(t) and not _has_intrinsic(t) for t in inner_tracks):
                     return None
                 if len(inner_tracks) != len(inner):
                     return None  # 自動繰り返しの中の行名は対応外（宣言を無視）
+                # 1 回ぶんと他のトラックを合わせて MAX_GRID_TRACKS を超える宣言は、従来どおり無視する。
+                if truncated or fixed_count + len(inner_tracks) > MAX_GRID_TRACKS:
+                    return None
                 auto_repeat = True
                 new_syntax = new_syntax or any(_uses_new_grid_syntax(t) for t in inner_tracks)
                 fixed_count += len(inner_tracks)
@@ -1461,14 +1488,12 @@ def grid_tracks(value):
                         _uses_new_grid_syntax(t) for t in inner_tracks)
                         or len(inner_tracks) != len(inner)):
                     return None
-                for _ in range(min(count, MAX_GRID_TRACKS)):
+                for _ in range(0 if truncated else min(count, MAX_GRID_TRACKS)):
                     for kind, entry in inner:
                         if kind == "T":
-                            if not add_track(entry):
-                                truncated = True
-                                break
-                        else:
-                            add_names(entry)
+                            add_track(entry)
+                        elif not add_names(entry):
+                            return None
                     if truncated:
                         break
             else:
@@ -1477,10 +1502,7 @@ def grid_tracks(value):
             track = _grid_track_item(token.lower())
             if track is None:
                 return None
-            if not add_track(track):
-                truncated = True
-        if truncated:
-            break
+            add_track(track)
     if truncated and not (new_syntax or named):
         return None
     if auto_repeat and (named or any(t[0] not in ("auto-fill", "auto-fit") and not _is_fixed_track(t) for t in tracks)):
@@ -6343,6 +6365,7 @@ class Document(PageParser):
             groups, _ = self.flex_groups(ig.blocks, ig.index)
             col_gap = max(0, pixels(spec.column_gap, avail, scale))
             item_ws = []
+            item_mins = []   # 各アイテムの最小幅（min-content。fit-content()・min-content・minmax() の下限に使う）
             for child, group, _ in groups[:MAX_GRID_ITEMS]:
                 neutral = (child._replace(widths=(None, None, None), float=None, clear=None, item=None)
                            if child is not None else
@@ -6354,7 +6377,12 @@ class Document(PageParser):
                     iw = max(1, pixels(child.widths[0], avail, scale)) + c_sides
                 else:
                     iw = self.natural_width(rebased, 0, 0, neutral, minimum) + c_sides
+                if child is not None and child.widths[0] is not None and not (isinstance(child.widths[0], tuple) and child.widths[0][1]):
+                    mn = iw
+                else:
+                    mn = min(iw, self.natural_width(rebased, 0, 0, neutral, True) + c_sides)
                 item_ws.append(iw)
+                item_mins.append(mn)
             expanded, fit_indices = expand_grid_tracks(concrete_tracks(spec.columns, avail, scale),
                                                        avail, col_gap, scale)
             area_rows = spec.areas[0] if spec.areas else 0
@@ -6380,21 +6408,31 @@ class Document(PageParser):
                 if spec.auto_flow[0] == "column":
                     rows_n = max(1, len(spec.rows), area_rows)
                     group_ws = item_ws[idx * rows_n:(idx + 1) * rows_n]
+                    group_mins = item_mins[idx * rows_n:(idx + 1) * rows_n]
                 else:
                     group_ws = item_ws[idx::count]
+                    group_mins = item_mins[idx::count]
                 nat = max(group_ws) if group_ws else 0
+                low = max(group_mins) if group_mins else 0
                 if track[0] == "len":
                     col_ws.append(round(track[1] * scale))
                 elif track[0] == "pct":
                     col_ws.append(round(avail * track[1] / 100))
                 elif track[0] == "fit-content":
+                    # min(max-content, max(min-content, 上限))（ブロックの格子と同じ。下限は中身の最小幅）。
                     lim = track[1]
-                    col_ws.append(min(nat, round(lim[1] * scale) if lim[0] == "len" else round(avail * lim[1] / 100)))
+                    col_ws.append(min(nat, max(low, round(lim[1] * scale) if lim[0] == "len"
+                                               else round(avail * lim[1] / 100))))
+                elif track[0] == "min-content":
+                    col_ws.append(low)
                 elif track[0] == "minmax":
                     lo_t, hi_t = track[1], track[2]
                     lo_px = (round(lo_t[1] * scale) if lo_t[0] == "len" else
-                             round(avail * lo_t[1] / 100) if lo_t[0] == "pct" else 0)
-                    if hi_t[0] == "len":
+                             round(avail * lo_t[1] / 100) if lo_t[0] == "pct" else
+                             nat if lo_t[0] == "max-content" else low)
+                    if hi_t[0] == "min-content":
+                        col_ws.append(max(lo_px, low))
+                    elif hi_t[0] == "len":
                         hi_px = max(lo_px, round(hi_t[1] * scale))
                         col_ws.append(hi_px)
                     elif hi_t[0] == "pct":
