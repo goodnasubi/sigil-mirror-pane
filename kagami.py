@@ -4,6 +4,7 @@ from bisect import bisect_left
 import codecs
 from collections import Counter, namedtuple
 from email.message import Message
+import itertools
 import json
 from functools import lru_cache
 import math
@@ -1111,20 +1112,43 @@ class TrackList(tuple):
     # 行名つきのトラック一覧。`names[i]` は i 番目の線（0 起点。長さは トラック数 + 1）の名前の組。
     # 比較と hash は名前も含める。行名がないときは names が None。
     names = None
+    auto_names = None     # repeat(auto-fill|auto-fit, ...) の 1 回ぶんの中の行名（トラック数 + 1 本の線ぶん。段6bn）
 
-    def __new__(cls, tracks=(), names=None):
+    def __new__(cls, tracks=(), names=None, auto_names=None):
         self = super().__new__(cls, tracks)
         self.names = names
+        self.auto_names = auto_names
         return self
 
     def __eq__(self, other):
-        return tuple.__eq__(self, other) and getattr(other, "names", None) == self.names
+        return (tuple.__eq__(self, other) and getattr(other, "names", None) == self.names
+                and getattr(other, "auto_names", None) == self.auto_names)
 
     def __ne__(self, other):
         return not self.__eq__(other)
 
     def __hash__(self):
-        return hash((tuple(self), self.names))
+        return hash((tuple(self), self.names, self.auto_names))
+
+
+class Subgrid(tuple):
+    # 段6bn: `grid-template-columns|rows: subgrid [名前 ...] ...`。トラックは持たず（空の組）、親 grid のトラックを
+    # 配置時に引き継ぐ。`names[i]` は i 番目の線に足す行名の組（足りない分は名前なし）。
+    names = ()
+
+    def __new__(cls, names=()):
+        self = super().__new__(cls, ())
+        self.names = names
+        return self
+
+    def __eq__(self, other):
+        return isinstance(other, Subgrid) and other.names == self.names
+
+    def __ne__(self, other):
+        return not self.__eq__(other)
+
+    def __hash__(self):
+        return hash(("subgrid", self.names))
 
 
 MAX_LINE_NAMES = 16
@@ -1416,7 +1440,19 @@ def grid_tracks(value):
     tokens = _split_grid_tokens(text)
     if not tokens:
         return None
+    if tokens[0].lower() == "subgrid":
+        # 段6bn: `subgrid` に続けて線の名前 `[名前 ...]` だけを置ける（線の本数は MAX_GRID_TRACKS + 1 まで）。
+        names = []
+        for word in tokens[1:]:
+            if not word.startswith("[") or len(names) > MAX_GRID_TRACKS:
+                return None
+            found = _line_names(word)
+            if found is None:
+                return None
+            names.append(found)
+        return Subgrid(tuple(names))
     tracks = []
+    auto_names = None
     lines = [[]]          # 線ごとの名前（線 i は トラック i の前）
     auto_repeat = False
     fixed_count = 0
@@ -1480,11 +1516,22 @@ def grid_tracks(value):
             if not inner_tracks:
                 return None
             if head in ("auto-fill", "auto-fit"):
-                # 自動繰り返しの中は固定の長さ・%・calc()・minmax() だけ（内在寸法・行名は対応外）。
-                if auto_repeat or not all(_is_fixed_track(t) and not _has_intrinsic(t) for t in inner_tracks):
+                # 自動繰り返しの中は、回数を決められる固定のトラック（長さ・%・calc()、または片側が固定の minmax()。
+                # 反対側に min-content・max-content を置ける）と行名。内在寸法だけのトラックは CSS でも不正（段6bn）。
+                if auto_repeat or not all(_is_fixed_track(t) for t in inner_tracks):
                     return None
-                if len(inner_tracks) != len(inner):
-                    return None  # 自動繰り返しの中の行名は対応外（宣言を無視）
+                inner_lines = [[]]
+                for kind, entry in inner:
+                    if kind == "T":
+                        inner_lines.append([])
+                    else:
+                        for n in entry:
+                            if n not in inner_lines[-1]:
+                                inner_lines[-1].append(n)
+                        if len(inner_lines[-1]) > MAX_LINE_NAMES:
+                            return None
+                if any(inner_lines):
+                    auto_names = tuple(tuple(line) for line in inner_lines)
                 # 1 回ぶんと他のトラックを合わせて MAX_GRID_TRACKS を超える宣言は、従来どおり無視する。
                 if truncated or fixed_count + len(inner_tracks) > MAX_GRID_TRACKS:
                     return None
@@ -1516,12 +1563,12 @@ def grid_tracks(value):
             add_track(track)
     if truncated and not (new_syntax or named):
         return None
-    if auto_repeat and (named or any(t[0] not in ("auto-fill", "auto-fit") and not _is_fixed_track(t) for t in tracks)):
+    if auto_repeat and any(t[0] not in ("auto-fill", "auto-fit") and not _is_fixed_track(t) for t in tracks):
         return None
     if not tracks:
         return None
-    if named:
-        return TrackList(tracks, tuple(tuple(names) for names in lines))
+    if named or auto_names:
+        return TrackList(tracks, tuple(tuple(names) for names in lines), auto_names)
     return tuple(tracks)
 
 
@@ -1544,7 +1591,10 @@ def concrete_track(track, base, scale):
 
 
 def concrete_tracks(tracks, base, scale):
-    return tuple(concrete_track(t, base, scale) for t in tracks)
+    result = tuple(concrete_track(t, base, scale) for t in tracks)
+    if isinstance(tracks, TrackList):
+        return TrackList(result, tracks.names, tracks.auto_names)   # 行名は引き継ぐ
+    return result
 
 
 def _fixed_track_size(track, avail, scale):
@@ -1563,8 +1613,36 @@ def _fixed_track_size(track, avail, scale):
     return 0
 
 
+def _merge_names(*groups):
+    merged = []
+    for group in groups:
+        for name in group or ():
+            if name not in merged:
+                merged.append(name)
+    return tuple(merged[:MAX_LINE_NAMES])
+
+
+def expand_line_names(names, auto_names, pos, k, n):
+    # 展開前の線ごとの名前（names。自動繰り返しは 1 本ぶん）と、1 回ぶんの中の名前（auto_names）から、
+    # 展開後（自動繰り返しを n 回に広げた後）の線ごとの名前を作る。繰り返しの境目の線は両側の名前を合わせる。
+    if names is None:
+        return None
+    inner = auto_names or ((),) * (k + 1)
+    out = [tuple(x) for x in names[:pos]]
+    out.append(_merge_names(names[pos], inner[0]))
+    for rep in range(n):
+        out.extend(inner[1:k])
+        if rep < n - 1:
+            out.append(_merge_names(inner[k], inner[0]))
+        else:
+            out.append(_merge_names(inner[k], names[pos + 1] if pos + 1 < len(names) else ()))
+    out.extend(tuple(x) for x in names[pos + 2:])
+    return tuple(out)
+
+
 def expand_grid_tracks(tracks, avail, gap, scale):
     # repeat(auto-fill/auto-fit, ...) を利用可能寸法から展開する。MAX_GRID_TRACKS を超える場合は切り詰める。
+    # 戻り値は (展開後のトラック, auto-fit の索引, 展開後の線ごとの名前（行名がなければ None）)。
     for pos, entry in enumerate(tracks):
         if entry[0] in ("auto-fill", "auto-fit"):
             mode, inner = entry
@@ -1581,8 +1659,124 @@ def expand_grid_tracks(tracks, avail, gap, scale):
                 n = max_n if denom <= 0 else max(1, min(max_n, int(numer // denom)))
             expanded = list(tracks[:pos]) + list(inner) * n + list(tracks[pos + 1:])
             fit_indices = set(range(pos, pos + k_rep * n)) if mode == "auto-fit" else set()
-            return expanded, fit_indices
-    return list(tracks), set()
+            names = getattr(tracks, "names", None)
+            return expanded, fit_indices, expand_line_names(names, getattr(tracks, "auto_names", None), pos, k_rep, n)
+    return list(tracks), set(), getattr(tracks, "names", None)
+
+
+def _split_top_slash(text):
+    # 括弧・`[]`・引用符の外の `/` で分ける。閉じていないときは None。
+    parts, depth, begin, quote, bracket = [], 0, 0, None, False
+    for i, ch in enumerate(text):
+        if quote:
+            if ch == quote:
+                quote = None
+        elif ch in "\"'":
+            quote = ch
+        elif bracket:
+            if ch == "]":
+                bracket = False
+        elif ch == "[":
+            bracket = True
+        elif ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth < 0:
+                return None
+        elif ch == "/" and depth == 0:
+            parts.append(text[begin:i])
+            begin = i + 1
+    if depth or quote or bracket:
+        return None
+    parts.append(text[begin:])
+    return parts
+
+
+def _template_rows_with_areas(text):
+    # `[名前]? "領域の行" <高さ>? [名前]? ...` を (行の一覧, 領域) にする。不正は None。
+    # 文字列は grid-template-areas と同じ規則で検査し、行の高さは省略すると auto。
+    lines, tracks, strings = [[]], [], []
+    pos, last_string = 0, False
+    while pos < len(text):
+        if text[pos].isspace():
+            pos += 1
+            continue
+        if text[pos] in "\"'":
+            match = AREA_STRING.match(text, pos)
+            if not match:
+                return None
+            if len(tracks) >= MAX_GRID_TRACKS:
+                return None
+            strings.append(match[0])
+            tracks.append(("auto",))
+            lines.append([])
+            pos, last_string = match.end(), True
+            continue
+        if text[pos] == "[":
+            end = text.find("]", pos)
+            if end < 0:
+                return None
+            names = _line_names(text[pos:end + 1])
+            if names is None:
+                return None
+            for n in names:
+                if n not in lines[-1]:
+                    lines[-1].append(n)
+            if len(lines[-1]) > MAX_LINE_NAMES:
+                return None
+            pos, last_string = end + 1, False
+            continue
+        end, depth = pos, 0
+        while end < len(text) and (depth or not text[end].isspace()):
+            depth += (text[end] == "(") - (text[end] == ")")
+            end += 1
+        if not last_string:
+            return None            # 高さは文字列のすぐ後ろにだけ置ける
+        track = _grid_track_item(text[pos:end].lower())
+        if track is None:
+            return None
+        tracks[-1] = track
+        pos, last_string = end, False
+    if not strings:
+        return None
+    areas = grid_areas(" ".join(strings))
+    if areas is None or not areas:
+        return None
+    rows = TrackList(tracks, tuple(tuple(line) for line in lines)) if any(lines) else tuple(tracks)
+    return rows, areas
+
+
+def grid_template(value):
+    # 段6bn: grid-template 短縮形。対応する形:
+    #   none
+    #   <rows> / <columns>      （どちらも grid-template-rows / -columns の値。`none`・repeat()・行名可。subgrid は不可）
+    #   [名前]? "領域" <高さ>? [名前]? ... [ / <columns> ]   （領域名つきの形。列は省略すると none）
+    # 対応外（`grid-template: auto-flow ...` など grid 本体の短縮形）は宣言を無視する。
+    text = value.strip()
+    if text.lower() == "none":
+        return {"grid-template-columns": (), "grid-template-rows": (), "grid-template-areas": ()}
+    parts = _split_top_slash(text)
+    if parts is None or len(parts) > 2 or not parts[0].strip():
+        return {}
+    rows_text = parts[0].strip()
+    columns = ()
+    if len(parts) == 2:
+        columns = grid_tracks(parts[1].strip()) if parts[1].strip() else None
+        if columns is None or isinstance(columns, Subgrid):
+            return {}
+    if "\"" in rows_text or "'" in rows_text:
+        parsed = _template_rows_with_areas(rows_text)
+        if parsed is None:
+            return {}
+        rows, areas = parsed
+    else:
+        if len(parts) != 2:
+            return {}
+        rows, areas = grid_tracks(rows_text), ()
+        if rows is None or isinstance(rows, Subgrid):
+            return {}
+    return {"grid-template-columns": columns, "grid-template-rows": rows, "grid-template-areas": areas}
 
 
 def grid_areas(value):
@@ -1829,6 +2023,8 @@ def parse_value(name, value):
     if name == "grid-template-areas":
         areas = grid_areas(value)
         return {name: areas} if areas is not None else {}
+    if name == "grid-template":
+        return grid_template(value)
     if name == "grid-area":
         return grid_area(value)
     if name in ("grid-template-columns", "grid-template-rows"):
@@ -2455,7 +2651,7 @@ letter-spacing word-spacing text-align text-decoration line-height font-size
 color background-color font-family container-type container-name container
 float clear position z-index
 flex-direction flex-wrap justify-content align-items align-self order flex-grow flex-shrink gap flex
-grid-template-columns grid-template-rows grid-template-areas grid-auto-flow grid-auto-columns grid-auto-rows
+grid-template grid-template-columns grid-template-rows grid-template-areas grid-auto-flow grid-auto-columns grid-auto-rows
 grid-column grid-row grid-area grid-column-start grid-column-end grid-row-start grid-row-end
 justify-items justify-self align-content
 """.split())
@@ -2723,6 +2919,8 @@ def container_prop_keys(name):
         return ("row-gap", "column-gap")
     if name == "flex":
         return ("flex-grow", "flex-shrink", "flex-basis")
+    if name == "grid-template":
+        return ("grid-template-columns", "grid-template-rows", "grid-template-areas")
     if name == "grid-column":
         return ("grid-column-start", "grid-column-end")
     if name == "grid-row":
@@ -4614,6 +4812,7 @@ class Document(PageParser):
     def lines(self, width, zoom, viewport_height=None):
         self.marked = set()
         self.custom_heights = self.box_count = 0
+        self.subgrids = {}
         self.zoom = zoom
         self.viewport_width = width
         self.viewport_height = (DEFAULT_VIEWPORT_HEIGHT * (zoom // 100)
@@ -5500,6 +5699,22 @@ class Document(PageParser):
             self.place(blocks, x, width, start_y, out, bold, budget=budget)
         return y
 
+    @staticmethod
+    def subgrid_context(cell, widths, col_lines, row_lines, column_gap, row_gap):
+        # 親 grid がアイテム（subgrid）へ渡す、跨ぐトラックの列幅・本数・各線の名前（領域の暗黙の名前を含む）・間隔。
+        row, col, rows, cols = cell
+
+        def names_at(lines, first, count):
+            found = [[] for _ in range(count + 1)]
+            for name, numbers in sorted(lines.items()):
+                for number in numbers:
+                    if first + 1 <= number <= first + count + 1:
+                        found[number - first - 1].append(name)
+            return tuple(tuple(group) for group in found)
+
+        return {"columns": tuple(widths[col:col + cols]), "rows": rows, "column_gap": column_gap, "row_gap": row_gap,
+                "column_names": names_at(col_lines, col, cols), "row_names": names_at(row_lines, row, rows)}
+
     def place_grid(self, container, entries, index, x, width, y, out, bold, budget):
         # 段6bi: display:grid の限定対応。直接の子を grid アイテムとして格子に置く。列の幅は先に決め
         # （長さ・%・fr・auto）、行の高さは中身で決める。アイテム内は place_flex と同じく独立した配置領域。
@@ -5549,11 +5764,20 @@ class Document(PageParser):
         area_cols = spec.areas[1] if spec.areas else 0
         area_map_entries = spec.areas[2] if spec.areas else ()
         area_map = {name: (r0, rn, c0, cn) for name, r0, rn, c0, cn in area_map_entries}
-        col_names = getattr(spec.columns, "names", None)
-        row_names = getattr(spec.rows, "names", None)
         spec_auto_columns = concrete_tracks(spec.auto_columns, width, scale)
-        expanded_cols, col_fit_indices = expand_grid_tracks(concrete_tracks(spec.columns, width, scale),
-                                                            width, column_gap, scale)
+        # 段6bn: subgrid は親 grid が配置の直前に渡した、跨ぐトラックの寸法・行名・間隔を引き継ぐ。
+        # 親が grid でないなど引き継げないときは `none` と同じ。
+        sub = self.subgrids.pop(id(container), None)
+        col_sub = isinstance(spec.columns, Subgrid)
+        row_sub = isinstance(spec.rows, Subgrid)
+        if col_sub and sub:
+            column_gap = sub["column_gap"]
+            expanded_cols, col_fit_indices = [("len", w / scale) for w in sub["columns"]], set()
+            col_names = tuple(_merge_names(own, inherited) for own, inherited in itertools.zip_longest(
+                spec.columns.names, sub["column_names"], fillvalue=()))
+        else:
+            expanded_cols, col_fit_indices, col_names = expand_grid_tracks(
+                concrete_tracks(() if col_sub else spec.columns, width, scale), width, column_gap, scale)
         explicit_col_count = min(MAX_GRID_TRACKS, max(len(expanded_cols), area_cols))
         auto_cols = spec_auto_columns or (("auto",),)
         columns = list(expanded_cols)
@@ -5565,8 +5789,15 @@ class Document(PageParser):
 
         container_h = container.heights[0]
         definite = round(container_h * scale) if container_h is not None else None
-        rows_spec, row_fit_indices = expand_grid_tracks(concrete_tracks(spec.rows, definite, scale),
-                                                        definite, row_gap, scale)
+        if row_sub and sub:
+            # 行は親の行の数と行名を引き継ぐ。高さは親の行と共有せず、これまでどおり中身で決める。
+            row_gap = sub["row_gap"]
+            rows_spec, row_fit_indices = [("auto",)] * sub["rows"], set()
+            row_names = tuple(_merge_names(own, inherited) for own, inherited in itertools.zip_longest(
+                spec.rows.names, sub["row_names"], fillvalue=()))
+        else:
+            rows_spec, row_fit_indices, row_names = expand_grid_tracks(
+                concrete_tracks(() if row_sub else spec.rows, definite, scale), definite, row_gap, scale)
         explicit_row_count = min(MAX_GRID_TRACKS, max(len(rows_spec), area_rows))
         auto_rows = concrete_tracks(spec.auto_rows, definite, scale) or (("auto",),)
 
@@ -5992,7 +6223,12 @@ class Document(PageParser):
                     iw = max(1, min(cell_w, size))
                     ix = lefts[col] + {"start": 0, "center": (cell_w - iw) // 2, "end": cell_w - iw,
                                        "stretch": 0}[align]
+                if isinstance(getattr(frame, "flex", None), GridBox) and (
+                        isinstance(frame.flex.columns, Subgrid) or isinstance(frame.flex.rows, Subgrid)):
+                    self.subgrids[id(item["neutral"])] = self.subgrid_context(
+                        item["cell"], widths_, col_lines, row_lines, column_gap, row_gap)
                 first, bottom = put(item, ix, iw, cursor)
+                self.subgrids.pop(id(item["neutral"]), None)
                 placed.append((item, first, len(out), bottom - cursor, ix, iw, cursor))
                 item["h"] = bottom - cursor
             if r in collapsed_rows:
@@ -6490,8 +6726,9 @@ class Document(PageParser):
                     mn = min(iw, self.natural_width(rebased, 0, 0, neutral, True) + c_sides)
                 item_ws.append(iw)
                 item_mins.append(mn)
-            expanded, fit_indices = expand_grid_tracks(concrete_tracks(spec.columns, avail, scale),
-                                                       avail, col_gap, scale)
+            expanded, fit_indices, _ = expand_grid_tracks(
+                concrete_tracks(() if isinstance(spec.columns, Subgrid) else spec.columns, avail, scale),
+                avail, col_gap, scale)
             area_rows = spec.areas[0] if spec.areas else 0
             area_cols = spec.areas[1] if spec.areas else 0
             auto_cols = concrete_tracks(spec.auto_columns, avail, scale) or (("auto",),)
