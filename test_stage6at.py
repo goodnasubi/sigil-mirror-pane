@@ -11,13 +11,13 @@ class SupportsTests(unittest.TestCase):
         yes = ['selector(:has(p))', 'selector(:is(p,:has(a)))',
                '(width:calc(1px))', '(color:var(--ink))', '(COLOR: Red)', '(width:2rem)', '(margin:1px 0)', '(opacity:50%)',
                '(display:block)', '(display:none)', '(--ink: red)', 'not (height:none)',
-               '((color:red) AND (not (display:table-cell))) or (height:auto)',
+               '((color:red) AND (not (display:table-column))) or (height:auto)',
                'selector(div > p:is(.a,#b))', 'selector([title=")"])',
                'selector(p:nth-child(2)) and (font-style:italic)',
                'unknown(x) or (color:red)',
                'font-tech(color-COLRv1) or (visibility:hidden)',
                '(position:fixed)', '(display:flex)']
-        no = ['(height:none)', '(display:table-cell)', '(display:bad)',
+        no = ['(height:none)', '(display:table-column)', '(display:bad)',
               '(width:-1px)', '(color:unknown)',
               '(unknown:var(--x))', '(color:red) and (height:none)',
               'selector(p::first-line)', 'selector(a:hover)',
@@ -37,7 +37,7 @@ class SupportsTests(unittest.TestCase):
         page = b"""<style>p{--c:blue}#b{color:blue}
             @media screen{@supports (width:1px){p{--c:red;color:var(--c)}
               @supports selector(p){@media (width:320px){p{text-transform:uppercase;width:2em}}}
-              @supports (display:table-cell){p{display:none}}}}
+              @supports (display:table-column){p{display:none}}}}
             .last{color:blue}</style><p>abc</p><p id=b>d</p>
             <p style="color:blue">e</p><p class=last>f</p>"""
         for z in (1, 2):
