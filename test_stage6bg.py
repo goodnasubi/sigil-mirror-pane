@@ -127,7 +127,7 @@ class StickyHorizontalTests(unittest.TestCase):
                 # 水平方向に表示領域の左端が動くと、左端は 左端 + 5 に揃う。親の右端までで止まる。
                 self.assertEqual(scroll_draw_x(lft, 100 * z), lft["x"] + 55 * z)
                 self.assertEqual(scroll_draw_x(lft, 1000 * z), lft["x"] + lft["sticky_x"][3])
-                # right: 右端 162 は基準 120 より右 → 左へ戻して 親の左端（30）で止まる。
+                # right: 右端（x=62 + 幅 100 = 162。左余白は表示上 32 に丸められる）は基準 120 より右 → 左へ戻して 親の左端（30）で止まる。
                 self.assertEqual(scroll_draw_x(rgt, 0), 30 * z)
                 self.assertEqual(scroll_draw_x(rgt, 100 * z), rgt["x"])    # 右へ動いたら通常位置に戻る
                 far = render(PAGE_X.replace("right:200px", "right:3000px"), 100 * z)
@@ -170,6 +170,22 @@ class CascadeAndValueTests(unittest.TestCase):
                 with self.subTest(name=name, value=value):
                     rows = render(f'<p>x</p><div style="position:sticky;{name}:{value};width:50px">E</div><p>y</p>')
                     self.assertIn(key, row_of(rows, "E"))
+
+    def test_resolved_values_for_each_direction(self):
+        for z in (1, 2):
+            with self.subTest(zoom=z):
+                def one(prop, value, extra=""):
+                    rows = render(f'<p>x</p><div style="position:sticky;{prop}:{value};{extra}">E</div><p>y</p>',
+                                  100 * z, viewport_height=200 * z)
+                    return row_of(rows, "E")
+                self.assertEqual(one("bottom", "10px")["sticky_b"][1], 190 * z)
+                self.assertEqual(one("bottom", "-10px")["sticky_b"][1], 210 * z)
+                self.assertEqual(one("bottom", "10%")["sticky_b"][1], 180 * z)       # 表示領域の高さ基準
+                self.assertEqual(one("bottom", "calc(2px + 3px)")["sticky_b"][1], 195 * z)
+                self.assertEqual(one("left", "10%", "width:50px")["sticky_x"][2], 32 * z)   # 幅 320 の 10%
+                self.assertEqual(one("left", "-8px", "width:50px")["sticky_x"][2], -8 * z)
+                self.assertEqual(one("right", "10%", "width:50px")["sticky_x"][2], 288 * z)
+                self.assertEqual(one("right", "-8px", "width:50px")["sticky_x"][2], 328 * z)
 
     def test_invalid_and_auto_values_are_ignored_without_breaking_siblings(self):
         html = (
@@ -243,6 +259,14 @@ class CascadeAndValueTests(unittest.TestCase):
         rows = render(css)
         colors = {r["text"]: r["color"] for r in rows if r["text"]}
         self.assertEqual(colors, {"A": "#ff0000", "B": "#0000ff", "C": "#008000"})
+        # 実際の配置と一致する: 条件が真の規則だけが効き、コンテナ自身の行に記録が付く。
+        for text, key in (("A", "sticky_b"), ("B", "sticky_x"), ("C", "sticky_x")):
+            self.assertIn(key, row_of(rows, text), text)
+        bad = render('<style>.a{container-type:inline-size;position:sticky;bottom:10px;width:200px}'
+                     '@container style(bottom: foo){.a p{color:red}}'
+                     '@container style(bottom: 10px){.a p{color:blue}}</style><div class=a><p>A</p></div>')
+        self.assertEqual(row_of(bad, "A")["color"], "#0000ff")        # 不正値の条件は偽
+        self.assertIn("sticky_b", row_of(bad, "A"))
         # @supports 内の指定も有効。偽の条件の中は無視。
         sup = ('<style>@supports (bottom: 10px) and (left: 4px){.s{position:sticky;bottom:10px;left:4px;width:50px}}'
                '@supports (bottom: foo){.t{position:sticky;bottom:10px}}</style>'
@@ -391,6 +415,35 @@ class ViewerCanvasTests(unittest.TestCase):
         self.assertEqual(round(coords[0]), round(v.canvas.coords(text_item)[0]))
         self.assertEqual(round(v.canvas.coords(text_item)[1]), top + v.viewport_height - 30)
         self.assertEqual(round(v.canvas.coords(text_item)[0]), 40)
+
+    def test_selection_and_find_highlight_follow_left_sticky(self):
+        v = self.view
+        v.url = "https://example.test/sel"
+        v.width = 320
+        v.viewport_height = 120
+        v.data = b'<div style="position:sticky;left:80px;width:100px">ABCDE</div><p>zz</p>'
+        v.reflow()
+        self.root.update()
+        sel = v.selection
+        # 画面上の 'A'（x=80）から 'C' の右（x=128）までを選ぶ。移動前の位置（0〜）に吸着してはいけない。
+        self.assertEqual(sel.position(80, 5, 0, 0), 0)
+        self.assertEqual(sel.position(128, 5, 0, 0), 3)
+
+        def event(x, y):
+            return SimpleNamespace(x=x, y=y, state=0, type=tk.EventType.Motion)
+
+        v.press_body(event(80, 5))
+        v.drag_body(event(128, 5))
+        self.assertEqual(v.selection.selected(), "ABC")
+        marks = sorted(round(v.canvas.coords(m)[0]) for m in v.canvas.find_withtag("selection"))
+        self.assertEqual(marks[:3], [80, 96, 112])
+        # 検索一致の強調も移動後の位置に描く（"CD" は画面上 x=112〜144）。
+        v.find_query.set("CD")
+        v.matches = None
+        v.find(1)
+        self.root.update()
+        boxes = [v.canvas.coords(m) for m in v.canvas.find_withtag("match")]
+        self.assertEqual([(round(b[0]), round(b[2])) for b in boxes], [(112, 144)])
 
 
 if __name__ == "__main__":

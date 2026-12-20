@@ -212,7 +212,7 @@ class BodySelection:
         top = canvas.canvasy(0)
         return max(0, round(top)) if isinstance(top, (int, float)) else 0
 
-    def position(self, x, y, scroll_y=None):
+    def position(self, x, y, scroll_y=None, scroll_x=0):
         if scroll_y is not None and self.has_scroll_rows and self.line_rows:
             hits = []
             nearest = (float("inf"), 0)
@@ -229,9 +229,9 @@ class BodySelection:
             line = max(0, bisect_right(self.tops, y) - 1)
         start = self.lines[line]
         stop = self.lines[line + 1] if line + 1 < len(self.lines) else len(self.cells)
-        return min(range(start, stop), key=lambda i: abs(self.cells[i].x - x))
+        return min(range(start, stop), key=lambda i: abs(self.cell_x(self.cells[i], scroll_x) - x))
 
-    def step(self, key):
+    def step(self, key, scroll_x=0):
         if key in ("Left", "Right"):
             delta = 1 if key == "Right" else -1
             return max(0, min(len(self.text), self.cursor + delta))
@@ -239,7 +239,7 @@ class BodySelection:
         line += 1 if key == "Down" else -1
         if not 0 <= line < len(self.lines):
             return len(self.text) if line > 0 else 0
-        return self.position(self.cells[self.cursor].x, self.tops[line])
+        return self.position(self.cell_x(self.cells[self.cursor], scroll_x), self.tops[line], None, scroll_x)
 
     def selected(self):
         if self.anchor is None:
@@ -1379,7 +1379,7 @@ class Viewer:
             if self.selection.cells:
                 scroll_y = BodySelection._scroll_y(self.canvas)
                 self.selection.move(self.canvas, self.selection.position(
-                    event.x, self.canvas.canvasy(event.y), scroll_y))
+                    event.x, self.canvas.canvasy(event.y), scroll_y, BodySelection._scroll_x(self.canvas)))
 
     def drag_body(self, event):
         self.hover_link(event)
@@ -1391,7 +1391,8 @@ class Viewer:
             if not self.selection.cells:
                 return
             scroll_y = BodySelection._scroll_y(self.canvas)
-            pos = self.selection.position(event.x, self.canvas.canvasy(event.y), scroll_y)
+            pos = self.selection.position(event.x, self.canvas.canvasy(event.y), scroll_y,
+                                          BodySelection._scroll_x(self.canvas))
             if pos != self.selection.cursor:
                 self.selection.move(self.canvas, pos)
 
@@ -1410,7 +1411,7 @@ class Viewer:
         scroll_y = max(0, round(top)) if isinstance(top, (int, float)) else 0
         if sel.anchor is None:
             sel.move(self.canvas, sel.position(0, top, scroll_y))
-        sel.move(self.canvas, sel.step(event.keysym))
+        sel.move(self.canvas, sel.step(event.keysym, BodySelection._scroll_x(self.canvas)))
         cell = sel.cells[sel.cursor]
         cy = sel.cell_y(cell, scroll_y)
         bottom = cy + cell.size * 5 // 4
