@@ -247,6 +247,7 @@ class Cell:
         self.valign = valign
         self.width = None
         self.hide_empty = False
+        self.fixed_height = False
         self.blocks = []
 
 
@@ -275,6 +276,16 @@ def add_columns(table, spec, count, collapsed=False):
         table.cols.extend([spec] * min(count, room))
         if collapsed:
             table.collapsed.update(range(start, len(table.cols)))
+
+
+def fixed_height(boxes):
+    # 段6bv: 表の部品（行グループ・行・セル）の枠のどれかに、確定した height（px・calc() など）があるか。
+    return any(frame.heights[0] is not None for frame in boxes)
+
+
+def own_width(style):
+    # 段6bv: その要素自身の width が指定されているか（auto・未指定は偽）。
+    return len(style.boxes) > style.container and style.boxes[style.container].widths[0] is not None
 
 
 def collapse_columns(table, rows, count):
@@ -4111,9 +4122,11 @@ class Stylesheet:
                 # 段6bp: 左右 margin:auto の表は、表の幅（収縮幅）に合わせて中央に寄せる。
                 flex = BlockBox(False, "table")
             out_of_flow = position in ("absolute", "fixed")
-            real_frame = (not is_table_struct
-                          and bool(edges or any(limits) or sized or floating or clear or offset
-                                   or out_of_flow or z_index is not None or flex or item))
+            # 段6bv: display: table-row / 行グループの height は、中のセルへ引き継ぐ高さだけの枠にする。
+            real_frame = (is_table_struct and heights[0] is not None) or (
+                not is_table_struct
+                and bool(edges or any(limits) or sized or floating or clear or offset
+                         or out_of_flow or z_index is not None or flex or item))
             real_count = sum(1 for f in boxes
                              if f.edges is not EMPTY_EDGES or any(f.widths)
                              or any(v is not None for v in f.heights)
@@ -4571,6 +4584,7 @@ class Document(PageParser):
                             table.rows.append((table.group, table.group_id, table.current_row))
                             ct.implicit_row = True
                         cell = Cell(False, 1, 1, style.visible, None)
+                        cell.hide_empty = style.ecells == "hide"
                         table.current_row.append(cell)
                         self.enter_container(cell.blocks)
                         self.css_parts.append((len(self.stack) - 1, "anon_td", ct, True))
@@ -4586,7 +4600,9 @@ class Document(PageParser):
                         ct.implicit_row = False
                         table.group_id += 1
                         table.group = role
-                        trimmed = style._replace(boxes=(), container=0)
+                        # 段6bv: 行グループ・行の height は、中のセルの枠として引き継ぐ（表の部品の枠は余白・罫線を持たない）。
+                        drop = ct.base_boxes_len if len(self.stack) - 1 == ct.parent_depth else 0
+                        trimmed = style._replace(boxes=style.boxes[drop:], container=0)
                         self.stack[-1] = (tag, trimmed, pre)
                         style = trimmed
                         self.css_parts.append((len(self.stack) - 1, role, ct, False))
@@ -4596,7 +4612,8 @@ class Document(PageParser):
                             # 段6bu: visibility: collapse の行・行グループの中の行は、表の行に加えない。
                             table.rows.append((table.group, table.group_id, table.current_row))
                         ct.implicit_row = False
-                        trimmed = style._replace(boxes=(), container=0)
+                        drop = ct.base_boxes_len if len(self.stack) - 1 == ct.parent_depth else 0
+                        trimmed = style._replace(boxes=style.boxes[drop:], container=0)
                         self.stack[-1] = (tag, trimmed, pre)
                         style = trimmed
                         self.css_parts.append((len(self.stack) - 1, "tr", ct, False))
@@ -4613,6 +4630,7 @@ class Document(PageParser):
                         drop = ct.base_boxes_len if len(self.stack) - 1 == ct.parent_depth else 0
                         trimmed = style._replace(valign=None, boxes=style.boxes[drop:],
                                                  container=max(0, style.container - drop))
+                        cell.fixed_height = fixed_height(trimmed.boxes)
                         self.stack[-1] = (tag, trimmed, pre)
                         style = trimmed
                         self.enter_container(cell.blocks)
@@ -4626,8 +4644,9 @@ class Document(PageParser):
                         if grouped:
                             self.colgroups[-1][3] = True
                         # 段6bu: visibility: collapse の列は詰める（親が collapse の表なら hidden 相当のまま）。
-                        collapsed = style.visible is COLLAPSE and (
-                            (grouped and self.colgroups[-1][4]) or parent.visible is not COLLAPSE)
+                        # 列グループの collapse は、子の列が visible でも優先する（HTML の <col> と同じ）。
+                        collapsed = (grouped and self.colgroups[-1][4]) or (
+                            style.visible is COLLAPSE and parent.visible is not COLLAPSE)
                         add_columns(table, style.cwid, 1, collapsed)
                         self.css_parts.append((len(self.stack) - 1, "col", ct, False))
                     elif role == "colgroup":
@@ -4766,6 +4785,7 @@ class Document(PageParser):
                 self.stack[-1] = (tag, style._replace(valign=None), pre)
                 cell.width = style.cwid if style.cwid is not None else legacy_width(values.get("width"))
                 cell.hide_empty = style.ecells == "hide"
+                cell.fixed_height = fixed_height(style.boxes)
                 if style.displayed:
                     self.tables[-1].current_row.append(cell)
                 self.enter_container(cell.blocks)
@@ -7789,6 +7809,9 @@ class Document(PageParser):
                     have = sum(natural[column:column + span]) + (span - 1) * gap
                     natural[column + span - 1] += max(0, need - have)
                 width = sum(natural) + (count - 1) * gap if count else 0
+                if block.caption:
+                    # 段6bv: キャプションの幅も収縮幅（自然な幅）に数える。
+                    width = max(width, self.measure(block.caption))
             elif isinstance(block, Disclosure):
                 width = 0 if block.summary else 3
             else:
@@ -7840,16 +7863,21 @@ class Document(PageParser):
         if top_caption:
             y = self.place(table.caption, x, width, y, out, True)
         ordered = sorted(table.rows, key=lambda row: {"thead": -1, "tfoot": 1}.get(row[0], 0))
-        # 詰めた列（visibility: collapse）は幅を取らないので、収まる列数の判定に数えない。
-        grid = table_grid(ordered, (available + 1) // 2 + len(table.collapsed))
+        # 詰めた列（visibility: collapse）は幅を取らないので、収まる列数の判定には残る列だけを数える。
+        limit = (available + 1) // 2
+        grid = table_grid(ordered, limit + len(table.collapsed))
+        if grid is not None and table.collapsed:
+            rows, count, view = collapse_columns(table, *grid)
+            grid = (rows, count, view) if count <= limit else None
         if grid is None:
             for _, _, cells in ordered:
                 for cell in cells:
                     y = self.place(cell.blocks, x, width, y, out, bold or cell.header)
             return y
-        rows, count = grid
         if table.collapsed:
-            rows, count, table = collapse_columns(table, rows, count)
+            rows, count, table = grid
+        else:
+            rows, count = grid
         scale = self.zoom // 100
         gap, row_gap = self.table_gaps(table)
         if count > 1:
@@ -7915,7 +7943,13 @@ class Document(PageParser):
                             if not run.get("fixed") and run["y"] == first:
                                 run["dy"] = run.get("dy", 0) + first - y
                                 run["y"] = y
-                cell_info.append((cell, start, len(out), cell_bottom - y))
+                content = cell_bottom - y
+                if cell.fixed_height:
+                    # 段6bv: height を指定したセルの vertical-align は、指定した高さではなく中身の高さで揃える。
+                    texts = [r for r in out[start:] if r.get("text") and not r.get("fixed")]
+                    if texts:
+                        content = min(content, max(r["y"] + r.get("dy", 0) + r["size"] * 5 // 4 for r in texts) - y)
+                cell_info.append((cell, start, len(out), content))
             # 段6br: 表セル（td/th）の vertical-align（top / middle / bottom / baseline）。
             if any(c.valign is not None for c, _, _, _ in cell_info):
                 has_baseline = any(c.valign is not None and c.valign not in ("top", "middle", "bottom")
@@ -8017,7 +8051,7 @@ class Document(PageParser):
             for cell, column, span in rows[0] if rows else ():
                 if cell.width is not None and span == 1 and wanted[column] is None:
                     wanted[column] = chars(cell.width)
-            if all(w is None for w in wanted):
+            if all(w is None for w in wanted) and not (not table.css and own_width(table.style)):
                 return
             fixed = sum(w for w in wanted if w is not None)
             blank = [c for c, w in enumerate(wanted) if w is None]
