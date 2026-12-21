@@ -63,9 +63,9 @@ class StackedTableFrameTests(unittest.TestCase):
         for mode in ("separate", ""):
             self.assertEqual(red(stacked(first_col(HIDE % "top"), mode=mode)), FULL, mode)
 
-    def test_a_strong_non_hidden_column_does_not_remove_the_table_line_when_stacked(self):
-        # 縦並びでは、hidden でない強い列の罫線による表罫線の省略は未対応（現行どおり、表の枠は全辺残る）。
-        self.assertEqual(red(stacked(first_col("border-top:4px solid #00f"))), FULL)
+    def test_a_strong_non_hidden_column_removes_the_table_line_when_stacked(self):
+        # 段6ci で対応（段6ch までは未対応で、表の枠は全辺残っていた）。詳細は test_stage6ci.py。
+        self.assertEqual(red(stacked(first_col("border-top:4px solid #00f"))), [(0, 0, 320, 484, [1, 2, 3])])
 
     def test_zoom_200(self):
         self.assertEqual([r[4] for r in red(stacked(first_col(HIDE % "top")), zoom=200, width=640)], [[1, 2, 3]])
