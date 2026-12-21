@@ -369,6 +369,12 @@ def hidden_sides(style):
     return frozenset(side for side, e in enumerate(frame.edges) if e.style == "hidden")
 
 
+def column_hidden(table, column, side):
+    # 段6ce・6cf: 列要素・列グループの border-style: hidden の辺。
+    paint = table.col_paint[column] if 0 <= column < len(table.col_paint) else None
+    return paint is not None and side in paint[2]
+
+
 def spanned_paint(table, column, span):
     # 段6cb: 縦並びのセルに載せる列要素の指定。跨ぐ列のうち、詰めた列（visibility: collapse）と指定のない列を除く。
     # 1 列だけなら、その列の指定。複数列を跨ぐときは、背景は左から数えて最初に背景のある列、罫線は辺ごとに
@@ -4595,7 +4601,7 @@ class Stylesheet:
                      props.get("list-style-type", parent.ltype), props.get("list-style-position", parent.lpos),
                      # 段6ce: HTML の行・行グループ自身の border-style: hidden の辺（継承しない）。
                      frozenset(i for i, side in enumerate(SIDES) if props.get(("style", side)) == "hidden")
-                     if tag in ("tr", "thead", "tbody", "tfoot") else None)
+                     if tag in ("tr", "thead", "tbody", "tfoot") or table_role in ("tr", "thead", "tbody", "tfoot") else None)
 
 
 class Disclosure:
@@ -5073,6 +5079,7 @@ class Document(PageParser):
                         cell.fixed_height = fixed_height(trimmed.boxes)
                         cell.attr_height = frame_height(trimmed.boxes) or None
                         self.stack[-1] = (tag, trimmed, pre)
+                        self.row_hidden_sides(cell)
                         style = trimmed
                         self.enter_container(cell.blocks)
                         self.css_parts.append((len(self.stack) - 1, "td", ct, True))
@@ -5729,14 +5736,16 @@ class Document(PageParser):
 
     def row_hidden_sides(self, cell):
         # 段6ce: HTML の td・th を含む tr・行グループの border-style: hidden の辺（最も近い行・行グループだけ）。
+        # 段6cf: display: table-row 系の CSS 行・行グループも同じ扱い。
         cell.group_id = self.tables[-1].group_id
         row = group = False
         for tag, style, _ in reversed(self.stack[:-1]):
-            if tag == "table":
+            role = style.table_role or tag
+            if tag == "table" or style.disp in ("table", "block table", "inline-table", "inline table"):
                 break
-            if tag == "tr" and not row:
+            if role == "tr" and not row:
                 row, cell.row_hidden = True, style.rhid or frozenset()
-            elif tag in ("thead", "tbody", "tfoot") and not group:
+            elif role in ("thead", "tbody", "tfoot") and not group:
                 group, cell.group_hidden = True, style.rhid or frozenset()
 
     def list_item(self, style, value, type_text=None):
@@ -8581,6 +8590,9 @@ class Document(PageParser):
             stacked = links is not None and links[0] == "stack"
             first_row, last_row = (links[1], links[2]) if stacked else (index == 0, end == last)
             hidden = cell.hidden if links is not None and not stacked else ()
+            if stacked:
+                # 段6cf: 縦並びの 1 列だけのセルは、列の hidden の辺の列の罫線も描かない。
+                hidden = table.derived.get(id(cell), ())
             if links is not None and not stacked:
                 # 段6ce: 列要素・列グループ・行・行グループの hidden でそのセルの辺が隠れるときは、列の罫線も描かない。
                 hidden = set(hidden) | table.derived.get(id(cell), set())
@@ -8671,11 +8683,17 @@ class Document(PageParser):
             # 段6ca: 縦並びでも列要素の背景・罫線を描く。列の位置は幅の上限なしに求め直し、1 つの列だけを占めるセルに載せる。
             full = table_grid(ordered, 1 << 30)
             where = {id(cell): (column, span) for cells in (full[0] if full else ()) for cell, column, span in cells}
+            pending = {}
             for _, _, cells in ordered:
                 for cell in cells:
                     begin, before = len(out), y
                     y = self.place(cell.blocks, x, width, y, out, bold or cell.header)
                     if y > before:
+                        stack_column, stack_span = where.get(id(cell), (None, 0))
+                        if table.collapse and stack_span == 1 and stack_column is not None:
+                            # 段6cf: 縦並びの表の列要素・列グループの hidden（1 つの列だけを占めるセル）。
+                            pending.setdefault(stack_column, []).append(
+                                [cell, self.cell_border(out, begin, x, x + width, cell), set()])
                         tops.append(begin)
                         ys.append(before)
                         bottoms.append(y)
@@ -8693,6 +8711,27 @@ class Document(PageParser):
             for entries in seen.values():
                 entries[0][6][1] = True
                 entries[-1][6][2] = True
+            for column, items in pending.items():
+                # 左右の辺は、その列の左右、または左隣の列の右・右隣の列の左の hidden。上は列の最初のセル、下は最後のセル。
+                shut = set()
+                if column_hidden(table, column, 3) or column_hidden(table, column - 1, 1):
+                    shut.add(3)
+                if column_hidden(table, column, 1) or column_hidden(table, column + 1, 3):
+                    shut.add(1)
+                for item in items:
+                    item[2].update(shut)
+                if column_hidden(table, column, 0):
+                    items[0][2].add(0)
+                if column_hidden(table, column, 2):
+                    items[-1][2].add(2)
+                for cell, ref, shut_sides in items:
+                    if shut_sides:
+                        table.derived[id(cell)] = set(shut_sides)
+                        if ref is not None:
+                            run, at = ref
+                            left, top, right, bottom, kept = run["borders"][at]
+                            run["borders"][at] = (left, top, right, bottom,
+                                                  [line for line in kept if tuple(line)[0] not in shut_sides])
             paints = [tuple(entry) for entry in paints]
             return y, ((tops, ys, bottoms, [], paints) if tops else None)
         if table.collapsed:
@@ -9023,6 +9062,9 @@ class Document(PageParser):
             paint = table.col_paint[column] if 0 <= column < len(table.col_paint) else None
             return next(((side, w * zoom, st, col) for s, w, st, col in paint[1] if s == side), None) if paint else None
 
+        def cell_sides(item):
+            return item["cell"].own_sides or ()
+
         def column_over(item, side):
             # 段6cb: 隣の列（列要素・列グループ）の罫線が、このセルの辺より強い（太い、または同じ太さで線種が上）とき、
             # 列の罫線が実際に描かれる行（隣のセルがあり、そのセル自身にその辺の罫線がない）の区間だけを省く。
@@ -9101,6 +9143,23 @@ class Document(PageParser):
                         # 段6ce: セルの辺のほうが強い（太い、同じ太さで線種が上、または同順位で色だけが違う）ときは、
                         # CSS の優先（セル > 表）に従い、セルの辺が残る区間だけ表の罫線を描かない。
                         omit.extend(widen(low, high) for low, high in item["segments"][side])
+                if edge and table_line is not None and side not in outer_hidden and side not in item["hidden"]:
+                    # 段6cf: 列要素・列グループの罫線が表自身の罫線より強い（太い、同じ太さで線種が上、または同順位で色だけが違う。
+                    # CSS 2.1 の優先は列 > 列グループ > 表）ときは、列の罫線が描かれる区間だけ表の罫線を描かない。
+                    # 列の罫線が描かれるのは、セル自身がその辺に罫線を持たない（上下はセルより強い）区間。
+                    for c in (range(col0, col1 + 1) if side in (0, 2) else [col0 if side == 3 else col1]):
+                        mine = column_line(c, side)
+                        if mine is None or not (rank(mine) > rank(table_line)
+                                                or (rank(mine) == rank(table_line) and mine[3] != table_line[3])):
+                            continue
+                        if side in (0, 2):
+                            if line is not None and not rank(mine) > rank(line):
+                                continue
+                            if c in col_x:
+                                low, high = col_x[c]
+                                omit.append((side, -(1 << 30) if c == 0 else low, (1 << 30) if c + 1 == count else high))
+                        elif side not in cell_sides(item):
+                            omit.append(widen(*item["extent"][side]))
         for item in items:
             if item["ref"] is None:
                 continue
