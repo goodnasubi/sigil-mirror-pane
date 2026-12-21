@@ -8084,7 +8084,7 @@ class Document(PageParser):
         row_ys, row_bottoms = rows
         last = len(row_ys) - 1
         fills, borders = [], []
-        for index, cell, left, right, (background, lines), column, links in paints:
+        for index, cell, left, right, (background, lines), column, links, own in paints:
             end = min(last, index + cell.rowspan - 1)
 
             def span_of(first, stop):
@@ -8095,7 +8095,7 @@ class Document(PageParser):
             if background and not cell.own_bg:
                 fills.append((left, top, right, bottom, background))
             kept = [(side, w * size_scale, st, col) for side, w, st, col in lines
-                    if side not in cell.own_sides and (side in (1, 3) or (side == 0 and index == 0)
+                    if side not in own and (side in (1, 3) or (side == 0 and index == 0)
                                                        or (side == 2 and end == last))]
             if links is not None:
                 # collapse では、境界の同種の線が実際に描かれる行だけ、左辺（左の列の右辺があればそれ）を省く。
@@ -8266,24 +8266,26 @@ class Document(PageParser):
                         content = min(content, max(r["y"] + r.get("dy", 0) + r["size"] * 5 // 4 for r in texts) - y)
                 cell_info.append((cell, start, len(out), content))
                 if cell.visible and not (cell.hide_empty and not table.collapse and self.blocks_empty(cell.blocks)):
+                    ref = self.cell_border(out, start, x + left * size, x + right * size, cell)
+                    # セル自身の罫線は、実際に描かれる（枠の参照が取れる）ときだけ境界の判定と列の罫線の抑制に使う。
+                    own = cell.own_sides if ref is not None else {}
                     for c in range(column, column + span):
                         paint = table.col_paint[c] if c < len(table.col_paint) else None
                         # 境界（列 c の右）に実際に描かれる同種の線を行ごとに記録する。左の列の右辺（その列に指定があるとき）、
                         # またはセル自身の右端の右辺。列の指定の有無にかかわらず記録する。
                         edge = next((line[1:] for line in paint[1] if line[0] == 1), None) if paint else None
-                        if 1 not in cell.own_sides:
+                        if 1 not in own:
                             if edge:
                                 for r in range(index, index + cell.rowspan):
                                     boundary.setdefault((r, c), set()).add(edge)
                         elif c == column + span - 1:
-                            boundary.setdefault((index, c), set()).add(cell.own_sides[1])
-                        if c == column and 3 in cell.own_sides:
-                            leftown.setdefault((index, c), set()).add(cell.own_sides[3])
+                            boundary.setdefault((index, c), set()).add(own[1])
+                        if c == column and 3 in own:
+                            leftown.setdefault((index, c), set()).add(own[3])
                         if paint:
                             paints.append((index, cell, x + starts[c] * size, x + (starts[c] + natural[c]) * size, paint,
-                                           c, (boundary, leftown) if table.collapse else None))
-                    placed.append((index, cell, column, span,
-                                   self.cell_border(out, start, x + left * size, x + right * size, cell)))
+                                           c, (boundary, leftown) if table.collapse else None, own))
+                    placed.append((index, cell, column, span, ref))
             # 段6br: 表セル（td/th）の vertical-align（top / middle / bottom / baseline）。
             if any(c.valign is not None for c, _, _, _ in cell_info):
                 has_baseline = any(c.valign is not None and c.valign not in ("top", "middle", "bottom")

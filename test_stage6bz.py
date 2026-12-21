@@ -341,3 +341,14 @@ class ReviewFixTests(unittest.TestCase):
                 '<tr><td style="visibility:hidden">c</td></tr></table>')
         # 1 行目は右セルの左辺と統合して左列の右辺を省き、2 行目は左列の区間が描かれない。右辺は 1 本も残らない。
         self.assertEqual(sum(side == 1 for _, _, _, _, lines in borders(html) for side, *_ in lines), 0)
+
+    def test_empty_cell_border_is_not_drawn_so_the_column_line_stays(self):
+        # 内容のないセルは自身の罫線が描かれない。その辺を根拠に列の罫線を省くと境界が 0 本になる。
+        col = '<colgroup><col style="border:1px solid #000"><col></colgroup>'
+        html = (f'<table style="border-collapse:collapse">{col}<tr><td>a</td>'
+                '<td style="border-left:1px solid #000"></td></tr></table>')
+        self.assertEqual(self.count_boundary_lines(html), 1)
+        col2 = '<colgroup><col><col style="border:1px solid #000"></colgroup>'
+        html = (f'<table style="border-collapse:collapse">{col2}<tr><td style="border-right:1px solid #000"></td>'
+                '<td>b</td></tr></table>')
+        self.assertEqual(self.count_boundary_lines(html), 1)
