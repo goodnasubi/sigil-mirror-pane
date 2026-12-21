@@ -130,8 +130,9 @@ class ColumnWrapTests(unittest.TestCase):
         item = "height:20px;width:60px;flex-basis:80px"
         self.assertEqual(coords(flex(wrap, 4, item)), [(2, 2), (66, 2), (130, 2), (194, 2), (0, 120)])
         self.assertEqual(coords(flex("flex-direction:column;height:320px", 4, item))[:4], [(2, 2), (2, 86), (2, 170), (2, 254)])  # 段6cp: flex-basis は内容の高さ（枠線 4px は外側）
+        # 段6cp: 50%（=60px）に枠線 4px を足すと 2 個で 128px になり 120px の列に収まらないため 1 列 1 個になる。
         self.assertEqual(coords(flex(wrap, 4, "height:20px;width:60px;flex-basis:50%")),
-                         [(2, 2), (2, 62), (66, 2), (66, 62), (0, 120)])
+                         [(2, 2), (66, 2), (130, 2), (194, 2), (0, 120)])
 
     def test_align_items_places_items_inside_the_column(self):
         def page(align):
