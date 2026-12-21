@@ -2593,7 +2593,7 @@ Tk を模擬に置き換えた状態でだけ通過を確認し、実際の Tk �
 
 ### `white-space`
 
-- 対応値: `normal`（空白を圧縮し、行の幅で折り返す。従来どおり）、`nowrap`（空白は圧縮し、折り返さない）、`pre`（空白と改行を保持し、折り返さない）、`pre-wrap`（空白と改行を保持し、折り返す）、`pre-line`（改行は保持し、空白は圧縮して折り返す）。未対応値（`break-spaces` など）・不正な値は、その宣言だけを無視する。
+- 対応値: `normal`（空白を圧縮し、行の幅で折り返す。従来どおり）、`nowrap`（空白は圧縮し、折り返さない）、`pre`（空白と改行を保持し、折り返さない）、`pre-wrap`（空白と改行を保持し、折り返す）、`pre-line`（改行は保持し、空白は圧縮して折り返す）。`break-spaces` は段6cd で対応した。未対応値・不正な値は、その宣言だけを無視する。
 - 継承する（子要素へ伝わる）。子要素で別の値に上書きできる。`<br>` は `nowrap`・`pre` でも改行する。
 - `<pre>`・`<textarea>` は、`white-space` の指定がなければ従来どおり（空白と改行を保持し、行の幅で折り返す。`pre-wrap` と同じ）。`white-space` を指定すると、その値を使う（例: `pre` は折り返さない、`normal` は空白を圧縮する）。
 - 折り返さない行は箱の幅を超えて並べる（はみ出す）。表のセルでは、折り返さない最長行の幅が列の自然な幅になる。
@@ -2605,23 +2605,23 @@ Tk を模擬に置き換えた状態でだけ通過を確認し、実際の Tk �
 - `break-word`・`anywhere`・`break-all` は、この従来の文字単位の折り返しを明示する指定で、表示は従来と変わらない。
 - `overflow-wrap: normal`・`word-break: normal` を明示したときは、空白の後と、日本語（U+2E80 以降）の文字の間で折り返し、1 行に収まらない長い語ははみ出す。`word-break: keep-all` は日本語の文字の間でも折り返さず、空白の後だけで折り返す。
 - 優先: `white-space: nowrap` / `pre` が最優先（折り返さない）。次に `break-all`・`break-word`・`anywhere`（文字単位）が `normal`・`keep-all` に優先する。
-- 未対応: ハイフンの後での折り返し、禁則処理、インラインの箱・インラインのグリッドを含む行（その行は従来どおり文字単位）、`word-break: break-word`（廃止された値）。
+- 未対応: `word-break: break-word`（廃止された値）。ハイフンの後での折り返し・禁則処理・インラインの箱を含む行は段6cd で対応した。
 
 ### `text-overflow: ellipsis`
 
 - 条件: その要素（またはその行内の文字）が `overflow: hidden`（または `clip`）で、`white-space: nowrap`（または `pre`）で折り返さず、1 行がボックスの幅を超えるとき、はみ出す文字を「…」にする。幅に収まる行、`overflow` が `visible` などのとき、`text-overflow: clip`、折り返す箱では従来どおり（省略しない）。
 - 行ごとに省略する（`<br>` や `pre` の改行で別の行になる）。行内の `<b>` などの子要素の文字にも作用する。入れ子のブロックには継承しない（そのブロックが自分で `overflow` と `text-overflow` を指定したときだけ）。
 - 省略した文字は表示せず、検索・コピー・見出し一覧・リンク一覧にも残らない（表示と同じ文字だけを持つ）。省略した範囲にあったリンクは一覧に含まれない。
-- 未対応: ブロックの高さによる省略、`text-overflow` の 2 値指定・文字列、`overflow` が `auto`・`scroll` の箱、インラインの箱を含む行、省略位置でのリンク・装飾の分割の細かい調整。
+- 未対応: ブロックの高さによる省略、`text-overflow` の 2 値指定・文字列、`overflow` が `auto`・`scroll` の箱、インラインの箱を含む行、省略位置でのリンク・装飾の分割の細かい調整（インラインの箱を含む行は段6cd で対応した）。
 
 ### `list-style-type`・`list-style-position`・`list-style`
 
 - `list-style-type`: `none`（マーカーなし）・`disc`（「・」）・`circle`（「◦ 」）・`square`（「▪ 」）・`decimal`（「1. 」）・`decimal-leading-zero`（「01. 」）・`lower-alpha`・`upper-alpha`・`lower-latin`・`upper-latin`（「a. 」「A. 」。27 番目以降は aa、ab…）・`lower-roman`・`upper-roman`（「i. 」「I. 」。1〜3999）。範囲外（0 以下の英字・ローマ数字、4000 以上のローマ数字）は decimal。継承し、`ul`・`ol`・`li` のどれに指定してもよい（入れ子のリストにも伝わる）。
 - 指定がなければ従来どおり（`ul`・`menu` は「・」、`ol` は「1. 」の連番）。`ul` に `decimal` などを指定すると、`ul` の項目も 1 から数える。`ol` に `disc` などを指定すると、数えたまま記号で表示する。
-- `list-style-position`（`inside` / `outside`）と `list-style` 省略形（種類と位置。順不同）は値を解釈するが、見た目は変えない（マーカーは常に項目の先頭に続けて置く近似で、`inside` と同じ）。`list-style` 省略形は、省略した種類を `disc`・位置を `outside` に戻す（CSS の初期値と同じ。`ol` に `list-style: inside` を指定すると、記号になる）。`url()` などの画像を含む宣言、3 語以上・不正な語を含む宣言は、全体を無視する。
+- `list-style-position`（`inside` / `outside`）と `list-style` 省略形（種類と位置。順不同）は値を解釈する。段6cc では見た目を変えなかった（マーカーは常に項目の先頭に続けて置く近似で、`inside` と同じ）。`outside` を明示したときのぶら下げは段6cd で対応した。`list-style` 省略形は、省略した種類を `disc`・位置を `outside` に戻す（CSS の初期値と同じ。`ol` に `list-style: inside` を指定すると、記号になる）。`url()` などの画像を含む宣言、3 語以上・不正な語を含む宣言は、全体を無視する。
 - `ol` の `start`（整数。負の値も可）、`reversed`（逆順。`start` がなければ項目数から数え始める。終了タグで確定する）、`li` の `value`（以降の項目はその値から続く）に対応する。不正な値は指定なしとして扱う。
 - 番号は表示される項目だけを数える（`display: none` の項目は数えない）。入れ子のリストは別に数える。`li` の `value` は `ol` の中の項目で使う（`ul` では無視する）。
-- 未対応: `type` 属性、`list-style-image`、`counter-style`・`@counter-style`、`::marker`、`list-style-position: outside` の見た目（ぶら下げ）、`display: list-item` の個別指定、`ol` の `reversed` で項目の追加・削除を行う変更。
+- 未対応: `list-style-image`、`counter-style`・`@counter-style`、`display: list-item` の個別指定、`ol` の `reversed` で項目の追加・削除を行う変更。`type` 属性・`::marker`・`outside` のぶら下げは段6cd で対応した。
 
 ### `@supports` と `@container style()`
 
@@ -2635,3 +2635,63 @@ Tk を模擬に置き換えた状態でだけ通過を確認し、実際の Tk �
 ### 実ページの確認（段6cc）
 
 この環境では実ページの取得をしていないため、固定の試験ページ（`test_stage6cc.py` 40 件）で確認しました。`white-space`（5 値・継承・`pre` 要素・`br`・拡大率）、折り返し（`break-*`・`normal`・`keep-all`・日本語・優先）、`text-overflow`（条件・行ごと・子要素・入れ子・拡大率）、リスト（`none`・記号・番号の種類・`start`・`reversed`・`value`・入れ子・非表示・継承・`inside`）、`@supports`・`@container style()` の真偽を扱います。
+
+## 段6cd　リスト・テキスト残り補完2（`break-spaces`・禁則とハイフンの折り返し・インラインの箱を含む行・`type` 属性・`::marker`・`outside` のぶら下げ）
+
+どれも限定的な対応です（`test_stage6cd.py`）。指定を使わないページの表示は変えません。
+
+### `white-space: break-spaces`
+
+- 空白と改行を保持して折り返す（`pre-wrap` と同じ）。`pre-wrap` との違いは、空白の扱いだけ。`overflow-wrap: normal` / `word-break: normal` / `keep-all` のとき、`pre-wrap` は行末の空白が箱の幅を超えてもぶら下げる（空白の後で折り返さない）が、`break-spaces` は空白も幅を取り、はみ出す空白の後で折り返す（空白だけの行ができることがある）。
+- 指定がない（文字単位で折り返す）場合、`pre-wrap` と `break-spaces` の表示は同じ。`normal`・`nowrap`・`pre`・`pre-line` は変わらない。
+
+### 禁則とハイフンの折り返し
+
+- 適用範囲: `overflow-wrap: normal` / `word-break: normal` / `keep-all`（段6cc の「単語単位」の折り返し）のときだけ。指定がない文字単位の折り返し（従来）と `break-all`・`break-word`・`anywhere` には適用しない（指定のないページの表示を変えないため）。`nowrap`・`pre` の行は折り返さないので対象外。
+- ハイフン: 英数字に挟まれた `-` の後で折り返せる（`well-known` → `well-` / `known`）。`keep-all` でも有効。
+- 禁則: 日本語の文字の間で折り返すとき（`normal`）に、行頭に置かない文字（`、。，．・：；？！）〕］｝〉》」』】〟ゝゞヽヾー々` と小書きの仮名 `ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ`）を行頭に、行末に置かない文字（`（〔［｛〈《「『【〝`）を行末に置かない。直前の文字を道連れにして前の折り返し位置に戻る。
+- 強制折り返し: 禁則を守ると折り返せる位置が 1 つもない行（行頭禁則の文字だけが長く続くなど）は、禁則を外して文字単位で折り返す（行頭禁則の文字が行頭に来ることがある）。
+- 未対応: ぶら下げ処理（句読点を行末にはみ出して置く）、ASCII の記号・半角括弧の禁則、約物の詰め、ハイフン以外の英語のハイフネーション。
+
+### インラインの箱を含む行
+
+- 段6cc の単語単位の折り返し（`overflow-wrap: normal` など）と `text-overflow: ellipsis` が、`<span>` の枠（border・padding・background）、`<b>`・`<a>` などの装飾・リンク、`inline-block`・`inline-grid` を含む行でも働く。
+- 折り返しは、インラインの箱（`inline-block`・`inline-grid`）より後ろの文字の範囲で位置を探す。箱の直前・直後で折り返せるのは、行がはみ出したときだけ（箱は分割しない）。折り返した位置から始まる枠は次の行で作り直し、行をまたぐ枠は両方の行で描く。
+- `ellipsis`: 枠のある `<span>` の途中でも、はみ出す文字から省略記号にする。省略した文字から始まる枠は取り除き、残った枠は省略記号まで続く。省略位置より後の `inline-grid` も描かない。省略記号は最後に残った文字のリンク・装飾を引き継ぐ。
+- 未対応・近似: 枠の右端の余白・罫線は省略記号の幅に含めない。`inline-block` / `inline-grid` の内側の折り返し・省略は箱の中で別に決まる。`inline-table` を含む行の細かい配置、箱が行の幅を超えるときの折り返しは従来どおり。
+
+### `type` 属性
+
+- `ol type`: `1`・`a`・`A`・`i`・`I`（大文字小文字を区別する）。`ul type`: `disc`・`circle`・`square`（大文字小文字を区別しない）。`li type` はその項目だけ（親が `ol` なら `ol` の値、`ul` なら `ul` の値）。
+- 優先順位: CSS の `list-style-type`（`list-style` 省略形を含む。継承された値も含む）> `li type` > `ol` / `ul` の `type` > 既定（`ul` は disc、`ol` は decimal）。属性は継承しない（入れ子のリストには伝わらない）。
+- 不正な値（`ol` に `disc`、`ul` に `a`、前後に空白がある値、空）は指定なしとして扱う。`type` を使わないリストは変わらない。
+
+### `::marker`
+
+- `li::marker`（`::marker` は 2 つのコロンのときだけ有効）で、次のプロパティをマーカーだけに掛ける: `color`・`font-weight`・`font-style`・`font-family`・`text-decoration`・`background-color`・`opacity`。項目の本文の文字には影響しない。`@container` の条件・詳細度・記述順の規則は通常の規則と同じ。
+- それ以外のプロパティ（`font-size`・`display`・`margin` など）は無視する。`content` による置き換えは未対応（マーカーは変わらない）。`::marker` を持たない規則・ほかの疑似要素の扱いは従来どおり。
+- マーカーは本文と別の行片（run）として出力するため、`::marker` を指定した項目のマーカーと本文は別の `text` になる。
+
+### `list-style-position: outside` のぶら下げ
+
+- `outside`（または `list-style` 省略形に `outside` を書いたとき）、マーカーを本文の左に置き、折り返した 2 行目以降をマーカーの幅だけ右（本文の左端）に揃える。マーカーの幅は実際の文字数で決まるため、桁数の多い番号（`100. ` など）は幅が広がる。近似: 本文の左端は 1 行目の本文の開始位置（マーカーの右端）であり、マーカーを項目の外側の余白へは出さない。
+- `inside`・指定なし・位置を省略した `list-style` 省略形は従来どおり（マーカーを本文の先頭に続け、折り返した行は左端に戻る）。位置を省略した省略形は、CSS では位置を `outside` に戻すが、本ビューアでは「ぶら下げない」状態に戻す（指定のないページの表示を変えないため）。
+- 入れ子のリストはそれぞれ別のブロックなので、自分のマーカーの幅でぶら下がる。項目の先頭が `<div>` などのブロックのとき、マーカーは独立した行になり、ぶら下げない。
+
+### `@supports` と `@container style()`
+
+- `white-space: break-spaces`・`list-style-position: outside`・`list-style: … outside` と `selector(li::marker)` は真。`list-style-image`・不正な値は偽。不正な値はその宣言だけを無視する。`@container style(list-style-type: …)`・`style(list-style-position: …)` は、継承された値（指定がなければ `disc`・`outside`）と比較する。
+- 既存試験の期待値の差し替え: 段6cc の `test_stage6cc.py` は、`break-spaces` を未対応値の代表として使っていた 3 か所（`test_unsupported_and_invalid_values_are_ignored`・`SupportsTests.test_unsupported_forms_are_false`・`SupportsTests.test_supports_selects_the_rule`）を、不正な語（`bogus-spaces`）に差し替え、`break-spaces` を対応した書き方（`test_supported_forms_are_true`）に移した。
+
+### 影響するページ・未対応
+
+- 影響するのは、上記の指定（`white-space: break-spaces`、`overflow-wrap: normal` / `word-break: normal` / `keep-all` を指定して日本語・ハイフンを含む文、リストの `type` 属性、`li::marker`、`list-style-position: outside`、折り返し・省略を指定したインラインの箱を含む行）を使うページだけ。使わないページの表示は変えない。
+- 未対応（このほか）: `list-style-image`、`::marker` の `content`、`counter-style`、ぶら下げ処理、`display: list-item` の個別指定。
+
+### 上限と信頼境界
+
+上限（`MAX_TABLE_DEPTH = 8`・`MAX_SPAN = 1000`・`MAX_COLS = 64` など。全体 10 秒・転送 5 回・本文 64 KiB・配置 2 秒・メモリ 128 MiB）と信頼境界（HTTPS のみ・サブリソースなし・Cookie なし・JS 既定無効・WebMCP 読み取り専用）は変えていない。
+
+### 実ページの確認（段6cd）
+
+この環境では実ページの取得をしていないため、固定の試験ページ（`test_stage6cd.py` 43 件）で確認しました。`break-spaces` と `pre-wrap` の違い、禁則・ハイフン・強制折り返し、インラインの箱を含む行の折り返しと省略、`type` 属性（優先順位・不正値・入れ子）、`::marker`（color・font-weight・無視するプロパティ）、`outside` のぶら下げ（桁数・入れ子・`inside`）、`@supports`・`@container style()` の真偽を扱います。

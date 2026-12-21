@@ -730,10 +730,10 @@ def valid_display(value):
 Rule = namedtuple("Rule", "style identifiers")
 Style = namedtuple("Style", "color size background displayed visible reduced script weight italic align decoration leading family boxes inline lang "
                    "indent letter word transform opacity ink paper container definite enlarged flexc valign table_role "
-                   "tlay bcoll bspace cwid cside ecells disp cmin cmax bsizing obg cpaint space owrap wbreak tover ltype",
+                   "tlay bcoll bspace cwid cside ecells disp cmin cmax bsizing obg cpaint space owrap wbreak tover ltype lpos",
                    defaults=(None, None, 0, 0, "none", 1, "#000000", "#ffffff", 0, None, False, False, None, None,
                              None, None, None, None, None, None, None, None, None, "content-box", None, None,
-                             None, None, None, None, None))
+                             None, None, None, None, None, None))
 DEFAULT_STYLE = Style("#000000", None, None, True, True, False, 0, None, None, "left", None, None, None, (), None)
 
 
@@ -2316,8 +2316,8 @@ def flex_shorthand(value):
 
 # 段6cc: white-space の対応値と list-style-type の対応値。SPACE_MODES は文字列の空白の扱い
 # （False: 圧縮、True: 空白と改行を保持、"line": 改行だけ保持して空白は圧縮）。
-SPACE_MODES = {"normal": False, "nowrap": False, "pre": True, "pre-wrap": True, "pre-line": "line"}
-WHITE_SPACES = ("normal", "nowrap", "pre", "pre-wrap", "pre-line")
+SPACE_MODES = {"normal": False, "nowrap": False, "pre": True, "pre-wrap": True, "pre-line": "line", "break-spaces": True}
+WHITE_SPACES = ("normal", "nowrap", "pre", "pre-wrap", "pre-line", "break-spaces")
 LIST_TYPES = ("none", "disc", "circle", "square", "decimal", "decimal-leading-zero", "lower-alpha", "upper-alpha",
               "lower-latin", "upper-latin", "lower-roman", "upper-roman")
 
@@ -2331,9 +2331,22 @@ def list_int(text):
     return int(match[1]) if match else None
 
 
+ORDERED_TYPES = {"1": "decimal", "a": "lower-alpha", "A": "upper-alpha", "i": "lower-roman", "I": "upper-roman"}
+UNORDERED_TYPES = {"disc": "disc", "circle": "circle", "square": "square"}
+
+
+def type_attribute(ordered, text):
+    # 段6cd: ol・li（ol 内）の type 属性は 1・a・A・i・I（大文字小文字を区別する）、ul・li（ul 内）は disc・circle・square
+    # （大文字小文字を区別しない）。それ以外は指定なしとして扱う。CSS の list-style-type が指定されていればそちらが優先する。
+    if text is None:
+        return None
+    return ORDERED_TYPES.get(text) if ordered else UNORDERED_TYPES.get(text.lower())
+
+
 class ListState:
     # 段6cc: 開いているリストの番号の状態（number は直前の項目の番号、items は逆順の番号を後で確定する項目）。
-    def __init__(self, ordered, start, reversed_):
+    def __init__(self, ordered, start, reversed_, kind=None):
+        self.kind = kind
         self.ordered = ordered
         self.start = start
         self.reversed = reversed_
@@ -2402,6 +2415,11 @@ def wrap_mode(style):
     return None
 
 
+# 段6cd: 禁則の代表的な文字。行頭に置かない文字（句読点・閉じ括弧・長音・小書きの仮名など）と行末に置かない文字（開き括弧）。
+NO_LINE_START = frozenset("、。，．・：；？！）〕］｝〉》」』】〟ゝゞヽヾー々ぁぃぅぇぉっゃゅょゎァィゥェォッャュョヮヵヶ")
+NO_LINE_END = frozenset("（〔［｛〈《「『【〝")
+
+
 def list_style(value):
     # 段6cc: list-style 省略形は 種類・位置（順不同）。画像（url()・関数）や不正な語を含む宣言は全体を無視する。
     # 省略した成分は初期値（種類は disc・位置は outside）に戻す。none は種類として扱う。
@@ -2416,7 +2434,8 @@ def list_style(value):
             kind = word
         else:
             return {}
-    return {"list-style-type": kind or "disc", "list-style-position": position or "outside"}
+    # 段6cd: 位置を省略した省略形は、ぶら下げを行わない従来の表示のまま（"initial"）にする。outside と書いたときだけぶら下げる。
+    return {"list-style-type": kind or "disc", "list-style-position": position or "initial"}
 
 
 def parse_value(name, value):
@@ -2972,9 +2991,9 @@ def selector_list(source, depth, budget, strict, inside_has=False):
             double = source.startswith("::", pos)
             if match := PSEUDO.match(source, pos + double):
                 name = css_decode(match[1]).translate(ASCII_LOWER)
-                if inside_has and (double or name in ("before", "after", "first-line", "first-letter")):
+                if inside_has and (double or name in ("before", "after", "marker", "first-line", "first-letter")):
                     raise InvalidRule
-                if not depth and name in ("before", "after"):
+                if not depth and (name in ("before", "after") or (double and name == "marker")):
                     pseudo = name
                     tags += 1
                     pos = match.end()
@@ -3434,6 +3453,10 @@ def container_prop_value(key, tag, props, style, attributes):
         return style.transform
     if key == "white-space":
         return style.space or "normal"
+    if key == "list-style-type":
+        return style.ltype or "disc"
+    if key == "list-style-position":
+        return style.lpos if style.lpos in ("inside", "outside") else "outside"
     if key == "overflow-wrap":
         return style.owrap or "normal"
     if key == "word-break":
@@ -3881,7 +3904,7 @@ class Stylesheet:
         self.conditional = 0
         self.queried = 0
         self.query_of = {}
-        self.pseudos = {"before": 0, "after": 0}
+        self.pseudos = {"before": 0, "after": 0, "marker": 0}
         self.important_key = {}
         # 段6bq: 通常の宣言はレイヤー外が最優先で、レイヤーは後に宣言されたものほど優先。
         for specificity, chain, values, conditional, pseudo, queries, layer in sorted(
@@ -4105,7 +4128,7 @@ class Stylesheet:
         if parent.seen is not None:
             state.seen = Counter()
         # 疑似要素は兄弟履歴に加えず、対象の継承値が決まってから計算する。
-        generated = matched & (self.pseudos["before"] | self.pseudos["after"])
+        generated = matched & (self.pseudos["before"] | self.pseudos["after"] | self.pseudos["marker"])
         if (generated and "hidden" not in attributes and tag not in MEDIA
                 and tag not in TABLE_PARTS
                 and tag not in ("br", "hr", "img", "input", "textarea", "select", "meter", "progress")
@@ -4518,7 +4541,7 @@ class Stylesheet:
                      # text-overflow は継承しない。overflow: hidden / clip の要素自身と、その中の行内の文字だけが使う。
                      (props.get("text-overflow") if props.get("overflow") in ("hidden", "clip") else None)
                      if display != "inline" or "text-overflow" in props else parent.tover,
-                     props.get("list-style-type", parent.ltype))
+                     props.get("list-style-type", parent.ltype), props.get("list-style-position", parent.lpos))
 
 
 class Disclosure:
@@ -4531,7 +4554,7 @@ class Disclosure:
 
 
 Effects = namedtuple("Effects", "bold italic strike underline note align leading decoration family inline letter word code_background valign "
-                                "nowrap wrap tover",
+                                "nowrap wrap tover keepsp hang",
                      defaults=(None, False, None, None))
 
 
@@ -5114,9 +5137,10 @@ class Document(PageParser):
                 self.add_text(gauge_label(tag, dict(attrs)))
             if tag in LISTS:
                 self.lists.append(ListState(tag == "ol", list_int(dict(attrs).get("start")) if tag == "ol" else None,
-                                            tag == "ol" and "reversed" in dict(attrs)))
+                                            tag == "ol" and "reversed" in dict(attrs),
+                                            type_attribute(tag == "ol", dict(attrs).get("type")) if tag != "menu" else None))
             elif tag == "li" and self.lists:
-                self.list_item(style, list_int(dict(attrs).get("value")))
+                self.list_item(style, list_int(dict(attrs).get("value")), dict(attrs).get("type"))
             elif tag == "table":
                 table = Table(style)
                 set_own_size(table, style)
@@ -5627,13 +5651,35 @@ class Document(PageParser):
         blocks.append((depth, quote,
                        len(self.positions["figure"]) - figures, self.sections[-1], block))
 
-    def list_item(self, style, value):
+    MARKER_PROPERTIES = ("color", "font-weight", "font-style", "font-family", "text-decoration", "background-color",
+                         "opacity")
+
+    def marker_style(self, style):
+        # 段6cd: li::marker の color・font-weight・font-style・font-family・text-decoration・background-color・opacity を
+        # マーカーだけに掛ける（li の本文の文字には影響しない）。ほかのプロパティ（font-size・content・display など）は無視する。
+        state = self.selector_states[-1]
+        if not state.generated or not style.visible:
+            return None
+        matched, _ = state.generated
+        bits = matched & self.css.pseudos["marker"]
+        if bits & self.css.queried:
+            bits &= ~self.css.blocked(state.context, bits & self.css.queried)
+        if not bits:
+            return None
+        props, _ = self.css.compute(bits, {}, state, SelectorState())
+        props = {key: value for key, value in props.items() if key in self.MARKER_PROPERTIES}
+        if not props:
+            return None
+        return self.css.style("span", {}, style, props, self.css.container_sizes(state.context))
+
+    def list_item(self, style, value, type_text=None):
         # 段6cc: li のマーカー。種類は list-style-type（継承。指定がなければ ul・menu は「・」、ol は「1. 」）。
         # 番号は表示される項目だけを数え（display: none は数えない）、入れ子のリストは別に数える。
         state = self.lists[-1]
         if not style.displayed:
             return
-        kind = style.ltype or ("decimal" if state.ordered else "disc")
+        kind = (style.ltype or type_attribute(state.ordered, type_text) or state.kind
+                or ("decimal" if state.ordered else "disc"))
         if state.reversed:
             # 逆順の番号は、リストの項目数が分かる終了タグで確定する（それまで仮の文字を置く）。
             # none の項目は文字を置かないが、番号の進行（項目数と value）には数える。
@@ -5641,7 +5687,7 @@ class Document(PageParser):
                 state.items.append((None, 0, kind, value))
                 return
             before = len(self.current) if self.current is not None else 0
-            self.add_text(REVERSED_MARK)
+            self.add_text(REVERSED_MARK, generated=self.marker_style(style), hang=style.lpos == "outside")
             if self.current is not None and len(self.current) > before:
                 state.items.append((self.current, len(self.current) - 1, kind, value))
             else:
@@ -5654,9 +5700,9 @@ class Document(PageParser):
             state.number = 1 if state.number is None else state.number + 1
         marker = list_marker(kind, state.number)
         if marker:
-            self.add_text(marker)
+            self.add_text(marker, generated=self.marker_style(style), hang=style.lpos == "outside")
 
-    def add_text(self, data, note=False, *, generated=None):
+    def add_text(self, data, note=False, *, generated=None, hang=False):
         _, style, pre = self.stack[-1] if self.stack else ("br", DEFAULT_STYLE, False)
         if self.stack and self.stack[-1][0] == "details" and not self.details[-1].opened:
             return
@@ -5706,7 +5752,8 @@ class Document(PageParser):
         valign = (data.valign if data.valign is not None else style.valign) if isinstance(data, InlineGrid) else style.valign
         effects = Effects(weight, italic, strike, underline, note, style.align, style.leading,
                           lines is not None, family, style.inline, style.letter, style.word, code_background, valign,
-                          style.space in ("nowrap", "pre"), wrap_mode(style), style.tover if style.space in ("nowrap", "pre") else None)
+                          style.space in ("nowrap", "pre"), wrap_mode(style), style.tover if style.space in ("nowrap", "pre") else None,
+                          style.space == "break-spaces", hang)
         identifiers = ()
         if not note and style.visible and data and (isinstance(data, InlineGrid) or pre or not data.isspace()):
             identifiers = [identifier for _, identifier in self.pending_ids]
@@ -8155,7 +8202,34 @@ class Document(PageParser):
 
         clipping = False
         redo = None
+        hanging = 0
+        hung = False
+
+        def break_ok(line, i, after, cjk, strict):
+            # 段6cd: line[i - 1] と after の間で折り返せるか。空白の後・ハイフンの後（英数字に挟まれたもの）・
+            # 日本語の文字の間（cjk のとき。strict なら禁則を守る）。
+            before = line[i - 1][0]
+            if before == " ":
+                return True
+            if before == "-" and i >= 2 and line[i - 2][0].isalnum() and after.isalnum():
+                return True
+            if cjk and (ord(before) >= 0x2E80 or ord(after) >= 0x2E80):
+                return not strict or (after not in NO_LINE_START and before not in NO_LINE_END)
+            return False
+
         for cell in feed():
+            if clipping:
+                # 段6cc: text-overflow: ellipsis で省略した行の残りの文字（インライン grid なども）は、改行まで描かない。
+                if cell[0] != "\n":
+                    continue
+                clipping = False
+            if not hung:
+                # 段6cd: list-style-position: outside のマーカーは本文の左に置き、折り返した行は本文の左端（マーカーの幅だけ右）に揃える。
+                if cell[4].hang:
+                    hanging += advance(cell, scale)
+                elif hanging:
+                    indent_x += hanging
+                    hung = True
             if isinstance(cell[0], InlineGrid):
                 ig = cell[0]
                 if line:
@@ -8188,21 +8262,21 @@ class Document(PageParser):
                 box = Box(edges, line_width - offset, cell[-1], scale)
             extra = box.inset[1] + box.inset[3] if box else 0
             overflow = bool(below and used + cell[-1] + extra > line_width - offset)
-            if clipping:
-                # 段6cc: text-overflow: ellipsis で省略した行の残りの文字は、改行まで描かない。
-                if cell[0] != "\n":
-                    continue
-                clipping = False
-            elif overflow and cell[0] != "\n":
+            if overflow and cell[0] != "\n":
                 effects = cell[4]
                 if effects.nowrap:
                     # 段6cc: white-space: nowrap / pre は折り返さない。ellipsis は、はみ出す文字から省略記号にする。
                     overflow = False
-                    if effects.tover == "ellipsis" and line and not segments and not any(
-                            b for _, b in fragments):
+                    if effects.tover == "ellipsis" and line:
+                        # 段6cd: <span> の枠・インライン grid を含む行でも省く。省いた文字から始まる枠は取り除き、
+                        # 残った枠は省略記号まで続く。
                         room = line_width - offset
                         while len(line) > 1 and used + line[-1][-1] > room:
                             used -= advance(line.pop(), scale)
+                            while fragments and fragments[-1][0] >= len(line):
+                                _, dropped = fragments.pop()
+                                if dropped:
+                                    used -= dropped.inset[1] + dropped.inset[3]
                         last = line[-1]
                         line.append(("…", last[1], *last[2:]))
                         used += advance(line[-1], scale)
@@ -8210,28 +8284,46 @@ class Document(PageParser):
                         continue
                 elif effects.wrap in ("word", "keep"):
                     # 段6cc: 空白の後（word は日本語の文字の間も）だけで折り返す。見つからなければ長い語ははみ出す。
+                    # 段6cd: ハイフンの後でも折り返し、日本語の文字の間では禁則（行頭禁則・行末禁則）を守る。
                     cjk = effects.wrap == "word"
-                    if cell[0] == " ":
+                    if cell[0] == " " and not effects.keepsp:
+                        # 空白は行末にぶら下がる。break-spaces は空白も幅を取り、その後ろで折り返す。
                         overflow = False
-                    elif line and (line[-1][0] == " " or (cjk and (ord(line[-1][0]) >= 0x2E80 or ord(cell[0]) >= 0x2E80))):
+                    elif line and break_ok(line, len(line), cell[0], cjk, True):
                         pass
                     else:
-                        cut = None
-                        if not segments:
+                        cut = forced = None
+                        # 段6cd: インライン grid などの後の文字だけの範囲（line）で切る。枠のある <span> の途中でも切れる。
+                        for strict in (True, False):
                             for i in range(len(line) - 1, 0, -1):
-                                before, after = line[i - 1][0], line[i][0]
-                                if before == " " or (cjk and (ord(before) >= 0x2E80 or ord(after) >= 0x2E80)):
+                                if break_ok(line, i, line[i][0], cjk, strict):
                                     cut = i
                                     break
-                        if cut is None:
+                            if cut is not None:
+                                break
+                        # 禁則を外せば折り返せる行に限り、この文字の手前で強制的に折り返す（行頭禁則の文字が先頭に来ることがある）。
+                        if cut is None and line and break_ok(line, len(line), cell[0], cjk, False):
+                            forced = True
+                        if forced:
+                            pass
+                        elif cut is None:
                             overflow = False
-                        elif not any(b for index, b in fragments if index >= cut):
+                        else:
                             tail = line[cut:]
                             del line[cut:]
+                            for index, b in fragments:
+                                if index >= cut and b:
+                                    used -= b.inset[1] + b.inset[3]
                             fragments[:] = [(index, b) for index, b in fragments if index < cut]
                             used -= sum(advance(c, scale) for c in tail)
                             above = max((-c[-2] for c in line), default=0)
                             below = max((c[-2] + self.line_height(c) for c in line), default=0)
+                            for seg in segments:
+                                if seg[0] == "grid":
+                                    below = max(below, seg[6])
+                                else:
+                                    above = max([above, *(-c[-2] for c in seg[2])])
+                                    below = max([below, *(c[-2] + self.line_height(c) for c in seg[2])])
                             redo = [*tail, cell]
             if cell[0] == "\n" or overflow or redo is not None:
                 emitted_h = emit(cell[0] != "\n")
