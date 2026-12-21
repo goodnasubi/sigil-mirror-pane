@@ -2537,7 +2537,7 @@ def parse_value(name, value):
                 result[name] = 0.0
         else:
             text = " ".join(words)
-            match = re.fullmatch(r"([0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?: / ([0-9]+(?:\.[0-9]+)?|\.[0-9]+))?", text)
+            match = re.fullmatch(r"\+?([0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?: / \+?([0-9]+(?:\.[0-9]+)?|\.[0-9]+))?", text)
             if match:
                 top, bottom = float(match[1]), float(match[2]) if match[2] is not None else 1.0
                 result[name] = min(1e6, top / bottom) if top and bottom and math.isfinite(top / bottom) else 0.0
@@ -2547,12 +2547,41 @@ def parse_value(name, value):
             result[name] = value
         return result
     if name == "object-position":
-        # 段6ck: キーワード（left・center・right・top・bottom）・%・長さ（px・em・rem・0）を 1〜4 語。値は解釈するだけで描画には使わない。
+        # 段6ck: <position>。1 語（キーワードまたは長さ・%）、2 語（[横キーワード|長さ] [縦キーワード|長さ]、または
+        # キーワード 2 つの任意の順）、3〜4 語（横 left|right と縦 top|bottom のキーワードに、それぞれ長さ・% を 0〜1 個ずつ。
+        # 3 語は片方だけ、4 語は両方）。長さは px・em・rem・%・0。値は解釈するだけで描画には使わない。
         words = value.split()
-        ok = 1 <= len(words) <= 4 and all(
-            w in ("left", "center", "right", "top", "bottom")
-            or ((m := LENGTH.fullmatch(w)) and m[2] in (None, "px", "em", "rem", "%") and (m[2] or not float(m[1])))
-            for w in words)
+        horizontal, vertical = ("left", "right"), ("top", "bottom")
+        keywords = horizontal + vertical + ("center",)
+
+        def offset(word):
+            m = LENGTH.fullmatch(word)
+            return bool(m) and m[2] in (None, "px", "em", "rem", "%") and bool(m[2] or not float(m[1]))
+
+        def pair(first, rest):
+            # キーワード + 長さ（任意）。
+            return first, (rest[0] if rest and offset(rest[0]) else None)
+
+        ok = False
+        if len(words) == 1:
+            ok = words[0] in keywords or offset(words[0])
+        elif len(words) == 2:
+            x, y = words
+            ok = ((x in horizontal + ("center",) or offset(x)) and (y in vertical + ("center",) or offset(y))) or (
+                x in keywords and y in keywords and (
+                    (x in vertical) != (y in vertical) or "center" in (x, y)) and not (
+                    x in horizontal and y in horizontal) and not (x in vertical and y in vertical))
+        elif len(words) in (3, 4):
+            groups, i = [], 0
+            while i < len(words):
+                if words[i] not in horizontal + vertical:
+                    break
+                has = i + 1 < len(words) and words[i + 1] not in keywords
+                groups.append((words[i], words[i + 1] if has else None))
+                i += 2 if has else 1
+            ok = (i == len(words) and len(groups) == 2 and (groups[0][0] in horizontal) != (groups[1][0] in horizontal)
+                  and all(g[1] is None or offset(g[1]) for g in groups)
+                  and sum(g[1] is not None for g in groups) == len(words) - 2)
         if ok:
             result[name] = " ".join(words)
         return result
@@ -3587,6 +3616,13 @@ def container_prop_value(key, tag, props, style, attributes):
         return style.cside or "top"
     if key == "empty-cells":
         return style.ecells or "show"
+    if key == "aspect-ratio":
+        # 段6ck: 初期値は auto（内部表現は 0.0）。
+        return props.get(key, 0.0)
+    if key == "object-fit":
+        return props.get(key, "fill")
+    if key == "object-position":
+        return props.get(key, "50% 50%")
     if key == "box-sizing":
         # 段6by: 計算値（inherit / initial / unset は解決済み）と比較する。
         return style.bsizing
@@ -4503,7 +4539,9 @@ class Stylesheet:
                 # box-sizing: border-box では比率は外寸（枠の寸法）に掛かるため、換算前の指定にそのまま掛ける。
                 plain = lambda v: isinstance(v, tuple) and not v[1]
                 wide = limits[0]
-                if heights[0] is None and plain(wide):
+                # % や calc の min-width / max-width は配置で幅が決まるまで分からないため、閉じるときの経路へ回す。
+                fixed_limits = all(v is None or plain(v) for v in limits[1:])
+                if heights[0] is None and plain(wide) and fixed_limits:
                     size = wide[0]
                     if plain(limits[2]):
                         size = min(size, limits[2][0])
@@ -4520,7 +4558,7 @@ class Stylesheet:
                     if heights[1] is not None:
                         size = max(size, heights[1])
                     limits = ((min(1638400, size * ratio), False),) + limits[1:]
-                elif heights[0] is None and (wide is None or (isinstance(wide, tuple) and wide[1])) and (
+                elif heights[0] is None and (wide is None or (isinstance(wide, tuple) and wide[1]) or not fixed_limits) and (
                         tag in BLOCKS or is_grid_child) and not is_inline_box:
                     # 幅が auto・% のブロックは、配置で決まる幅から閉じるときに高さを求める（Frame.ratio）。
                     ratio_frame = (ratio, bsizing == "border-box")

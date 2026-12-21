@@ -2986,7 +2986,7 @@ CSS 2.1 の優先（セル > 行 > 行グループ > 列 > 列グループ > 表
 
 - 書式: `<数>`・`<数> / <数>`・`auto`・`auto <比率>`・`<比率> auto`。`auto` と退化した比率（0 を含む。`0/1`・`1/0`）は「比率なし」で、先に宣言された比率を打ち消す。負の値・不正な値はその宣言だけを無視する。継承しない。
 - 対象: ブロック・`inline-block` など箱を作る要素（`html`・`body`・表の部品は対象外で、従来どおり）。
-- 幅から高さ: 幅が `px` で高さが `auto` なら、`min-width` / `max-width`（`px`）で挟んだ幅から高さを求め、最小の高さとして働かせる（内容が高ければ伸びる。`max-height` が上限、`min-height` が下限）。幅が `auto`・`%` のブロックは、配置で決まった幅から閉じるときに高さを求める。
+- 幅から高さ: 幅が `px` で高さが `auto` なら、`min-width` / `max-width`（`px`）で挟んだ幅から高さを求め、最小の高さとして働かせる（内容が高ければ伸びる。`max-height` が上限、`min-height` が下限）。幅が `auto`・`%` のブロック、または `min-width` / `max-width` が `%`・`calc()` のブロックは、配置で決まった幅から閉じるときに高さを求める。
 - 高さから幅: 高さが `px` で幅が `auto` なら、`min-height` / `max-height` で挟んだ高さから幅を求める。
 - 両方指定されているときは指定を優先する。`box-sizing: border-box` では比率は外寸（枠の寸法）に、`content-box` では内容の寸法に掛ける。
 - 比率で決めた寸法が親の幅を超えるとき: 幅は従来どおり親に収め、高さは指定の寸法から求めたままにする（試験で固定）。
@@ -2994,12 +2994,12 @@ CSS 2.1 の優先（セル > 行 > 行グループ > 列 > 列グループ > 表
 
 ### object-fit・object-position
 
-- `object-fit`: `fill`・`contain`・`cover`・`none`・`scale-down`。`object-position`: キーワード（`left`・`center`・`right`・`top`・`bottom`）・`%`・長さ（`px`・`em`・`rem`・`0`）を 1〜4 語。不正な値はその宣言だけを無視する。
+- `object-fit`: `fill`・`contain`・`cover`・`none`・`scale-down`。`object-position`: `<position>` の 1〜4 語（1 語はキーワードか長さ、2 語は「横 縦」またはキーワード 2 つ、3〜4 語は横 `left`/`right` と縦 `top`/`bottom` のキーワードに長さを 1 つずつ付ける。長さは `px`・`em`・`rem`・`%`・`0`）。`left left`・`top 10px` のような軸の合わない形は不正で、その宣言だけを無視する。
 - 反映先なし: 本ビューアは画像・動画を取得せず、`img` の `alt` を行内の文字として表示するだけで、`width` / `height` も行内要素には効かない。そのため `object-fit` / `object-position` は表示に反映しない（宣言の解釈と `@supports`・`@container style()` の真偽だけ。試験で現行の表示が変わらないことを固定）。
 
 ### `@supports` と `@container style()`
 
-新しく真になる宣言: `aspect-ratio`（上記の書式）・`object-fit`・`object-position`（上記の値）。不正な値（`aspect-ratio: bogus`・`-1`、`object-fit: bogus`、`object-position: bogus` など）は偽で、その宣言だけを無視し後続の規則を壊さない。
+新しく真になる宣言: `aspect-ratio`（上記の書式。符号 `+` 付きの数も可）・`object-fit`・`object-position`（上記の値）。`@container style()` では、宣言のない要素は初期値（`aspect-ratio: auto`・`object-fit: fill`・`object-position: 50% 50%`）として一致する。不正な値（`aspect-ratio: bogus`・`-1`、`object-fit: bogus`、`object-position: bogus` など）は偽で、その宣言だけを無視し後続の規則を壊さない。
 
 ### 既存試験の期待値の差し替え
 

@@ -47,6 +47,21 @@ class ParseTests(unittest.TestCase):
         for text in ("bogus", "1 2", "left top right bottom extra"):
             self.assertEqual(parse_value("object-position", text), {}, text)
 
+    def test_object_position_grammar(self):
+        for text in ("left", "top left", "center center", "10px 20px", "10px top", "center 10px", "left 10px top 20%",
+                     "top 10px left", "right 5% bottom 3px", "left top 10px", "left 10px top", "-10px 5%",
+                     "left -10px top 5px"):
+            self.assertTrue(parse_value("object-position", text), text)
+            self.assertTrue(supports_matches(f"(object-position:{text})"), text)
+        for text in ("left left", "top bottom", "left right", "center center center", "10px 20px 30px 40px",
+                     "left 10px right 20px", "top 10px", "left 10px 20px", "left 10px top 20px extra"):
+            self.assertEqual(parse_value("object-position", text), {}, text)
+            self.assertFalse(supports_matches(f"(object-position:{text})"), text)
+
+    def test_a_plus_sign_is_accepted_in_a_ratio(self):
+        self.assertEqual(parse_value("aspect-ratio", "+2"), {"aspect-ratio": 2.0})
+        self.assertAlmostEqual(parse_value("aspect-ratio", "+16 / +9")["aspect-ratio"], 16 / 9)
+
 
 class RatioTests(unittest.TestCase):
     def test_width_gives_height(self):
@@ -76,6 +91,15 @@ class RatioTests(unittest.TestCase):
     def test_min_and_max_width(self):
         self.assertEqual(outer(box("width:200px;max-width:100px;aspect-ratio:2")), [0, 0, 104, 54])
         self.assertEqual(outer(box("width:50px;min-width:100px;aspect-ratio:2")), [0, 0, 104, 54])
+
+    def test_percent_min_and_max_width_follow_the_placed_width(self):
+        # 配置で幅が決まる % の min-width / max-width でも、比率どおりの高さになる（px の経路で先に確定しない）。
+        for style, expect in (("width:200px;max-width:25%", [0, 0, 84, 44]), ("width:50px;min-width:50%", [0, 0, 164, 84]),
+                              ("width:800px;max-width:100%", [0, 0, 320, 162]),
+                              ("width:200px;max-width:calc(25% + 0px)", [0, 0, 84, 44])):
+            html = box(style + ";aspect-ratio:2")
+            self.assertEqual(outer(html), expect, style)
+            self.assertEqual(at(html, "x"), (0, expect[3]), style)
 
     def test_content_taller_than_the_ratio_grows_the_box(self):
         html = box("width:160px;aspect-ratio:8", "a<br>b<br>c")
@@ -153,6 +177,17 @@ class SupportsTests(unittest.TestCase):
                "@supports (aspect-ratio:bogus){.r{height:200px}}")
         html = f'<style>{css}</style><div class="r" style="{B}">a</div><p>x</p>'
         self.assertEqual(at(html, "x"), (0, 84))
+
+    def test_container_style_queries_match_the_initial_values(self):
+        css = ("div.o{container-type:inline-size} "
+               "@container style(%s){div.i{height:99px}}")
+        for query in ("aspect-ratio: auto", "object-fit: fill", "object-position: 50% 50%"):
+            for declared in ("", {"aspect-ratio: auto": "aspect-ratio:auto", "object-fit: fill": "object-fit:fill",
+                                  "object-position: 50% 50%": "object-position:50% 50%"}[query]):
+                html = (f'<style>{css % query}</style><div class="o" style="{declared}"><div class="i">a</div></div><p>x</p>')
+                self.assertEqual(at(html, "x")[1], 99, (query, declared))
+        html = f'<style>{css % "object-fit: cover"}</style><div class="o"><div class="i">a</div></div><p>x</p>'
+        self.assertEqual(at(html, "x")[1], 20)
 
     def test_an_invalid_ratio_does_not_break_the_following_rule(self):
         html = f'<div style="aspect-ratio:bogus;width:160px;{B}">a</div><p>x</p>'
