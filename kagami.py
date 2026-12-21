@@ -1444,6 +1444,13 @@ class IntrinsicLimit(str):
     limit = None
 
 
+def column_limit(value, cq=None):
+    # 段6cv: 列（col・colgroup）の min-width / max-width。内在寸法（IntrinsicLimit）は列では解釈せず auto と同じ None に戻す。
+    if isinstance(value, IntrinsicLimit):
+        return None
+    return value._replace(cq=cq) if isinstance(value, Relative) else value
+
+
 FIT_CONTENT_LENGTH = re.compile(r"fit-content\(\s*([^()]*?)\s*\)")
 
 
@@ -4894,8 +4901,8 @@ class Stylesheet:
                      props.get("border-collapse", parent.bcoll), props.get("border-spacing", parent.bspace),
                      props.get("width"), props.get("caption-side", parent.cside),
                      props.get("empty-cells", parent.ecells), disp_val,
-                     props.get("min-width")._replace(cq=cq) if isinstance(props.get("min-width"), Relative) else props.get("min-width"),
-                     props.get("max-width")._replace(cq=cq) if isinstance(props.get("max-width"), Relative) else props.get("max-width"),
+                     column_limit(props.get("min-width"), cq),
+                     column_limit(props.get("max-width"), cq),
                      bsizing, background, cpaint,
                      props.get("white-space", parent.space), props.get("overflow-wrap", parent.owrap),
                      props.get("word-break", parent.wbreak),
@@ -5676,7 +5683,7 @@ class Document(PageParser):
         paint = paint_spec(background, box_edges(props, ink, parent_style, opacity, keep_hidden=True) if shown else None)
         if grouped:
             paint = merge_paint(paint, group_background(self.colgroups[-1][5][2]))
-        add_columns(self.tables[-1], spec, count, collapsed, (props.get("min-width"), props.get("max-width"), paint))
+        add_columns(self.tables[-1], spec, count, collapsed, (column_limit(props.get("min-width")), column_limit(props.get("max-width")), paint))
 
     def ensure_css_table(self, parent, stack_depth):
         cur_depth = len(self.containers)

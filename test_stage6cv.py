@@ -146,5 +146,20 @@ class SupportsTests(unittest.TestCase):
         self.assertEqual(outer(block("max-width:200px;max-width:content")), outer(block("max-width:200px")))
 
 
+class ColumnKeywordTests(unittest.TestCase):
+    # <col> / <colgroup> は様式の組み立てを通らないので、内在寸法の min-width / max-width は auto と同じ（ViewerError にしない）。
+    CELL = '<td style="border:1px solid">hello world</td>'
+
+    def test_col_keywords_match_no_keyword(self):
+        bare = outer(f'<table><col><tr>{self.CELL}</tr></table><p>x</p>')
+        for key in ("min-width", "max-width"):
+            for value in ("min-content", "max-content", "fit-content", "fit-content(50px)", "fit-content(20%)"):
+                with self.subTest(key=key, value=value):
+                    self.assertEqual(outer(f'<table><col style="{key}:{value}"><tr>{self.CELL}</tr></table><p>x</p>'), bare)
+                    self.assertEqual(outer(f'<table><colgroup><col style="{key}:{value}"></colgroup><tr>{self.CELL}</tr></table><p>x</p>'), bare)
+                    self.assertEqual(outer(f'<table><colgroup style="{key}:{value}"></colgroup><tr>{self.CELL}</tr></table><p>x</p>'), bare)
+                    self.assertEqual(outer(f'<table><colgroup style="{key}:{value}"><col></colgroup><tr>{self.CELL}</tr></table><p>x</p>'), bare)
+
+
 if __name__ == "__main__":
     unittest.main()
