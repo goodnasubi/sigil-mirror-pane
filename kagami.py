@@ -7011,11 +7011,19 @@ class Document(PageParser):
                 elif mode == "evenly":
                     between = free / (count + 1)
                     lead = round(between)
+                elif mode == "stretch":
+                    # 段6cs: align-content: stretch は余りの横幅を列へ等分して列幅を広げる（normal は先頭寄せのまま）。
+                    carried = 0
+                    for number_ in range(count):
+                        share = int(round(free * (number_ + 1) / count)) - carried
+                        widths_of[number_] += share
+                        carried += share
             offset = lead
             for number_, (column_items, col_w) in enumerate(zip(columns, widths_of)):
                 shift = int(round(between * number_))   # 累積の実数から丸める（誤差を蓄積しない）
                 left = x + (width - offset - shift - col_w if flip else offset + shift)
                 iy = y
+                placed_column = []
                 for item, size, _ in column_items:
                     frame = item["frame"]
                     align = cross(item["info"].align or spec.align)
@@ -7031,10 +7039,29 @@ class Document(PageParser):
                     else:
                         ix = left + {"start": 0, "center": (col_w - iw) // 2, "end": col_w - iw, "stretch": 0}[align]
                     first, bottom, h = column_height(item, ix, iw, iy)
-                    basis = item["info"].basis
-                    if basis is not None and h > bottom - iy and frame is not None and frame.heights[0] is None:
-                        self.stretch_paint(out, first, len(out), frame, ix, iw, iy, bottom - iy, h - (bottom - iy), scale, unit)
-                    iy += h + row_gap
+                    placed_column.append([first, len(out), h, bottom - iy, ix, iw, iy])
+                    iy = bottom + row_gap
+                # 段6cs: 列ごとに flex-grow の余りを配り、justify-content・縦方向の margin:auto で列の中に並べる。
+                heights = [p[2] for p in placed_column]
+                free_v = fixed_height - sum(heights) - row_gap * max(0, len(heights) - 1)
+                grows = [item["info"].grow for item, _, _ in column_items]
+                if free_v > 0 and sum(grows) > 0:
+                    share = free_v * min(1.0, sum(grows))
+                    for p, g in zip(placed_column, grows):
+                        p[2] += int(round(share * g / sum(grows)))
+                    heights = [p[2] for p in placed_column]
+                for (item, _, _), p in zip(column_items, placed_column):
+                    if p[2] > p[3] and item["frame"] is not None and item["frame"].heights[0] is None:
+                        self.stretch_paint(out, p[0], p[1], item["frame"], p[4], p[5], p[6], p[3], p[2] - p[3], scale, unit)
+                positions = (self.auto_positions(heights, max(fixed_height, 0), row_gap,
+                                                 [autos(item)[0] for item, _, _ in column_items],
+                                                 [autos(item)[2] for item, _, _ in column_items])
+                             or self.justify_positions(justify, heights, max(fixed_height, 0), row_gap))
+                natural_top = 0
+                for p, pos in zip(placed_column, positions):
+                    if pos - natural_top:
+                        self.move_rows(out, p[0], 0, pos - natural_top, p[1])
+                    natural_top += p[3] + row_gap
                 offset += col_w + column_gap
             y = y + fixed_height
         elif column:
