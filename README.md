@@ -3324,7 +3324,7 @@ CSS 2.1 の優先（セル > 行 > 行グループ > 列 > 列グループ > 表
 ### 対応範囲
 
 - `height: min-content` / `max-content` / `fit-content`: 内容の高さとして、高さ `auto` と同じ（指定なし）に扱う。`aspect-ratio` と併用したときは、比率で高さを決めない（段6cr までは宣言を無視して比率の高さになっていた）。例: `width:100px; aspect-ratio:2; height:min-content` は高さが比率の 50px ではなく内容の高さ。後から指定した長さ・`auto` が優先する（`height:min-content; height:80px` は 80px、`height:80px; height:min-content` は内容の高さ）。`min-height` / `max-height` の同じキーワードは、内容の高さを下限・上限にするので効果がなく、`min-height: min-content` などを宣言しても表示は変わらない（宣言として受理する。`max-height: min-content` で内容の高さに抑える動作は未対応）。`var()`・`calc()` で後から勝った宣言にも追随する（キーワードの印は `height` の値そのものに持たせ、勝つ宣言が常に一致する）。
-- `box-sizing: border-box` で比率のない列方向 `flex-basis`: 外寸（枠線・padding を含む高さ）として扱う（段6cp では content-box と同じ扱いで、枠線の分だけ大きかった）。折り返しの列でも同じ。`content-box`・行方向・比率つき（外寸の比率）は変わらない。内容が `flex-basis` より高ければ内容の高さが残る。上下の `margin` は外寸の外側に別に足す（`flex-basis:80px; margin:10px 0` は 80 + 20 の位置を占める）。比率つきでも同じ。
+- `box-sizing: border-box` で比率のない列方向 `flex-basis`: 外寸（枠線・padding を含む高さ）として扱う（段6cp では content-box と同じ扱いで、枠線の分だけ大きかった）。折り返しの列でも同じ。`content-box`・行方向・比率つき（外寸の比率）は変わらない。内容が `flex-basis` より高ければ内容の高さが残る。上下の `margin` は外寸の外側に別に足す（`flex-basis:80px; margin:10px 0` は 80 + 20 の位置を占める）。比率つきでも同じ（`flex-grow` で伸びた後の幅の置き直しでも、外寸の高さは margin を除いた分で比率の幅を決める）。
 
 ### 現行維持（試験で固定）
 

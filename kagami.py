@@ -7133,7 +7133,7 @@ class Document(PageParser):
                             and item["info"].grow > 0 and item["info"].basis is not None
                             and cross(item["info"].align or spec.align) != "stretch"
                             and not (autos(item)[1] or autos(item)[3])):
-                        inner_h = p[2] if frame.ratio[1] else p[2] - item["vsides"]
+                        inner_h = p[2] - item["vmargin"] if frame.ratio[1] else p[2] - item["vsides"]
                         content = round(inner_h * frame.ratio[0])
                         if frame.ratio[1]:
                             content = max(0, content - item["sides"])

@@ -103,6 +103,15 @@ class BorderBoxBasisTests(unittest.TestCase):
         self.assertEqual(coords(flex("box-sizing:border-box;flex-basis:80px;aspect-ratio:2;margin:10px 0", COLUMN, 2)),
                          [(2, 12), (2, 112), (0, 300)])
 
+    def test_grow_regrow_keeps_margins_out_of_the_ratio_width(self):
+        # grow 後の置き直しでも、border-box＋比率の高さは margin を除いた外寸（スロット 200 − 20 = 180、幅 90）。
+        html = ('<div style="display:flex;flex-direction:column;height:200px;align-items:flex-start">'
+                '<div style="box-sizing:border-box;flex-basis:80px;aspect-ratio:0.5;flex-grow:1;'
+                'border:2px solid;margin:10px 0">a</div></div>')
+        self.assertEqual(outer(html), [0, 10, 90, 190])
+        plain = html.replace("margin:10px 0", "margin:0")
+        self.assertEqual(outer(plain), [0, 0, 100, 200])
+
     def test_the_ratio_case_is_unchanged(self):
         self.assertEqual(outer(flex("box-sizing:border-box;flex-basis:80px;aspect-ratio:2", COLUMN)), [0, 0, 160, 80])
 
