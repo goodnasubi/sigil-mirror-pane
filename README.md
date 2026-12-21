@@ -3282,3 +3282,39 @@ CSS 2.1 の優先（セル > 行 > 行グループ > 列 > 列グループ > 表
 ### 実ページの確認（段6cr）
 
 この環境では実ページの取得をしていないため、固定の試験ページ（`test_stage6cr.py`）で確認しました。
+
+## 段6cs　grid/flex 残り補完3
+
+### 対応範囲
+
+- 列方向 flex の折り返し（`height` 確定時）の**列ごとの `justify-content`**: 各列の中で、その列の高さの余り（`height` − 列のアイテムの高さ − `row-gap`）を `flex-end` / `center` / `space-between` / `space-around` / `space-evenly` で配る（`column-reverse` では始端・終端が入れ替わる）。列の高さの合計が違えば、列ごとに余りも違う。
+- 列ごとの **`flex-grow`**: 各列の余りを、その列のアイテムの `flex-grow` の比で配る（合計が 1 未満なら余りの一部だけ。nowrap の列方向と同じ式）。伸びたアイテムの背景・枠線も伸びた高さまで広がる。アイテムが 1 件だけの列でも、`flex-grow` があればその列の高さいっぱいまで伸びる。
+- 縦方向の `margin: auto`（`margin-top: auto` など）は、`flex-grow` の後の列の余りを吸収する（`justify-content` より優先）。
+- `align-content: stretch`: 余りの横幅を列へ等分して列幅を広げる（列の中の `align-items: stretch` のアイテムも広がった幅になる）。`wrap-reverse` との組み合わせも同じ。余りがなければ変わらない。
+
+### 現行維持（試験で固定）
+
+- `align-content: normal`（既定）は先頭寄せのまま、列を広げない。CSS の `normal` は flex では `stretch` と同じ振る舞いだが、広げると既存の列折り返しのページ（段6co・6cp・6cq の代表ケース）の列の位置が一斉に変わるため、この段では行わない（明示の `stretch` だけが広げる）。
+- `height` 未確定時の列方向の折り返し（従来どおり折り返さない）、`subgrid`（`grid-template-rows: subgrid`）の行高共有は未対応のまま（段6co・6cq の代表ページで固定）。いずれも 1 段に収まらないため、別 Issue への切り出しは見張りの判断に委ねる。
+
+### `@supports` と `@container style()`
+
+新しく解釈する宣言はない（`justify-content`・`align-content: stretch`・`flex-grow` は従来から真、不正値は偽）。
+
+### 既存試験の期待値の差し替え
+
+- `test_stage6cq.py::test_stretch_and_normal_keep_the_columns_at_the_start` を、`stretch` を外した `test_normal_and_start_keep_the_columns_at_the_start` へ差し替えた（`stretch` は本段で列を広げる。試験は `test_stage6cs.py`）。
+- 段6co・6cp・6cq の列折り返しの代表ケース（`justify-content` と `flex-grow` が既定）の座標は変わらない（`test_stage6cs.py::test_column_wrap_with_start_justify_and_no_grow_matches_the_old_placement`）。
+
+### 影響するページ・未対応
+
+- 影響するのは、列方向 flex の折り返し（`height` 確定）で `justify-content`（先頭寄せ以外）・`flex-grow`・縦方向の `margin: auto`・`align-content: stretch` を使うページだけ。使わないページ、nowrap の列方向、行方向の表示は変えない。
+- 未対応: 上記「現行維持」の各項目。
+
+### 上限と信頼境界
+
+上限（`MAX_*` など）と信頼境界は変えていない（画像・動画・サブリソースの取得は始めない）。
+
+### 実ページの確認（段6cs）
+
+この環境では実ページの取得をしていないため、固定の試験ページ（`test_stage6cs.py`）で確認しました。

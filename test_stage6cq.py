@@ -55,9 +55,9 @@ class ColumnPlacementTests(unittest.TestCase):
         self.assertEqual([x for x, _ in coords(column("align-content:space-around", MIXED))[:4]], [45, 45, 175, 175])
         self.assertEqual([x for x, _ in coords(column("align-content:space-evenly", MIXED))[:4]], [60, 60, 160, 160])
 
-    def test_stretch_and_normal_keep_the_columns_at_the_start(self):
-        # 列を広げる stretch は行わない（start と同じ）。
-        for value in ("normal", "stretch", "flex-start"):
+    def test_normal_and_start_keep_the_columns_at_the_start(self):
+        # normal・flex-start は先頭寄せ。stretch は段6cs で列を広げるようになった（test_stage6cs）。
+        for value in ("normal", "flex-start"):
             with self.subTest(value=value):
                 self.assertEqual(coords(column(f"align-content:{value}", MIXED))[:4], [(0, 0), (0, 30), (40, 0), (40, 30)])
 
