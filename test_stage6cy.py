@@ -73,9 +73,8 @@ class GridTrackCqTests(unittest.TestCase):
             with self.subTest(style=style):
                 self.assertEqual(grid(style), grid(""))
 
-    def test_shorthands_are_not_interpreted(self):
-        # 未対応（現行維持）: grid-template / grid の中の cq 単位は宣言ごと無視する。
-        self.assertEqual(grid("grid-template:50cqw / 50cqw"), grid(""))
+    def test_shorthand_since_stage6cz(self):
+        self.same("grid-template:50cqw / 50cqw", "grid-template:100px / 100px")
 
 
 class SupportsTests(unittest.TestCase):
