@@ -3095,3 +3095,37 @@ CSS 2.1 の優先（セル > 行 > 行グループ > 列 > 列グループ > 表
 ### 実ページの確認（段6cm）
 
 この環境では実ページの取得をしていないため、固定の試験ページ（`test_stage6cm.py`）で確認しました。
+
+## 段6cn　aspect-ratio 残り補完3
+
+### 対応範囲
+
+- `flex-basis`（`auto` 以外）のある `aspect-ratio` アイテムは、主軸の大きさが `width` とは別に決まるため、高さを `width` ではなく配置後の幅（`flex-basis`・`flex-grow`・`flex-shrink` を反映した幅）から比率で求める。従来は `flex-basis:200px; width:300px; aspect-ratio:2` のとき高さが `width` 側（300）から決まっていた。`flex:1` に `width` を併記したアイテムも同様。
+
+### 現行維持（試験で固定）
+
+- 幅が確定した flex アイテムで交差軸が引き伸ばされると stretch が比率の高さに優先する（CSS と同じ）。`align-items: flex-start` では比率の高さ。
+- 列方向の flex では、幅が引き伸ばされ高さは比率から求める。列方向の `flex-basis` は段6bh のとおり高さの下限として扱い、比率の高さが大きければそちらが残る（未対応: `flex-basis` による高さの確定）。
+- grid の自動行は、引き伸ばされた（または `justify-items` で決まる）幅から比率で求めた高さに従う。`min-height`・`height` との併用も固定。
+- 幅が `%` で確定している箱では `min-height` / `max-height` は高さだけに掛かり、幅へは移さない（CSS と同じ。幅が `auto` の箱だけ段6cl・6cm の移しの対象）。
+
+### `@supports` と `@container style()`
+
+新しく解釈する宣言はない。`@supports (aspect-ratio: 2)`・`(flex-basis: 80px)` は真、不正な比率は偽で、不正な宣言はその宣言だけが無視され後続の規則が効く。
+
+### 既存試験の期待値の差し替え
+
+なし。
+
+### 影響するページ・未対応
+
+- 影響するのは、`flex-basis` と `width`（または `flex:` ＋ `width`）を併記した `aspect-ratio` の flex アイテム（高さが変わる）のみ。`aspect-ratio` や `flex-basis` を使わないページは変えない。
+- 未対応: 列方向の `flex-basis` による高さの確定、`flex-wrap` との組み合わせの網羅、flex・grid の `min-content` 系の交差軸。
+
+### 上限と信頼境界
+
+上限（`MAX_*` など）と信頼境界は変えていない（画像・動画・サブリソースの取得は始めない）。
+
+### 実ページの確認（段6cn）
+
+この環境では実ページの取得をしていないため、固定の試験ページ（`test_stage6cn.py`）で確認しました。
