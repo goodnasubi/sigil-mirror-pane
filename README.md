@@ -3244,3 +3244,41 @@ CSS 2.1 の優先（セル > 行 > 行グループ > 列 > 列グループ > 表
 ### 実ページの確認（段6cq）
 
 この環境では実ページの取得をしていないため、固定の試験ページ（`test_stage6cq.py`）で確認しました。
+
+## 段6cr　aspect-ratio 残り補完5
+
+### 対応範囲
+
+- 列方向 flex（折り返しを含む）で、幅が `stretch`（`align-items` / `align-self: stretch`、幅 `auto`）で確定し、`flex-basis` と `aspect-ratio` を併用するアイテム: 高さを比率ではなく `flex-basis` から決める（内容が大きければ内容の高さ。`box-sizing: content-box` の枠線・padding は外側に足し、`border-box` の比率つきでは外寸）。例: 幅 200px の列 flex で `flex-basis:60px; aspect-ratio:2` は高さ 60px（比率なら 100px）。背景・枠線は `flex-basis` の高さまで伸びる。`height` または `width` を指定したアイテム、`flex-basis` のないアイテム、行方向の表示は変えない。CSS では `flex-basis` が主軸（縦）の大きさを決め、幅は stretch で決まるため、比率の高さを使わないのが正しい。
+- 列方向 `flex-grow` で伸びた高さへの比率幅の追随: 幅 `auto`・stretch でない揃え・`flex-basis` つきの `aspect-ratio` アイテムは、伸びた高さ（`border-box` の比率では外寸）に比率を掛けた幅になる（`min-width` / `max-width` の clamp と最小 1px を数える）。伸びた高さが分かってから、その幅でもう一度置き直す。例: `flex-basis:80px; aspect-ratio:2; flex-grow:1` を高さ 300px の列に 2 つ → 幅は 164px から 296px（高さは 150px）。`stretch` のアイテム・横方向の `margin: auto` のあるアイテム・`flex-grow` のないアイテムは変えない。
+- 収縮幅コンテナ（`inline-flex`・float・絶対配置の列 flex）の幅の計算で、`flex-basis × 比率` の幅にアイテムの `min-width` / `max-width`（% は基準がないので数えない）と下限（最小 1px）を数える。ブロックの flex と同じ幅になる。段6cp の「clamp を数えない」固定を差し替えた。
+
+### 現行維持（試験で固定）
+
+- `min-height: min-content` / `max-content`・`height: min-content` などの内在寸法キーワードは解釈せず（宣言を無視）、ブロックでは内容の高さと同じ結果になる（段6cp と同じ）。flex・grid アイテムの交差軸の `min-height: auto` の縮小下限も、この段では扱わない（1 段に収まらないため未対応。別 Issue への切り出しは見張りの判断に委ねる）。
+- `box-sizing: border-box` で比率のない列方向 `flex-basis` は content-box と同じ扱い、コンテナ高さ不足時のあふれは従来どおり（Issue の必須範囲外）。
+- `min-width` / `max-width` の % は、収縮幅コンテナの幅の計算では数えない（基準が決まらないため）。
+
+### `@supports` と `@container style()`
+
+新しく解釈する宣言はない（`(aspect-ratio: 2)`・`(flex-basis: 60px)` は真、不正な比率と `min-height: min-content` は偽のまま）。
+
+### 既存試験の期待値の差し替え
+
+- `test_stage6cp.py::test_stretch_keeps_the_ratio_height` → `test_stretch_uses_the_basis_height`（高さ 162 → 84）。
+- `test_stage6cn.py::test_column_flex_basis_stays_a_height_lower_bound` → `test_column_flex_basis_decides_the_height_when_stretched`（高さ 162 → 66）。
+- `test_stage6cp.py::test_grow_does_not_follow_the_ratio_in_a_column` → `test_grow_follows_the_ratio_in_a_column`（幅 164 → 296）。
+- `test_stage6cp.py` の収縮幅の clamp を数えない固定 4 件（`test_shrink_to_fit_widths_*`・`test_container_width_*`・`test_float_and_absolute_*`）を、clamp を数える期待（min-width 200px → アイテム 204、container 206、max-width 100px → 104・106）へ差し替えた。`flex-basis:0` の最小 1px は幅 1px のアイテムと同じ表示のまま。
+
+### 影響するページ・未対応
+
+- 影響するのは、列方向 flex で `flex-basis` と `aspect-ratio` を併用するアイテム（stretch の高さ・`flex-grow` の幅）と、収縮幅の列 flex（`inline-flex`・float・絶対配置）でアイテムに `min-width` / `max-width` を指定したページだけ。使わないページ、行方向の flex・grid・ブロックの表示は変えない。
+- 未対応: 上記「現行維持」の各項目。
+
+### 上限と信頼境界
+
+上限（`MAX_*` など）と信頼境界は変えていない（画像・動画・サブリソースの取得は始めない）。
+
+### 実ページの確認（段6cr）
+
+この環境では実ページの取得をしていないため、固定の試験ページ（`test_stage6cr.py`）で確認しました。
