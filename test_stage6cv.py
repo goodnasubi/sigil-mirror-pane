@@ -1,5 +1,5 @@
 """段6cv　aspect-ratio・内在寸法残り補完8（min-width / max-width の内在寸法キーワード・fit-content(<長さ>)・
-flex / grid アイテム・inline-block の現行維持・@supports の真偽）。"""
+flex / grid アイテムの現行維持・@supports の真偽）。"""
 
 import unittest
 
@@ -92,12 +92,11 @@ class FitContentLengthTests(unittest.TestCase):
 
 
 class CurrentBehaviourTests(unittest.TestCase):
-    # 現行維持（試験で固定）: flex・grid アイテム・inline-block・表の width キーワードは auto と同じ。
-    def test_flex_grid_items_and_inline_block_treat_the_keywords_as_auto(self):
+    # 現行維持（試験で固定）: flex・grid アイテム・表の width キーワードは auto と同じ。
+    def test_flex_grid_items_treat_the_keywords_as_auto(self):
         contexts = {
             "flex": '<div style="display:flex"><div style="{};border:1px solid">hello world</div><div style="border:1px solid">b</div></div><p>x</p>',
             "grid": '<div style="display:grid;grid-template-columns:300px"><div style="{};border:1px solid">hello world</div></div><p>x</p>',
-            "inline-block": '<div style="display:inline-block;{};border:1px solid">hello world</div><p>x</p>',
         }
         for name, html in contexts.items():
             auto = html.format("width:auto")
@@ -112,9 +111,9 @@ class CurrentBehaviourTests(unittest.TestCase):
         self.assertEqual(outer(html.format("flow-root", "max-width:max-content")), [0, 0, 244, 24])
         self.assertEqual(outer(html.format("flow-root", "width:fit-content(100px)")), [0, 0, 104, 64])
 
-    def test_absolute_blocks_ignore_the_limit_keywords(self):
+    def test_absolute_blocks_apply_the_limit_keywords(self):
         html = '<div style="position:absolute;{};border:2px solid">hello world foo</div><p>x</p>'
-        self.assertEqual(outer(html.format("max-width:min-content")), outer(html.format("")))
+        self.assertEqual(outer(html.format("max-width:min-content")), outer(html.format("width:96px")))
 
 
 class UnchangedTests(unittest.TestCase):

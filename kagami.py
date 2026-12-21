@@ -1460,7 +1460,7 @@ def column_limit(value, cq=None):
     return value._replace(cq=cq) if isinstance(value, Relative) else value
 
 
-def content_size(value):
+def content_size(value, *, width=False):
     # 段6cv: 内在寸法キーワード（fit-content(<長さ>) を含む）なら (種類, 上限) を返す。上限は (数, %か) または配置時に解決する Relative。
     if value in CONTENT_SIZES:
         return value, None
@@ -1478,8 +1478,10 @@ def content_size(value):
         return "fit-content", (min(1638400, parsed[0]), False)
     if match := LENGTH.fullmatch(arg):
         number, unit = float(match[1]), match[2]
-        if number < 0 or not math.isfinite(number) or (unit and unit.startswith("cq")) or (not unit and number):
+        if number < 0 or not math.isfinite(number) or (not unit and number):
             return None
+        if unit and unit.startswith("cq"):
+            return ("fit-content", Relative(f"calc({arg})")) if width else None
         if unit in ("em", "rem"):
             number *= 16
         return "fit-content", (min(1638400, number), unit == "%")
@@ -2515,6 +2517,52 @@ def percent_spec(spec):
         not isinstance(spec, Relative) and isinstance(spec, tuple) and bool(spec[1]))
 
 
+def intrinsic_resolver(keyword, box, width, scale, measure):
+    sides = box.inset[1] + box.inset[3]
+    # 段6da: 外寸から margin を除く枠線と padding だけを引いてから内在幅と比較する。
+    trim = sides - box.margin[1] - box.margin[3] if keyword.border_box else 0
+
+    def content_px(spec):
+        while isinstance(spec.limit, Relative):
+            parsed = calculate(spec.limit.source, width / scale, keyword.cq)
+            if parsed and parsed[0] is not None and parsed[0] >= 0:
+                limit = (min(parsed[0], 1638400), False)
+                break
+            spec = spec.previous
+            if spec is None:
+                return None
+            if isinstance(spec, Relative):
+                spec = spec._replace(cq=keyword.cq)
+            if not isinstance(spec, (IntrinsicWidth, IntrinsicLimit)):
+                return max(0, pixels(spec, width, scale) - trim)
+        else:
+            limit = spec.limit
+        if spec == "min-content":
+            return measure(True)
+        most = measure(False)
+        if spec != "fit-content" or (isinstance(spec, IntrinsicWidth) and limit is None):
+            return most
+        least = measure(True)
+        available = pixels(limit, width, scale) - trim if limit else max(1, width - sides)
+        return min(most, max(least, available))
+
+    return content_px, trim
+
+
+def shrink_widths(frame, box, width, scale, measure):
+    # 段6db: 収縮幅を決める前に内在寸法を通常の内容幅指定へ変換する。
+    keyword = frame.intrinsic
+    resolve, trim = intrinsic_resolver(keyword, box, width, scale, measure)
+    widths = list(frame.widths)
+    floor = 1
+    for i, spec in enumerate((keyword.kind and keyword, keyword.lo, keyword.hi)):
+        if spec and (value := resolve(spec)) is not None:
+            widths[i] = (value / scale, False)
+            if i != 1 and trim and spec.limit:
+                floor = 0
+    return widths, floor
+
+
 def pixels(length, containing, scale, fallback=0):
     if length is None:
         return fallback
@@ -2887,10 +2935,10 @@ def parse_value(name, value):
             result[name] = (0.0, False)
         elif name in LENGTH_KEYS and name not in GAP_KEYS and value == ("none" if name.startswith("max-") else "auto"):
             result[name] = None
-        elif name == "width" and (spec := content_size(value)):
+        elif name == "width" and (spec := content_size(value, width=True)):
             result[name] = IntrinsicWidth(spec[0])
             result[name].limit = spec[1]
-        elif name in ("min-width", "max-width") and (spec := content_size(value)):
+        elif name in ("min-width", "max-width") and (spec := content_size(value, width=True)):
             # 段6cv: min-width / max-width の内在寸法キーワード（ブロックだけが解釈する）。
             result[name] = IntrinsicLimit(spec[0])
             result[name].limit = spec[1]
@@ -6335,6 +6383,7 @@ class Document(PageParser):
         self.subgrids = {}
         self.zoom = zoom
         self.viewport_width = width
+        self.inline_measures = {}
         self.viewport_height = (DEFAULT_VIEWPORT_HEIGHT * (zoom // 100)
                                 if viewport_height is None else viewport_height)
         self.fixed_count = 0
@@ -6777,13 +6826,18 @@ class Document(PageParser):
                         box.first_heading = len(self.headings)
                         sides = box.inset[1] + box.inset[3]
                         _, right_val, _, left_val = frame.offset
+                        floor = 1
+                        if frame.intrinsic:
+                            (preferred, minimum, maximum), floor = shrink_widths(
+                                frame, box, cb_width, scale,
+                                lambda least: self.natural_width(blocks, position, index, frame, least))
                         width_cap = max(cb_width, available)
                         if preferred is None and left_val is not None and right_val is not None:
                             l_px = pixels(left_val, cb_width, scale)
                             r_px = pixels(right_val, cb_width, scale)
                             stretched = max(0, cb_width - l_px - r_px - sides)
                             target = min(stretched, pixels(maximum, cb_width, scale, stretched))
-                            content = max(1, pixels(minimum, cb_width, scale), target)
+                            content = max(floor, pixels(minimum, cb_width, scale), target)
                             box.width = min(width_cap, content + sides)
                         else:
                             natural = cb_width or available
@@ -6792,7 +6846,7 @@ class Document(PageParser):
                             target = min(pixels(preferred, cb_width, scale, natural),
                                          pixels(maximum, cb_width, scale,
                                                 natural if preferred is None else width_cap))
-                            content = max(1, pixels(minimum, cb_width, scale), target)
+                            content = max(floor, pixels(minimum, cb_width, scale), target)
                             box.width = min(width_cap, content + sides)
                         cur_out = []
                         floats.clear()
@@ -6826,32 +6880,9 @@ class Document(PageParser):
                         shrink = isinstance(frame.flex, BlockBox) and frame.flex.kind == "table"
                         keyword = frame.intrinsic if frame.intrinsic and not (isinstance(frame.flex, BlockBox) and frame.flex.kind != "flow-root") else None
                         if keyword:
-                            # 段6da: 外寸から margin を除く枠線と padding だけを引いてから内在幅と比較する。
-                            trim = sides - box.margin[1] - box.margin[3] if keyword.border_box else 0
-
-                            def content_px(spec):
-                                while isinstance(spec.limit, Relative):
-                                    parsed = calculate(spec.limit.source, width / scale, keyword.cq)
-                                    if parsed and parsed[0] is not None and parsed[0] >= 0:
-                                        limit = (min(parsed[0], 1638400), False)
-                                        break
-                                    spec = spec.previous
-                                    if spec is None:
-                                        return None
-                                    if isinstance(spec, Relative):
-                                        spec = spec._replace(cq=keyword.cq)
-                                    if not isinstance(spec, (IntrinsicWidth, IntrinsicLimit)):
-                                        return max(0, pixels(spec, width, scale) - trim)
-                                else:
-                                    limit = spec.limit
-                                if spec == "min-content":
-                                    return self.natural_width(blocks, position, index, frame, True)
-                                most = self.natural_width(blocks, position, index, frame)
-                                if spec != "fit-content" or (isinstance(spec, IntrinsicWidth) and limit is None):
-                                    return most
-                                least = self.natural_width(blocks, position, index, frame, True)
-                                available = pixels(limit, width, scale) - trim if limit else max(1, width - sides)
-                                return min(most, max(least, available))
+                            content_px, trim = intrinsic_resolver(
+                                keyword, box, width, scale,
+                                lambda least: self.natural_width(blocks, position, index, frame, least))
 
                         if preferred is None:
                             resolved = content_px(keyword) if keyword and keyword.kind else None
@@ -8508,6 +8539,17 @@ class Document(PageParser):
         sides = box.inset[1] + box.inset[3]
         preferred, lo_w, hi_w = frame.widths
         avail = max(1, max_width - sides)
+        floor = 1
+        if isinstance(spec, BlockBox) and spec.kind == "inline" and frame.intrinsic:
+            # 入れ子の fit-content でも同じ箱の最小・最大内容幅を繰り返し測らない。
+            def measure(least):
+                key = (id(ig), least)
+                if key not in self.inline_measures:
+                    neutral, rebased = self.inline_block_blocks(ig)
+                    self.inline_measures[key] = self.natural_width(rebased, 0, 0, neutral, least)
+                return self.inline_measures[key]
+
+            (preferred, lo_w, hi_w), floor = shrink_widths(frame, box, max_width, scale, measure)
         if preferred is not None:
             content = pixels(preferred, max_width, scale)
         elif isinstance(spec, BlockBox):
@@ -8604,7 +8646,7 @@ class Document(PageParser):
                     col_ws.append(nat)
             content = sum(col_ws) + col_gap * max(0, len(col_ws) - 1)
         target = min(content, pixels(hi_w, max_width, scale, max_width))
-        content = max(1, pixels(lo_w, max_width, scale), target)
+        content = max(floor, pixels(lo_w, max_width, scale), target)
         return min(max_width, content + sides)
 
     def inline_block_blocks(self, ig):
