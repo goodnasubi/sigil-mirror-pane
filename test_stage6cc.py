@@ -54,7 +54,8 @@ class WhiteSpaceTests(unittest.TestCase):
         self.assertEqual(texts('<div style="white-space:nowrap">a<br>b</div>'), ["a", "b"])
 
     def test_unsupported_and_invalid_values_are_ignored(self):
-        self.assertEqual(texts(BOX % ("white-space:break-spaces", LONG)), ["abcd efg", "hijkl mn"])
+        # 段6cd で break-spaces に対応したため、未対応の例は不正な語に差し替えた。
+        self.assertEqual(texts(BOX % ("white-space:bogus-spaces", LONG)), ["abcd efg", "hijkl mn"])
         self.assertEqual(texts(BOX % ("white-space:nowrap;white-space:bogus", LONG)), [LONG])
 
     def test_zoom_200(self):
@@ -204,17 +205,17 @@ class SupportsTests(unittest.TestCase):
     def test_supported_forms_are_true(self):
         for decl in ("white-space:nowrap", "white-space:pre-line", "overflow-wrap:anywhere", "word-break:keep-all",
                      "text-overflow:ellipsis", "list-style-type:lower-roman", "list-style:none",
-                     "list-style-position:inside", "list-style:square inside"):
+                     "list-style-position:inside", "list-style:square inside", "white-space:break-spaces"):
             self.assertTrue(supports_matches(f"({decl})"), decl)
 
     def test_unsupported_forms_are_false(self):
-        for decl in ("white-space:break-spaces", "overflow-wrap:bogus", "word-break:break-word", "text-overflow:fade",
+        for decl in ("white-space:bogus-spaces", "overflow-wrap:bogus", "word-break:break-word", "text-overflow:fade",
                      "list-style-type:hiragana", "list-style:url(a.png)", "list-style-position:middle"):
             self.assertFalse(supports_matches(f"({decl})"), decl)
 
     def test_supports_selects_the_rule(self):
         css = ("@supports (white-space:nowrap){div{white-space:nowrap}} "
-               "@supports (white-space:break-spaces){div{white-space:pre}}")
+               "@supports (white-space:bogus-spaces){div{white-space:pre}}")
         self.assertEqual(texts(f'<style>{css}</style>' + BOX % ("", LONG)), [LONG])
 
     def test_container_style_query(self):
