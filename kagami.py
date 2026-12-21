@@ -5028,6 +5028,7 @@ class Document(PageParser):
                         cell.hide_empty = style.ecells == "hide"
                         # 段6bw: 表の外側の祖先の枠は、通常のセルと同じく数えない。
                         cell.fixed_height = fixed_height(style.boxes[ct.base_boxes_len:])
+                        self.row_hidden_sides(cell)
                         table.current_row.append(cell)
                         self.enter_container(cell.blocks)
                         self.css_parts.append((len(self.stack) - 1, "anon_td", ct, True))
@@ -5693,6 +5694,7 @@ class Document(PageParser):
                         ct.implicit_row = True
                     cell = Cell(False, 1, 1, cur_style.visible, None)
                     cell.hide_empty = cur_style.ecells == "hide"
+                    self.row_hidden_sides(cell, False)
                     table.current_row.append(cell)
                     self.enter_container(cell.blocks)
                     self.current = None
@@ -5734,13 +5736,16 @@ class Document(PageParser):
             return None
         return self.css.style("span", {}, style, props, self.css.container_sizes(state.context))
 
-    def row_hidden_sides(self, cell):
+    def row_hidden_sides(self, cell, own=True):
         # 段6ce: HTML の td・th を含む tr・行グループの border-style: hidden の辺（最も近い行・行グループだけ）。
         # 段6cf: display: table-row 系の CSS 行・行グループも同じ扱い。
         cell.group_id = self.tables[-1].group_id
         row = group = False
-        for tag, style, _ in reversed(self.stack[:-1]):
+        for tag, style, _ in reversed(self.stack[:-1] if own else self.stack):
             role = style.table_role or tag
+            # 段6cf: セル（td・th・table-cell）を越えた外側の行・行グループは、内側の表には及ばない。
+            if tag in CELLS or role == "td":
+                break
             if tag == "table" or style.disp in ("table", "block table", "inline-table", "inline table"):
                 break
             if role == "tr" and not row:
@@ -8694,6 +8699,10 @@ class Document(PageParser):
                             # 段6cf: 縦並びの表の列要素・列グループの hidden（1 つの列だけを占めるセル）。
                             pending.setdefault(stack_column, []).append(
                                 [cell, self.cell_border(out, begin, x, x + width, cell), set()])
+                        elif table.collapse and stack_span > 1 and stack_column is not None:
+                            # 跨ぐセルは対象外だが、その列の最初・最後のセルの判定には数える。
+                            for spanned in range(stack_column, stack_column + stack_span):
+                                pending.setdefault(spanned, []).append(None)
                         tops.append(begin)
                         ys.append(before)
                         bottoms.append(y)
@@ -8719,12 +8728,13 @@ class Document(PageParser):
                 if column_hidden(table, column, 1) or column_hidden(table, column + 1, 3):
                     shut.add(1)
                 for item in items:
-                    item[2].update(shut)
-                if column_hidden(table, column, 0):
+                    if item is not None:
+                        item[2].update(shut)
+                if column_hidden(table, column, 0) and items[0] is not None:
                     items[0][2].add(0)
-                if column_hidden(table, column, 2):
+                if column_hidden(table, column, 2) and items[-1] is not None:
                     items[-1][2].add(2)
-                for cell, ref, shut_sides in items:
+                for cell, ref, shut_sides in (item for item in items if item is not None):
                     if shut_sides:
                         table.derived[id(cell)] = set(shut_sides)
                         if ref is not None:

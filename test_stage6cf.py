@@ -73,6 +73,31 @@ class CssRowHiddenTests(unittest.TestCase):
         self.assertEqual(sides(css_table("border-right:2px hidden #f00"))[0], [0, 1, 2, 3])
 
 
+class AnonymousCellAndBoundaryTests(unittest.TestCase):
+    CELL = f'<div style="display:table-cell;{SOLID}">c</div>'
+
+    def rows(self, style, first, group=False):
+        body = (f'<div style="display:table-row;{style}">{first}</div><div style="display:table-row">{self.CELL}</div>')
+        if group:
+            body = f'<div style="display:table-row-group;{style}">{first}</div><div style="display:table-row-group">{self.CELL}</div>'
+        return f'<div style="display:table;border-collapse:collapse">{body}</div>'
+
+    def test_anonymous_cells_in_a_row_follow_the_row_hidden(self):
+        # 行の中の匿名セル（文字・ブロックだけ）にも、行・行グループの hidden が効く（次の行の上辺が省かれる）。
+        for first in ("a", "<div>a</div>"):
+            self.assertEqual(sides(self.rows("border-bottom:2px hidden #f00", first)), [[1, 2, 3]], first)
+            self.assertEqual(sides(self.rows("", first)), [[0, 1, 2, 3]], first)
+
+    def test_anonymous_cells_in_a_row_group(self):
+        self.assertEqual(sides(self.rows("border-bottom:2px hidden #f00", "a", group=True)), [[1, 2, 3]])
+
+    def test_an_outer_row_group_does_not_leak_into_an_implicit_inner_table(self):
+        inner = f'<div style="display:table-row"><div style="display:table-cell;{SOLID}">x</div></div>' * 2
+        make = lambda style: (f'<table style="border-collapse:collapse"><tbody style="{style}"><tr><td>{inner}</td></tr>'
+                              '</tbody></table>')
+        self.assertEqual(sides(make("border-bottom:2px hidden #f00")), sides(make("")))
+
+
 class ColumnBeatsTableTests(unittest.TestCase):
     def table(self, cols, mode="collapse", rows=TR, **kw):
         return red(table(cols + rows, mode, RED), **kw)
@@ -196,6 +221,15 @@ class StackedColumnHiddenTests(unittest.TestCase):
         html = ('<table style="border-collapse:collapse"><col style="border-right:2px hidden #f00">' + "<col>" * 10 +
                 f'<tr><td colspan="2" style="{SOLID}">s</td>{cells}</tr></table>')
         self.assertEqual(sides(html), [[0, 1, 2, 3]] * 12)
+
+    def test_a_spanning_first_cell_keeps_the_top_of_the_next_cell(self):
+        # 先頭が複数列を跨ぐセルのとき、列の上 hidden は次のセルに及ばない（下 hidden は列の最後のセルに当たる）。
+        cells = "".join(f'<td style="{SOLID}">c{i}</td>' for i in range(10))
+        html = ('<table style="border-collapse:collapse"><col style="border-top:2px hidden #f00;border-bottom:2px hidden #f00">'
+                + "<col>" * 11 + f'<tr><td colspan="2" style="{SOLID}">s</td>{cells}</tr><tr><td style="{SOLID}">n</td></tr></table>')
+        got = sides(html)
+        self.assertEqual(got[0], [0, 1, 2, 3])
+        self.assertEqual(got[-1], [0, 1, 3])
 
     def test_no_hidden_columns_leave_the_page_unchanged(self):
         self.assertEqual(sides(stacked("")), self.PLAIN)
