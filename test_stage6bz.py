@@ -314,3 +314,30 @@ class ReviewFixTests(unittest.TestCase):
         html = ('<table style="border-collapse:collapse"><colgroup><col><col style="border:1px solid #000"></colgroup>'
                 '<tr><td style="border-right:1px solid #000">a</td><td>b</td></tr></table>')
         self.assertFalse(self.boundary_lefts(html))
+
+    def count_boundary_lines(self, html, x=None):
+        # 2 列の表の境界に描かれる縦の線の本数: 左列側の右辺（左端 0 の枠）と右列側の左辺（左端が 0 より右の枠）。
+        total = 0
+        for left, top, right, bottom, lines in borders(html):
+            for side, *_ in lines:
+                if (side == 1 and left == 0) or (side == 3 and left > 0):
+                    total += 1
+        return total
+
+    def test_right_cell_own_left_border_merges_with_left_column_right(self):
+        col = '<colgroup><col style="border:1px solid #000"><col></colgroup>'
+        html = (f'<table style="border-collapse:collapse">{col}<tr><td>a</td>'
+                '<td style="border-left:1px solid #000">b</td></tr></table>')
+        self.assertEqual(self.count_boundary_lines(html, 48), 1)
+        both = ('<table style="border-collapse:collapse"><colgroup><col style="border:1px solid #000">'
+                '<col style="border:1px solid #000"></colgroup><tr><td>a</td>'
+                '<td style="border-left:1px solid #000">b</td></tr></table>')
+        self.assertEqual(self.count_boundary_lines(both, 48), 1)
+
+    def test_right_cell_rowspan_with_mixed_left_cells_keeps_one_line_per_row(self):
+        col = '<colgroup><col style="border:1px solid #000"><col></colgroup>'
+        html = (f'<table style="border-collapse:collapse">{col}<tr><td>a</td>'
+                '<td rowspan="2" style="border-left:1px solid #000">b</td></tr>'
+                '<tr><td style="visibility:hidden">c</td></tr></table>')
+        # 1 行目は右セルの左辺と統合して左列の右辺を省き、2 行目は左列の区間が描かれない。右辺は 1 本も残らない。
+        self.assertEqual(sum(side == 1 for _, _, _, _, lines in borders(html) for side, *_ in lines), 0)

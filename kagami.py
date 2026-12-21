@@ -8084,7 +8084,7 @@ class Document(PageParser):
         row_ys, row_bottoms = rows
         last = len(row_ys) - 1
         fills, borders = [], []
-        for index, cell, left, right, (background, lines), column, boundary in paints:
+        for index, cell, left, right, (background, lines), column, links in paints:
             end = min(last, index + cell.rowspan - 1)
 
             def span_of(first, stop):
@@ -8097,16 +8097,24 @@ class Document(PageParser):
             kept = [(side, w * size_scale, st, col) for side, w, st, col in lines
                     if side not in cell.own_sides and (side in (1, 3) or (side == 0 and index == 0)
                                                        or (side == 2 and end == last))]
-            if boundary is not None and column:
-                # collapse では、左辺は行ごとに「境界に同種の線が実際に描かれる行」だけ省く（跨ぐ行で表示が混ざっても 1 本）。
-                segments = [line for line in kept if line[0] == 3]
-                kept = [line for line in kept if line[0] != 3]
-                for row in range(index, end + 1):
-                    row_top, row_bottom = span_of(row, row)
-                    shown = [line for line in segments if (line[1] // size_scale, line[2], line[3])
-                             not in boundary.get((row, column - 1), ())]
-                    if shown:
-                        borders.append((left, row_top, right, row_bottom, shown))
+            if links is not None:
+                # collapse では、境界の同種の線が実際に描かれる行だけ、左辺（左の列の右辺があればそれ）を省く。
+                # 左辺は左の列の右辺かセル自身の右辺、右辺は右のセル自身の左辺と重なる。行ごとに判定する。
+                boundary, leftown = links
+                moving = [line for line in kept if line[0] in (1, 3)]
+                kept = [line for line in kept if line[0] not in (1, 3)]
+                per_row = [[line for line in moving
+                            if (line[1] // size_scale, line[2], line[3]) not in (
+                                boundary.get((row, column - 1), ()) if line[0] == 3 and column
+                                else leftown.get((row, column + 1), ()) if line[0] == 1 else ())]
+                           for row in range(index, end + 1)]
+                if all(shown == per_row[0] for shown in per_row):
+                    kept += per_row[0]
+                else:
+                    for row, shown in zip(range(index, end + 1), per_row):
+                        if shown:
+                            row_top, row_bottom = span_of(row, row)
+                            borders.append((left, row_top, right, row_bottom, shown))
             if kept:
                 borders.append((left, top, right, bottom, kept))
         if fills or borders:
@@ -8214,6 +8222,7 @@ class Document(PageParser):
         spanned = []
         paints = []
         boundary = {}
+        leftown = {}
         placed = []
         for index, cells in enumerate(rows):
             bottom = y
@@ -8268,9 +8277,11 @@ class Document(PageParser):
                                     boundary.setdefault((r, c), set()).add(edge)
                         elif c == column + span - 1:
                             boundary.setdefault((index, c), set()).add(cell.own_sides[1])
+                        if c == column and 3 in cell.own_sides:
+                            leftown.setdefault((index, c), set()).add(cell.own_sides[3])
                         if paint:
                             paints.append((index, cell, x + starts[c] * size, x + (starts[c] + natural[c]) * size, paint,
-                                           c, boundary if table.collapse else None))
+                                           c, (boundary, leftown) if table.collapse else None))
                     placed.append((index, cell, column, span,
                                    self.cell_border(out, start, x + left * size, x + right * size, cell)))
             # 段6br: 表セル（td/th）の vertical-align（top / middle / bottom / baseline）。
