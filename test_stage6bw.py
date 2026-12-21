@@ -88,8 +88,9 @@ class CssTableWidthTests(unittest.TestCase):
     def test_auto_unspecified_and_table_layout_auto_are_unchanged(self):
         self.assertEqual(at(spots(self.css("width:auto")), "b")[0], 32)
         self.assertEqual(at(spots(self.css("")), "b")[0], 32)
+        # 段6ca: table-layout: auto でも、表自身の width があるときは余りを配る（従来は 32）。
         auto = '<div style="display:table;width:160px">%s</div>' % CSS_ROW
-        self.assertEqual(at(spots(auto), "b")[0], 32)
+        self.assertEqual(at(spots(auto), "b")[0], 96)
 
     def test_percent_width_is_shared_over_the_container(self):
         self.assertEqual(at(spots(self.css("width:50%"), width=320), "b")[0], 96)

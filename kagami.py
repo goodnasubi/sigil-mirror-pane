@@ -247,6 +247,9 @@ class CssTable:
         self.implicit_row = False
 
 
+StackedCell = namedtuple("StackedCell", "rowspan own_bg")
+
+
 class Cell:
     def __init__(self, header, span, rowspan, visible, valign=None):
         self.visible = visible
@@ -297,6 +300,29 @@ def merge_paint(own, group):
     if own is None or group is None:
         return own or group
     return (own[0] or group[0], own[1] or group[1])
+
+
+def group_background(paint):
+    # 段6ca: 列グループの背景だけを子の列へ及ぼす（罫線はグループ全体を囲む枠として frame_group が描く）。
+    return (paint[0], ()) if paint and paint[0] else None
+
+
+def frame_group(table, start, paint):
+    # 段6ca: 列グループの罫線は、グループ全体を囲む枠にする。左は最初の列の左、右は最後の列の右、上は最初の行、下は最後の行。
+    # 詰めた列（visibility: collapse）は列として数えない。列要素自身の同じ辺の罫線を優先し、セル自身の罫線は paint_columns が優先する。
+    if not paint or not paint[1]:
+        return
+    columns = [c for c in range(start, len(table.cols)) if c not in table.collapsed]
+    if not columns:
+        return
+    first, last = columns[0], columns[-1]
+    for column in columns:
+        sides = {0, 2} | ({3} if column == first else set()) | ({1} if column == last else set())
+        own = table.col_paint[column]
+        taken = {line[0] for line in own[1]} if own else set()
+        extra = tuple(line for line in paint[1] if line[0] in sides and line[0] not in taken)
+        if extra:
+            table.col_paint[column] = (own[0] if own else None, (own[1] if own else ()) + extra)
 
 
 def own_sides(style):
@@ -4809,7 +4835,7 @@ class Document(PageParser):
                         collapsed = (grouped and self.colgroups[-1][4]) or (
                             style.visible is COLLAPSE and parent.visible is not COLLAPSE)
                         add_columns(table, style.cwid, 1, collapsed, (style.cmin, style.cmax, merge_paint(
-                            style.cpaint, self.colgroups[-1][5][2] if grouped else None)))
+                            style.cpaint, group_background(self.colgroups[-1][5][2]) if grouped else None)))
                         self.css_parts.append((len(self.stack) - 1, "col", ct, False))
                     elif role == "colgroup":
                         # 内容は表示しない。子の table-column だけは列の指定として拾う（下の role の判定）。
@@ -4818,7 +4844,7 @@ class Document(PageParser):
                         style = trimmed
                         self.colgroups.append([table, 1, style.cwid, False,
                                                style.visible is COLLAPSE and parent.visible is not COLLAPSE,
-                                               (style.cmin, style.cmax, style.cpaint)])
+                                               (style.cmin, style.cmax, style.cpaint), len(table.cols)])
                         self.css_parts.append((len(self.stack) - 1, "colgroup", ct, False))
                     elif role == "caption":
                         table.current_row = None
@@ -4931,7 +4957,7 @@ class Document(PageParser):
                 parent_visible = self.stack[-2][1].visible if len(self.stack) > 1 else True
                 self.colgroups.append([self.tables[-1], colspan(attributes.get("span")), spec, False,
                                        style.visible is COLLAPSE and parent_visible is not COLLAPSE,
-                                       (style.cmin, style.cmax, style.cpaint)])
+                                       (style.cmin, style.cmax, style.cpaint), len(self.tables[-1].cols)])
             elif tag == "caption":
                 self.enter_container(self.tables[-1].caption)
                 self.tables[-1].caption_bottom = style.cside == "bottom"
@@ -5081,7 +5107,7 @@ class Document(PageParser):
             background = composite(background, parent_style.paper, parent_style.background, opacity)
         paint = paint_spec(background, box_edges(props, ink, parent_style, opacity) if shown else None)
         if grouped:
-            paint = merge_paint(paint, self.colgroups[-1][5][2])
+            paint = merge_paint(paint, group_background(self.colgroups[-1][5][2]))
         add_columns(self.tables[-1], spec, count, collapsed, (props.get("min-width"), props.get("max-width"), paint))
 
     def ensure_css_table(self, parent, stack_depth):
@@ -5283,9 +5309,10 @@ class Document(PageParser):
                 ct.table.current_row = None
                 self.current = None
             elif role == "colgroup" and self.colgroups:
-                table, count, spec, has_cols, collapsed, limits = self.colgroups.pop()
+                table, count, spec, has_cols, collapsed, limits, start = self.colgroups.pop()
                 if not has_cols:
-                    add_columns(table, spec, count, collapsed, limits)
+                    add_columns(table, spec, count, collapsed, (limits[0], limits[1], group_background(limits[2])))
+                frame_group(table, start, limits[2])
         if closed == "select":
             selection = self.selections.pop()
             if selection.choice:
@@ -5297,9 +5324,10 @@ class Document(PageParser):
         elif closed in CELLS or closed == "caption":
             self.containers.pop()
         elif closed == "colgroup" and self.colgroups:
-            table, count, spec, has_cols, collapsed, limits = self.colgroups.pop()
+            table, count, spec, has_cols, collapsed, limits, start = self.colgroups.pop()
             if not has_cols and style.displayed:
-                add_columns(table, spec, count, collapsed, limits)
+                add_columns(table, spec, count, collapsed, (limits[0], limits[1], group_background(limits[2])))
+            frame_group(table, start, limits[2])
         elif closed in GROUPS and style.displayed:
             self.tables[-1].group_id += 1
             self.tables[-1].group = None
@@ -8094,19 +8122,28 @@ class Document(PageParser):
             top, bottom = span_of(index, end)
             if background and not cell.own_bg:
                 fills.append((left, top, right, bottom, background))
+            stacked = links is not None and links[0] == "stack"
+            first_row, last_row = (links[1], links[2]) if stacked else (index == 0, end == last)
             kept = [(side, w * size_scale, st, col) for side, w, st, col in lines
-                    if side not in own and (side in (1, 3) or (side == 0 and index == 0)
-                                                       or (side == 2 and end == last))]
-            if links is not None:
+                    if side not in own and (side in (1, 3) or (side == 0 and first_row)
+                                                       or (side == 2 and last_row))]
+            if links is not None and not stacked:
                 # collapse では、境界の同種の線が実際に描かれる行だけ、左辺（左の列の右辺があればそれ）を省く。
                 # 左辺は左の列の右辺かセル自身の右辺、右辺は右のセル自身の左辺と重なる。行ごとに判定する。
                 boundary, leftown = links
                 moving = [line for line in kept if line[0] in (1, 3)]
                 kept = [line for line in kept if line[0] not in (1, 3)]
+                # 段6ca: 隣のセル自身の罫線が列の罫線より太い（同じ太さなら実線が優先）か、同じ（幅・線種・色）ときは、列の罫線を省く。
+                weight = {"solid": 3, "dashed": 2, "dotted": 1}
+
+                def weaker(line, others):
+                    mine = (line[1] // size_scale, weight.get(line[2], 0))
+                    return any((o[0], weight.get(o[1], 0)) > mine or (o[0], o[1], o[2]) == (
+                        line[1] // size_scale, line[2], line[3]) for o in others)
+
                 per_row = [[line for line in moving
-                            if (line[1] // size_scale, line[2], line[3]) not in (
-                                boundary.get((row, column - 1), ()) if line[0] == 3 and column
-                                else leftown.get((row, column + 1), ()) if line[0] == 1 else ())]
+                            if not weaker(line, boundary.get((row, column - 1), ()) if line[0] == 3 and column
+                                          else leftown.get((row, column + 1), ()) if line[0] == 1 else ())]
                            for row in range(index, end + 1)]
                 if all(shown == per_row[0] for shown in per_row):
                     kept += per_row[0]
@@ -8157,7 +8194,10 @@ class Document(PageParser):
         if grid is None:
             # 段6bz: 縦並びに切り替えたセルも、1 つずつを行として数え、表の height / min-height の配分に使う。
             # rowspan を跨ぐセルの vertical-align は、縦並びでは跨ぐ先の行が重ならないよう揃えない（未対応）。
-            tops, ys, bottoms = [], [], []
+            tops, ys, bottoms, paints = [], [], [], []
+            # 段6ca: 縦並びでも列要素の背景・罫線を描く。列の位置は幅の上限なしに求め直し、1 つの列だけを占めるセルに載せる。
+            full = table_grid(ordered, 1 << 30)
+            where = {id(cell): (column, span) for cells in (full[0] if full else ()) for cell, column, span in cells}
             for _, _, cells in ordered:
                 for cell in cells:
                     begin, before = len(out), y
@@ -8166,7 +8206,23 @@ class Document(PageParser):
                         tops.append(begin)
                         ys.append(before)
                         bottoms.append(y)
-            return y, ((tops, ys, bottoms, [], []) if tops else None)
+                        column, span = where.get(id(cell), (None, 0))
+                        paint = table.col_paint[column] if (
+                            span == 1 and column < len(table.col_paint) and column not in table.collapsed) else None
+                        if paint and cell.visible and not (
+                                cell.hide_empty and not table.collapse and self.blocks_empty(cell.blocks)):
+                            ref = self.cell_border(out, begin, x, x + width, cell)
+                            paints.append([len(tops) - 1, StackedCell(1, cell.own_bg), x, x + width, paint, column,
+                                           ["stack", False, False], cell.own_sides if ref is not None else {}])
+            # 上の罫線は列の最初のセル、下の罫線は列の最後のセルに描く（縦に並ぶ各セルの左右は常に描く）。
+            seen = {}
+            for entry in paints:
+                seen.setdefault(entry[5], []).append(entry)
+            for entries in seen.values():
+                entries[0][6][1] = True
+                entries[-1][6][2] = True
+            paints = [tuple(entry) for entry in paints]
+            return y, ((tops, ys, bottoms, [], paints) if tops else None)
         if table.collapsed:
             rows, count, table = grid
         else:
@@ -8193,6 +8249,9 @@ class Document(PageParser):
                 natural[column + span - 1] += max(0, need - have)
             # 段6bx: またがるセルの拡張後も min-width / max-width を守る。
             self.apply_column_limits(table, rows, natural, room, size, scale)
+            if not table.fixed and own_table_width(table):
+                # 段6ca: table-layout: auto で表自身の width が決まっていて列幅の合計が余るときは、合計が表の幅に一致するよう配る。
+                self.grow_columns(table, rows, natural, room, size, scale)
         # 段6bx: 収まらないときも min-width は下げず、他の列から引く（合計が room を超えることはある）。
         # min-width: 0 のような実効値のない指定だけのときは apply_column_limits が False を返すので、
         # その場合は従来の縮小へ落とす（レビュー指摘 P2）。
@@ -8370,42 +8429,96 @@ class Document(PageParser):
         return None
 
     def merge_borders(self, table, placed, rows):
-        # 段6bz: border-collapse: collapse の同種（幅・種類・色が同じ）の罫線の統合。
-        # 左のセルの右罫線と右のセルの左罫線、上のセルの下罫線と下のセルの上罫線、表自身の罫線と外縁のセルの罫線が
-        # 重なるときは、後ろ側（右・下・外縁のセルの辺）を省いて 1 本にする。異種・異太さ・異色は両方残す。
-        def lines(ref):
-            run, at = ref
-            return {side: (side, w, st, col) for side, w, st, col in run["borders"][at][4]}
+        # 段6bz・6ca: border-collapse: collapse の罫線の統合。隣り合うセルの辺（左のセルの右罫線と右のセルの左罫線、
+        # 上のセルの下罫線と下のセルの上罫線）が重なるときは、CSS の競合解決の規則で 1 本にする。
+        #   1. 太い罫線が勝つ。 2. 同じ太さなら線種（solid > dashed > dotted）。
+        #   3. なお同じなら色が違っても左・上のセルが勝つ（CSS 2.1 の同種の要素どうしの規則。色だけが違う場合も含む）。
+        # 負けた側は、重なる区間だけを省く（辺の一部だけが重なるときは、重ならない区間を別の線に分けて残す）。
+        # 表自身の罫線と外縁のセルの辺は、表の罫線を編集できないため、表のほうが太い（または同じ太さ・線種・色）ときだけセルの辺を省く。
+        # 表のほうが細いとき、同じ太さで色だけが違うときは両方を残す（未対応）。
+        order = {"solid": 3, "dashed": 2, "dotted": 1}
 
-        def drop(ref, side):
-            run, at = ref
-            left, top, right, bottom, kept = run["borders"][at]
-            run["borders"][at] = (left, top, right, bottom, [ln for ln in kept if ln[0] != side])
+        def rank(line):
+            return line[1], order.get(line[2], 0)
 
         frame = own_frame(table.style)
         zoom = self.zoom // 100
         outer = {side: (side, e.width * zoom, e.style, e.color) for side, e in enumerate(frame.edges)
                  if e.width and e.style != "none"} if frame is not None else {}
-        cells = {}
-        for index, cell, column, span, ref in placed:
-            if ref is not None:
-                cells[(index, column)] = (cell, span, ref)
         last_row = len(rows) - 1
         count = max((column + span for _, _, column, span, _ in placed), default=0)
-        for (index, column), (cell, span, ref) in cells.items():
-            own = lines(ref)
-            left = next((v for (r, c), v in cells.items() if r == index and c + v[1] == column), None)
-            if 3 in own and left is not None and left[0].rowspan == cell.rowspan == 1 and 1 in lines(left[2]) and lines(left[2])[1][1:] == own[3][1:]:
-                drop(ref, 3)
-            above = cells.get((index - 1, column))
-            if 0 in own and above is not None and above[1] == span and above[0].rowspan == 1 \
-                    and 2 in lines(above[2]) and lines(above[2])[2][1:] == own[0][1:]:
-                drop(ref, 0)
-            if cell.rowspan == 1:
-                for side, edge in ((0, index == 0), (2, index == last_row), (3, column == 0),
-                                   (1, column + span == count)):
-                    if edge and side in own and side in outer and outer[side][1:] == own[side][1:]:
-                        drop(ref, side)
+        items = []
+        grid = {}
+        for index, cell, column, span, ref in placed:
+            if ref is None:
+                continue
+            run, at = ref
+            left, top, right, bottom, kept = run["borders"][at]
+            lines = {line[0]: tuple(line) for line in kept}
+            # 辺ごとの残る区間（縦の辺は y、横の辺は x の範囲）。
+            segments = {side: [(top, bottom) if side in (1, 3) else (left, right)] for side in lines}
+            item = dict(cell=cell, ref=ref, rows=(index, min(last_row, index + cell.rowspan - 1)),
+                        cols=(column, column + span - 1), lines=lines, segments=segments, box=(left, top, right, bottom))
+            items.append(item)
+            for r in range(item["rows"][0], item["rows"][1] + 1):
+                for c in range(column, column + span):
+                    grid.setdefault((r, c), item)
+
+        def subtract(parts, low, high):
+            out = []
+            for a, b in parts:
+                if high <= a or low >= b:
+                    out.append((a, b))
+                    continue
+                if a < low:
+                    out.append((a, low))
+                if high < b:
+                    out.append((high, b))
+            return out
+
+        def contest(first, side_first, second, side_second):
+            # first は左・上、second は右・下のセル。重なる区間の勝ち負けを決め、負けた側から省く。
+            a, b = first["lines"].get(side_first), second["lines"].get(side_second)
+            if a is None or b is None:
+                return
+            loser, side = (first, side_first) if rank(b) > rank(a) else (second, side_second)
+            for low_a, high_a in list(first["segments"][side_first]):
+                for low_b, high_b in list(second["segments"][side_second]):
+                    low, high = max(low_a, low_b), min(high_a, high_b)
+                    if high > low:
+                        loser["segments"][side] = subtract(loser["segments"][side], low, high)
+
+        for item in items:
+            row0, row1 = item["rows"]
+            col0, col1 = item["cols"]
+            # 左隣（この行の範囲で、この辺の左にあるセル）と、上隣（この列の範囲で、この辺の上にあるセル）。
+            for left in {id(n): n for r in range(row0, row1 + 1) if (n := grid.get((r, col0 - 1))) is not None}.values():
+                if left is not item and left["cols"][1] == col0 - 1:
+                    contest(left, 1, item, 3)
+            for above in {id(n): n for c in range(col0, col1 + 1) if (n := grid.get((row0 - 1, c))) is not None}.values():
+                if above is not item and above["rows"][1] == row0 - 1:
+                    contest(above, 2, item, 0)
+            for side, edge in ((0, row0 == 0), (2, row1 == last_row), (3, col0 == 0), (1, col1 + 1 == count)):
+                line, table_line = item["lines"].get(side), outer.get(side)
+                if edge and line is not None and table_line is not None and (
+                        rank(table_line) > rank(line) or table_line[1:] == line[1:]):
+                    item["segments"][side] = []
+        for item in items:
+            run, at = item["ref"]
+            left, top, right, bottom, kept = run["borders"][at]
+            keep, extra = [], []
+            for line in kept:
+                side = tuple(line)[0]
+                parts = item["segments"][side]
+                full = (top, bottom) if side in (1, 3) else (left, right)
+                if parts == [full]:
+                    keep.append(line)
+                elif side in (1, 3):
+                    extra.extend((left, a, right, b, [line]) for a, b in parts)
+                else:
+                    extra.extend((a, top, b, bottom, [line]) for a, b in parts)
+            run["borders"][at] = (left, top, right, bottom, keep)
+            run["borders"].extend(extra)
 
     def table_gaps(self, table):
         # 段6bt: border-spacing（separate のときだけ）。横は列の間隔（字数。最小 1）、縦は行の間の高さ。
@@ -8514,6 +8627,38 @@ class Document(PageParser):
                 break
             diff += moved
         return True
+
+    def grow_columns(self, table, rows, natural, room, size, scale):
+        # 段6ca: 自動配置の余りを、各列の幅に比例して配る（max-width に達した列には配らない）。
+        # 全ての列が上限に達して余りが残るときは、表の幅を優先して上限を超えて左の列から 1 字ずつ配る（段6bz の固定配置と同じ）。
+        diff = room - sum(natural)
+        if diff <= 0 or not natural:
+            return
+        maxs = self.column_limits(table, rows, room, size, scale)[1]
+        maxs += [None] * (len(natural) - len(maxs))
+        while diff > 0:
+            cand = [c for c in range(len(natural)) if maxs[c] is None or natural[c] < maxs[c]]
+            if not cand:
+                break
+            total = sum(natural[c] for c in cand)
+            moved = 0
+            for column in cand:
+                give = diff * natural[column] // total
+                if maxs[column] is not None:
+                    give = min(give, maxs[column] - natural[column])
+                natural[column] += give
+                moved += give
+            for column in cand:
+                if moved >= diff:
+                    break
+                if maxs[column] is None or natural[column] < maxs[column]:
+                    natural[column] += 1
+                    moved += 1
+            diff -= moved
+        if diff > 0:
+            share, extra = divmod(diff, len(natural))
+            for column in range(len(natural)):
+                natural[column] += share + (column < extra)
 
     def column_widths(self, table, rows, natural, room, size, scale):
         # 段6bt: 列要素・セルの width と table-layout。幅は字数（1 字 = size px）へ丸める。
