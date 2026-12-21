@@ -3359,14 +3359,14 @@ CSS 2.1 の優先（セル > 行 > 行グループ > 列 > 列グループ > 表
 
 ### 対応範囲
 
-- `width: min-content` / `max-content` / `fit-content`（ブロック）: 内容の幅に縮む。`max-content`・`fit-content` は折り返さない最長行の幅（利用できる幅が上限）、`min-content` は最長の語（全角文字の間も折り返せる）の幅。左右の `margin: auto` は縮んだ幅の余りに効く（`width:fit-content; margin:0 auto` は中央寄せ）。幅の値そのものにキーワードの印を持たせるため、`var()`・`calc()`・後から書いた長さ・`auto` の勝つ宣言に追随する（`width:100px; width:fit-content` は内容の幅、`width:fit-content; width:100px` は 100px）。幅が内容で決まるときは、`aspect-ratio` で高さ（px）から幅を求めない。ブロックの `display:flex` コンテナも内容の幅に縮む。
+- `width: min-content` / `max-content` / `fit-content`（ブロック）: 内容の幅に縮む。`max-content`・`fit-content` は折り返さない最長行の幅（利用できる幅が上限）、`min-content` は最長の語（全角文字の間も折り返せる）の幅。左右の `margin: auto` は縮んだ幅の余りに効く（`width:fit-content; margin:0 auto` は中央寄せ）。幅の値そのものにキーワードの印を持たせるため、`var()`・`calc()`・後から書いた長さ・`auto` の勝つ宣言に追随する（`width:100px; width:fit-content` は内容の幅、`width:fit-content; width:100px` は 100px）。幅が内容で決まるときは、`aspect-ratio` で高さ（px）から幅を求めない。ブロックの `display:flex` / `grid` / `flow-root` コンテナも内容の幅に縮む。
 - `box-sizing: border-box` の行方向 `flex-basis`: 外寸（枠線・padding を含む幅。左右の margin は含まない）として扱う（段6ct までは content-box と同じ扱いで、枠線・padding の分だけ広かった）。`%` の基準・折り返し・`inline-flex` の内容幅の計算も同じ。列方向（段6ct）・content-box は変わらない。基準が枠線・padding より小さいときは、枠線・padding の幅が残る。
 - `max-height: min-content` / `max-content` / `fit-content`（`aspect-ratio` 併用）: 高さが auto のとき、比率から決まる最小の高さは max-height に抑えられるため、内容の高さになる（`min-height` を長さで書いたときは `min-height` が勝つ）。後から書いた長さ・`var()` の勝つ宣言に追随する。
 
 ### 現行維持（試験で固定）
 
 - `min-width` / `max-width` の `min-content` / `max-content` / `fit-content` は解釈せず、宣言を無視する（`@supports (min-width: min-content)` は偽のまま）。
-- flex・grid アイテム、`inline-block`、表の `width` の内在寸法キーワードは、従来どおり auto と同じに扱う（3 つのキーワードとも。flex・grid アイテムの内側の配置へキーワードの印を渡さないので、アイテム自身の幅と次のアイテムの位置が割れない。行方向の flex アイテムの auto は元から内容の幅。列方向で stretch を止める動作は未対応）。
+- flex・grid アイテム、`inline-block`、表・表のセル（`td`/`th`）・表の部品の `width` の内在寸法キーワードは、従来どおり auto と同じに扱う（3 つのキーワードとも。flex・grid アイテムの内側の配置へキーワードの印を渡さないので、アイテム自身の幅と次のアイテムの位置が割れない。行方向の flex アイテムの auto は元から内容の幅。列方向で stretch を止める動作は未対応）。
 - 枠線・padding・margin・背景の無いブロックでも、キーワードの印は枠に残る（枠を作る条件と、枠の数の上限の数え方に含める）。
 - `height` が長さのときに `max-height: min-content` で内容の高さへ抑える動作は未対応（比率の最小の高さだけを抑える）。
 - `height` が内容キーワード＋`min-height`／`max-height`＋`aspect-ratio` の組み合わせでは、比率から幅を求めない（ブロックの幅は auto のまま満たす）。この現行の結果を試験で固定した。

@@ -4802,7 +4802,7 @@ class Stylesheet:
                     and position not in ("absolute", "fixed") and edges and (edges[1].auto or edges[3].auto)):
                 # 段6bp: 左右 margin:auto の表は、表の幅（収縮幅）に合わせて中央に寄せる。
                 flex = BlockBox(False, "table")
-            if tag == "table" or is_table_disp or is_table_struct or table_role is not None:
+            if tag in TABLE_TAGS or is_table_disp or is_table_struct or table_role is not None:
                 width_kw = None   # 段6cu: 表の width の内在寸法キーワードは従来どおり auto と同じ（未対応）。
             out_of_flow = position in ("absolute", "fixed")
             # 段6bv: display: table-row / 行グループの height は、中のセルへ引き継ぐ高さだけの枠にする。
@@ -6660,7 +6660,7 @@ class Document(PageParser):
                         sides = box.inset[1] + box.inset[3]
                         natural = width
                         shrink = isinstance(frame.flex, BlockBox) and frame.flex.kind == "table"
-                        if (floating or shrink or (frame.intrinsic and not isinstance(frame.flex, BlockBox))) and preferred is None:
+                        if (floating or shrink or (frame.intrinsic and not (isinstance(frame.flex, BlockBox) and frame.flex.kind != "flow-root"))) and preferred is None:
                             # 段6cu: width: min-content / max-content / fit-content のブロックは内容の幅（min-content は最小幅）に縮む。
                             natural = self.natural_width(blocks, position, index, frame, frame.intrinsic == "min-content")
                         target = min(pixels(preferred, width, scale, natural),

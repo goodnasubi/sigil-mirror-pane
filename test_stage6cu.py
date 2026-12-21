@@ -4,7 +4,7 @@ max-height: min-content と aspect-ratio・var() 経由・現行維持の固定�
 import unittest
 
 from kagami import supports_matches
-from test_stage6ck import outer
+from test_stage6ck import outer, rows
 from test_stage6co import coords
 
 TEXT = "hello world foo"
@@ -92,6 +92,22 @@ class WidthKeywordTests(unittest.TestCase):
                     self.assertEqual(outer(html.format("width:" + kw)), outer(auto))
         flex = contexts["flex"]
         self.assertEqual(coords(flex.format("width:min-content")), coords(flex.format("width:auto")))
+
+    def test_table_cells_and_parts_treat_the_keyword_as_auto(self):
+        cell = '<table><tr><td style="{};border:1px solid">hello world</td></tr></table><p>x</p>'
+        for tag in ("td", "th"):
+            html = cell.replace("td", tag)
+            for kw in ("min-content", "max-content", "fit-content"):
+                with self.subTest(tag=tag, keyword=kw):
+                    self.assertEqual(rows(html.format("width:" + kw))[0]["borders"][0][:4],
+                                     rows(html.format("width:auto"))[0]["borders"][0][:4])
+
+    def test_a_flow_root_block_shrinks_like_flex_and_grid(self):
+        html = '<div style="display:{};width:{};border:2px solid">' + TEXT + "</div><p>x</p>"
+        self.assertEqual(outer(html.format("flow-root", "fit-content")), outer(html.format("flow-root", "max-content")))
+        self.assertLess(outer(html.format("flow-root", "fit-content"))[2], 320)
+        self.assertLess(outer(html.format("flow-root", "min-content"))[2], outer(html.format("flow-root", "max-content"))[2])
+        self.assertEqual(outer(html.format("flow-root", "auto"))[2], 320)
 
     def test_flex_items_and_inline_blocks_keep_their_widths(self):
         # 行方向の flex アイテムの auto は元から内容幅（max-content）。変えない。
