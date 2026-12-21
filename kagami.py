@@ -264,6 +264,7 @@ class Cell:
         # 段6bz: セル自身の背景と、罫線のある辺。
         self.own_bg = None
         self.own_sides = {}
+        self.hidden = frozenset()
         self.hide_empty = False
         self.fixed_height = False
         # 段6bw: height 属性（px）。CSS の height があれば CSS を優先して使わない。
@@ -331,6 +332,42 @@ def own_sides(style):
     if frame is None or frame.edges is EMPTY_EDGES:
         return {}
     return {side: (e.width, e.style, e.color) for side, e in enumerate(frame.edges) if e.width and e.style != "none"}
+
+
+def hidden_sides(style):
+    # 段6cb: border-style: hidden の辺（border-collapse: collapse の競合解決で、重なる隣の辺も描かない）。
+    frame = own_frame(style)
+    if frame is None or frame.edges is EMPTY_EDGES:
+        return frozenset()
+    return frozenset(side for side, e in enumerate(frame.edges) if e.style == "hidden")
+
+
+def spanned_paint(table, column, span):
+    # 段6cb: 縦並びのセルに載せる列要素の指定。跨ぐ列のうち、詰めた列（visibility: collapse）と指定のない列を除く。
+    # 1 列だけなら、その列の指定。複数列を跨ぐときは、背景は左から数えて最初に背景のある列、罫線は辺ごとに
+    # 左は最初の列の左・右は最後の列の右・上と下は左から数えて最初にその辺の罫線がある列を使う（食い違えば左の列が優先）。
+    # 戻り値は (そのセルが属する列（跨ぐ列の最も左の指定のある列）, 指定)。なければ (None, None)。
+    if column is None:
+        return None, None
+    columns = [c for c in range(column, column + span) if c < len(table.col_paint) and c not in table.collapsed]
+    paints = [(c, table.col_paint[c]) for c in columns if table.col_paint[c]]
+    if not paints:
+        return None, None
+    if span == 1:
+        return paints[0]
+    background = next((p[0] for _, p in paints if p[0]), None)
+    lines = []
+    for side in (0, 1, 2, 3):
+        if side == 3:
+            pool = [table.col_paint[columns[0]]]
+        elif side == 1:
+            pool = [table.col_paint[columns[-1]]]
+        else:
+            pool = [p for _, p in paints]
+        line = next((l for p in pool if p for l in p[1] if l[0] == side), None)
+        if line:
+            lines.append(line)
+    return paints[0][0], (background, tuple(lines)) if background or lines else None
 
 
 def add_columns(table, spec, count, collapsed=False, limits=(None, None)):
@@ -871,7 +908,7 @@ def box_value(kind, word):
     if kind == "color":
         return word if word in ("currentcolor", "transparent") else css_color(word)
     if kind == "style":
-        return word if word in ("none", "solid", "dashed", "dotted") else None
+        return word if word in ("none", "hidden", "solid", "dashed", "dotted") else None
     if kind == "width" and word in ("thin", "medium", "thick"):
         return {"thin": 1, "medium": 3, "thick": 5}[word]
     if kind == "margin" and word == "auto":
@@ -942,13 +979,14 @@ def box_declaration(result, match, words):
 Edge = namedtuple("Edge", "margin padding width style color auto", defaults=(False,))
 
 
-def box_edges(props, color, parent, opacity, cq=None, block_auto=False):
+def box_edges(props, color, parent, opacity, cq=None, block_auto=False, keep_hidden=False):
     if not any(isinstance(key, tuple) for key in props):
         return None
     edges = []
     for side in SIDES:
         style = props.get(("style", side), "none")
-        width = props.get(("width", side), 3) if style != "none" else 0
+        # 段6cb: hidden は通常の表示では none と同じ（幅 0）。表の部品だけ、collapse の競合解決のために印を残す。
+        width = props.get(("width", side), 3) if style not in ("none", "hidden") else 0
         if isinstance(width, Relative):
             width = round(max(0, min(8, relative_px(width, 16, cq))))
         ink = props.get(("color", side), "currentcolor")
@@ -968,7 +1006,10 @@ def box_edges(props, color, parent, opacity, cq=None, block_auto=False):
             parent.flexc == "flex" or (block_auto and not parent.flexc and side in ("left", "right")
                                        and props.get("float") not in ("left", "right")))
         edges.append(Edge(margin, padding, width, style, ink, auto))
-    return tuple(edges) if any(e.margin or e.padding or e.width or e.auto for e in edges) else None
+    if any(e.margin or e.padding or e.width or e.auto for e in edges) or (
+            keep_hidden and any(e.style == "hidden" for e in edges)):
+        return tuple(edges)
+    return None
 
 
 def border_box_width(spec, edges):
@@ -4169,7 +4210,8 @@ class Stylesheet:
         else:
             edges = box_edges(props, color, parent, opacity, cq,
                               (tag in BLOCKS and (tag not in TABLE_TAGS or tag == "table"))
-                              or is_table_cell or is_table_caption or is_table_disp)
+                              or is_table_cell or is_table_caption or is_table_disp,
+                              is_table_cell or is_table_disp or tag == "table" or tag in CELLS)
             if is_table_cell and edges:
                 edges = tuple(edge._replace(margin=0, auto=False) for edge in edges)
                 if edges == EMPTY_EDGES:
@@ -4816,6 +4858,7 @@ class Document(PageParser):
                         trimmed = style._replace(valign=None, boxes=style.boxes[drop:],
                                                  container=max(0, style.container - drop))
                         cell.own_bg, cell.own_sides = style.obg, own_sides(trimmed)
+                        cell.hidden = hidden_sides(trimmed)
                         cell.fixed_height = fixed_height(trimmed.boxes)
                         cell.attr_height = frame_height(trimmed.boxes) or None
                         self.stack[-1] = (tag, trimmed, pre)
@@ -4979,6 +5022,7 @@ class Document(PageParser):
                 cell.min_width, cell.max_width = style.cmin, style.cmax
                 cell.hide_empty = style.ecells == "hide"
                 cell.own_bg, cell.own_sides = style.obg, own_sides(style)
+                cell.hidden = hidden_sides(style)
                 cell.fixed_height = fixed_height(style.boxes)
                 # 段6bw: 最低限の高さ。CSS の height（空のセルでも行を伸ばす）があればそれを使い、なければ height 属性（td・th と、その行の tr）。
                 wanted = frame_height(style.boxes)
@@ -8124,13 +8168,14 @@ class Document(PageParser):
                 fills.append((left, top, right, bottom, background))
             stacked = links is not None and links[0] == "stack"
             first_row, last_row = (links[1], links[2]) if stacked else (index == 0, end == last)
+            hidden = cell.hidden if links is not None and not stacked else ()
             kept = [(side, w * size_scale, st, col) for side, w, st, col in lines
-                    if side not in own and (side in (1, 3) or (side == 0 and first_row)
+                    if side not in own and side not in hidden and (side in (1, 3) or (side == 0 and first_row)
                                                        or (side == 2 and last_row))]
             if links is not None and not stacked:
                 # collapse では、境界の同種の線が実際に描かれる行だけ、左辺（左の列の右辺があればそれ）を省く。
                 # 左辺は左の列の右辺かセル自身の右辺、右辺は右のセル自身の左辺と重なる。行ごとに判定する。
-                boundary, leftown = links
+                boundary, leftown, hidden_at = links
                 moving = [line for line in kept if line[0] in (1, 3)]
                 kept = [line for line in kept if line[0] not in (1, 3)]
                 # 段6ca: 隣のセル自身の罫線が列の罫線より太い（同じ太さなら実線が優先）か、同じ（幅・線種・色）ときは、列の罫線を省く。
@@ -8142,7 +8187,9 @@ class Document(PageParser):
                         line[1] // size_scale, line[2], line[3]) for o in others)
 
                 per_row = [[line for line in moving
-                            if not weaker(line, boundary.get((row, column - 1), ()) if line[0] == 3 and column
+                            if not (line[0] == 3 and (row, column - 1, 1) in hidden_at
+                                    or line[0] == 1 and (row, column + 1, 3) in hidden_at)
+                            and not weaker(line, boundary.get((row, column - 1), ()) if line[0] == 3 and column
                                           else leftown.get((row, column + 1), ()) if line[0] == 1 else ())]
                            for row in range(index, end + 1)]
                 if all(shown == per_row[0] for shown in per_row):
@@ -8207,8 +8254,7 @@ class Document(PageParser):
                         ys.append(before)
                         bottoms.append(y)
                         column, span = where.get(id(cell), (None, 0))
-                        paint = table.col_paint[column] if (
-                            span == 1 and column < len(table.col_paint) and column not in table.collapsed) else None
+                        column, paint = spanned_paint(table, column, span)
                         if paint and cell.visible and not (
                                 cell.hide_empty and not table.collapse and self.blocks_empty(cell.blocks)):
                             ref = self.cell_border(out, begin, x, x + width, cell)
@@ -8282,7 +8328,9 @@ class Document(PageParser):
         paints = []
         boundary = {}
         leftown = {}
+        hidden_at = set()
         placed = []
+        geo = {}
         for index, cells in enumerate(rows):
             bottom = y
             first_run = len(out)
@@ -8326,8 +8374,16 @@ class Document(PageParser):
                 cell_info.append((cell, start, len(out), content))
                 if cell.visible and not (cell.hide_empty and not table.collapse and self.blocks_empty(cell.blocks)):
                     ref = self.cell_border(out, start, x + left * size, x + right * size, cell)
+                    geo[id(cell)] = (x + left * size, x + right * size)
                     # セル自身の罫線は、実際に描かれる（枠の参照が取れる）ときだけ境界の判定と列の罫線の抑制に使う。
                     own = cell.own_sides if ref is not None else {}
+                    if table.collapse and cell.hidden:
+                        # 段6cb: hidden の辺（左は最初の列の左、右は最後の列の右）。列の罫線もその辺には描かない。
+                        for r in range(index, index + cell.rowspan):
+                            if 3 in cell.hidden:
+                                hidden_at.add((r, column, 3))
+                            if 1 in cell.hidden:
+                                hidden_at.add((r, column + span - 1, 1))
                     for c in range(column, column + span):
                         paint = table.col_paint[c] if c < len(table.col_paint) else None
                         # 境界（列 c の右）に実際に描かれる同種の線を行ごとに記録する。左の列の右辺（その列に指定があるとき）、
@@ -8343,7 +8399,7 @@ class Document(PageParser):
                             leftown.setdefault((index, c), set()).add(own[3])
                         if paint:
                             paints.append((index, cell, x + starts[c] * size, x + (starts[c] + natural[c]) * size, paint,
-                                           c, (boundary, leftown) if table.collapse else None, own))
+                                           c, (boundary, leftown, hidden_at) if table.collapse else None, own))
                     placed.append((index, cell, column, span, ref))
             # 段6br: 表セル（td/th）の vertical-align（top / middle / bottom / baseline）。
             if any(c.valign is not None for c, _, _, _ in cell_info):
@@ -8415,7 +8471,7 @@ class Document(PageParser):
             y = bottom + row_gap
         y = y - row_gap if rows else y
         if table.collapse:
-            self.merge_borders(table, placed, rows)
+            self.merge_borders(table, placed, rows, geo, row_ys, row_bottoms)
         return y, (row_tops, row_ys, row_bottoms, spanned, paints)
 
     @staticmethod
@@ -8428,7 +8484,7 @@ class Document(PageParser):
             return out[start], len(entries) - 1
         return None
 
-    def merge_borders(self, table, placed, rows):
+    def merge_borders(self, table, placed, rows, geo, row_ys, row_bottoms):
         # 段6bz・6ca: border-collapse: collapse の罫線の統合。隣り合うセルの辺（左のセルの右罫線と右のセルの左罫線、
         # 上のセルの下罫線と下のセルの上罫線）が重なるときは、CSS の競合解決の規則で 1 本にする。
         #   1. 太い罫線が勝つ。 2. 同じ太さなら線種（solid > dashed > dotted）。
@@ -8445,24 +8501,61 @@ class Document(PageParser):
         zoom = self.zoom // 100
         outer = {side: (side, e.width * zoom, e.style, e.color) for side, e in enumerate(frame.edges)
                  if e.width and e.style != "none"} if frame is not None else {}
+        # 段6cb: 表自身の hidden の辺は、外縁のセルの辺を描かない（hidden が最優先）。
+        outer_hidden = {side for side, e in enumerate(frame.edges) if e.style == "hidden"} if frame is not None else set()
         last_row = len(rows) - 1
         count = max((column + span for _, _, column, span, _ in placed), default=0)
         items = []
         grid = {}
         for index, cell, column, span, ref in placed:
-            if ref is None:
-                continue
-            run, at = ref
-            left, top, right, bottom, kept = run["borders"][at]
+            if ref is not None:
+                run, at = ref
+                left, top, right, bottom, kept = run["borders"][at]
+            else:
+                # 罫線のない（または hidden の辺だけの）セル。位置は行と列の範囲から求める。
+                (left, right), kept = geo[id(cell)], []
+                top, bottom = row_ys[index], row_bottoms[min(last_row, index + cell.rowspan - 1)]
             lines = {line[0]: tuple(line) for line in kept}
             # 辺ごとの残る区間（縦の辺は y、横の辺は x の範囲）。
             segments = {side: [(top, bottom) if side in (1, 3) else (left, right)] for side in lines}
             item = dict(cell=cell, ref=ref, rows=(index, min(last_row, index + cell.rowspan - 1)),
-                        cols=(column, column + span - 1), lines=lines, segments=segments, box=(left, top, right, bottom))
+                        cols=(column, column + span - 1), lines=lines, segments=segments, box=(left, top, right, bottom),
+                        extent={})
+            span_y = (row_ys[item["rows"][0]], row_bottoms[item["rows"][1]])
+            item["extent"].update({0: (left, right), 2: (left, right), 1: span_y, 3: span_y})
             items.append(item)
             for r in range(item["rows"][0], item["rows"][1] + 1):
                 for c in range(column, column + span):
                     grid.setdefault((r, c), item)
+
+        def hide(hider, side, other, other_side):
+            # 段6cb: hidden の辺と向き合う隣の辺は、重なる区間を描かない。
+            if side in hider["cell"].hidden and other_side in other["segments"]:
+                low, high = hider["extent"][side]
+                other["segments"][other_side] = subtract(other["segments"][other_side], low, high)
+
+        def column_line(column, side):
+            paint = table.col_paint[column] if 0 <= column < len(table.col_paint) else None
+            return next(((side, w * zoom, st, col) for s, w, st, col in paint[1] if s == side), None) if paint else None
+
+        def column_over(item, side):
+            # 段6cb: 隣の列（列要素・列グループ）の罫線が、このセルの辺より強い（太い、または同じ太さで線種が上）とき、
+            # 列の罫線が実際に描かれる行（隣のセルがあり、そのセル自身にその辺の罫線がない）の区間だけを省く。
+            line = item["lines"].get(side)
+            if line is None:
+                return
+            column = item["cols"][0] - 1 if side == 3 else item["cols"][1] + 1
+            mine = column_line(column, 1 if side == 3 else 3)
+            if mine is None or not rank(mine) > rank(line):
+                return
+            for r in range(item["rows"][0], item["rows"][1] + 1):
+                other = grid.get((r, column))
+                if other is None or other is item or not (
+                        other["cols"][1] == column if side == 3 else other["cols"][0] == column):
+                    continue
+                if other["ref"] is not None and (1 if side == 3 else 3) in other["cell"].own_sides:
+                    continue
+                item["segments"][side] = subtract(item["segments"][side], row_ys[r], row_bottoms[r])
 
         def subtract(parts, low, high):
             out = []
@@ -8495,15 +8588,25 @@ class Document(PageParser):
             for left in {id(n): n for r in range(row0, row1 + 1) if (n := grid.get((r, col0 - 1))) is not None}.values():
                 if left is not item and left["cols"][1] == col0 - 1:
                     contest(left, 1, item, 3)
+                    hide(left, 1, item, 3)
+                    hide(item, 3, left, 1)
             for above in {id(n): n for c in range(col0, col1 + 1) if (n := grid.get((row0 - 1, c))) is not None}.values():
                 if above is not item and above["rows"][1] == row0 - 1:
                     contest(above, 2, item, 0)
+                    hide(above, 2, item, 0)
+                    hide(item, 0, above, 2)
+            column_over(item, 3)
+            column_over(item, 1)
             for side, edge in ((0, row0 == 0), (2, row1 == last_row), (3, col0 == 0), (1, col1 + 1 == count)):
                 line, table_line = item["lines"].get(side), outer.get(side)
+                if edge and side in outer_hidden and side in item["segments"]:
+                    item["segments"][side] = []
                 if edge and line is not None and table_line is not None and (
                         rank(table_line) > rank(line) or table_line[1:] == line[1:]):
                     item["segments"][side] = []
         for item in items:
+            if item["ref"] is None:
+                continue
             run, at = item["ref"]
             left, top, right, bottom, kept = run["borders"][at]
             keep, extra = [], []
