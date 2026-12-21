@@ -5187,7 +5187,7 @@ class Document(PageParser):
                 if tag in ("style", "script", "title"):
                     self.raw_state = child_state
                 elif tag == "col" and self.tables and not self.ignored and not self.tables[-1].css and not self.https:
-                    self.add_col(col_props, dict(attrs))
+                    self.add_col(col_props, dict(attrs), self.css.container_sizes(child_state.context))
         if tag == "template":
             self.templates += 1
         if not self.templates:
@@ -5654,7 +5654,7 @@ class Document(PageParser):
         elif tag == self.raw:
             self.raw = None
 
-    def add_col(self, props, attributes):
+    def add_col(self, props, attributes, cq=None):
         # 段6bt: <col>（span 列）。CSS の width を優先し、なければ width 属性（px・%）。非表示の列は幅を数えない。
         if not self.stack[-1][1].displayed:
             return
@@ -5666,6 +5666,8 @@ class Document(PageParser):
         spec = props.get("width")
         if isinstance(spec, IntrinsicWidth):
             spec = None   # 段6cu: <col> は様式の組み立てを通らないので、ここで auto に戻す。
+        elif isinstance(spec, Relative):
+            spec = spec._replace(cq=cq)   # 段6cw: cq 単位は <col> の置かれたコンテナの寸法で解決する（様式の組み立てを通らないため）。
         if spec is None:
             spec = legacy_width(attributes.get("width"))
         count = colspan(attributes.get("span"))
@@ -5683,7 +5685,7 @@ class Document(PageParser):
         paint = paint_spec(background, box_edges(props, ink, parent_style, opacity, keep_hidden=True) if shown else None)
         if grouped:
             paint = merge_paint(paint, group_background(self.colgroups[-1][5][2]))
-        add_columns(self.tables[-1], spec, count, collapsed, (column_limit(props.get("min-width")), column_limit(props.get("max-width")), paint))
+        add_columns(self.tables[-1], spec, count, collapsed, (column_limit(props.get("min-width"), cq), column_limit(props.get("max-width"), cq), paint))
 
     def ensure_css_table(self, parent, stack_depth):
         cur_depth = len(self.containers)
