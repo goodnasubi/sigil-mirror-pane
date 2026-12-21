@@ -175,13 +175,14 @@ class CollapseTests(unittest.TestCase):
         for style in ("border-collapse:separate", ""):
             self.assertEqual(sides(self.table(style)), [[0, 1, 2, 3]] * 4, style)
 
-    def test_different_kinds_are_both_kept(self):
+    def test_different_kinds_follow_the_priority_rule_since_6ca(self):
+        # 段6ca: 異太さは太いほう、異色（同じ太さ・線種）は左のセルが勝ち、重なる辺は 1 本になる（段6bz では両方を残していた）。
         html = ('<table style="border-collapse:collapse"><tr><td style="border:1px solid #000">a</td>'
                 '<td style="border:2px solid #000">b</td></tr></table>')
-        self.assertEqual(sides(html), [[0, 1, 2, 3], [0, 1, 2, 3]])
+        self.assertEqual(sides(html), [[0, 2, 3], [0, 1, 2, 3]])
         html = ('<table style="border-collapse:collapse"><tr><td style="border:1px solid #000">a</td>'
                 '<td style="border:1px solid #f00">b</td></tr></table>')
-        self.assertEqual(sides(html), [[0, 1, 2, 3], [0, 1, 2, 3]])
+        self.assertEqual(sides(html), [[0, 1, 2, 3], [0, 1, 2]])
 
     def test_table_own_border_is_merged_with_edge_cells(self):
         html = ('<table style="border-collapse:collapse;border:1px solid #000"><tr>'
@@ -226,10 +227,13 @@ class ReviewFixTests(unittest.TestCase):
                 '<tr><td style="max-width:16px">a</td><td style="max-width:16px">b</td></tr></table>')
         self.assertEqual(at(spots(html), "b")[0], 32)
 
-    def test_rowspan_left_border_is_kept(self):
+    def test_rowspan_left_border_is_merged_in_the_overlap_since_6ca(self):
+        # 段6ca: 跨ぐセルの左辺も、重なる区間だけ統合する（段6bz は rowspan のセルを統合の対象外にしていた）。
+        # ここでは跨ぐセルの罫線の高さが左のセルと同じなので、左辺は全区間が重なって省かれ、境界には a の右辺の 1 本が残る。
         html = ('<table style="border-collapse:collapse"><tr><td style="border-right:1px solid #000">a</td>'
                 '<td rowspan="2" style="border-left:1px solid #000">b</td></tr><tr><td>c</td></tr></table>')
-        self.assertIn([3], [[s for s in side if s == 3] for side in sides(html)])
+        flat = [s for side in sides(html) for s in side]
+        self.assertEqual((flat.count(1), flat.count(3)), (1, 0))
 
     def test_child_border_is_not_a_cell_border(self):
         html = ('<table style="border-collapse:collapse"><tr><td style="border-right:1px solid #000">a</td>'

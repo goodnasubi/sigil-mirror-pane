@@ -110,8 +110,9 @@ class FixedWidthTests(unittest.TestCase):
     def test_auto_width_and_auto_layout_are_unchanged(self):
         auto_width = spots(f'<table style="table-layout:fixed">{ROW}</table>')
         self.assertEqual(at(auto_width, "b")[0], 32)
+        # 段6ca: table-layout: auto でも、表自身の width があるときは列幅の合計が表の幅になるよう余りを配る（従来は 32）。
         auto_layout = spots(f'<table style="width:160px">{ROW}</table>')
-        self.assertEqual(at(auto_layout, "b")[0], 32)
+        self.assertEqual(at(auto_layout, "b")[0], 64)
 
     def test_zoom_follows(self):
         got = spots(f'<table style="table-layout:fixed;width:160px">{ROW}</table>', width=640, zoom=200)
