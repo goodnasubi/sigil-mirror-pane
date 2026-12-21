@@ -90,11 +90,11 @@ class ShrinkToFitAndLimitsTests(unittest.TestCase):
                 self.assertEqual(outer(flex("flex-basis:80px;aspect-ratio:2;min-width:200px", st, 1)), [0, 0, 204, 104])
                 self.assertEqual(outer(flex("flex-basis:0px;aspect-ratio:2", st, 1)), outer(flex("width:1px", st, 1)))
 
-    def test_border_box_without_a_ratio_is_treated_as_content_box(self):
-        # 比率のない列方向 flex-basis は box-sizing によらず内容の高さ（枠線は外側）。未対応・現行維持。
+    def test_border_box_without_a_ratio_is_the_outer_height(self):
+        # 段6ct: 比率のない列方向 flex-basis も border-box では外寸（段6cp は content-box と同じで 84 だった）。
         html = flex("box-sizing:border-box;flex-basis:80px", COLUMN)
-        self.assertEqual(outer(html), [0, 0, 20, 84])
-        self.assertEqual(coords(html), [(2, 2), (2, 86), (0, 300)])
+        self.assertEqual(outer(html), [0, 0, 20, 80])
+        self.assertEqual(coords(html), [(2, 2), (2, 82), (0, 300)])
 
     def test_grow_follows_the_ratio_in_a_column(self):
         # 段6cr: 列方向で flex-grow により伸びた高さ（外寸 150）に、比率の幅が追随する（段6cp は 164 のまま）。
@@ -164,7 +164,7 @@ class SupportsTests(unittest.TestCase):
             ("(flex-basis: 25%)", True),
             ("(aspect-ratio: 2)", True),
             ("(aspect-ratio: foo)", False),
-            ("(min-height: min-content)", False),
+            ("(min-height: min-content)", True)   # 段6ct で受理,
         ]:
             with self.subTest(cond=cond):
                 self.assertIs(supports_matches(cond), expected)
