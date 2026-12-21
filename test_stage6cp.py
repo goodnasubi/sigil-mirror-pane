@@ -3,7 +3,7 @@
 import unittest
 
 from kagami import supports_matches
-from test_stage6ck import outer
+from test_stage6ck import outer, rows
 from test_stage6co import coords
 
 COLUMN = "flex-direction:column;height:300px;align-items:flex-start"
@@ -68,6 +68,25 @@ class ShrinkToFitAndLimitsTests(unittest.TestCase):
         self.assertEqual(outer(flex("flex-basis:80px;aspect-ratio:2;min-width:200px", inline, 1)), [0, 0, 164, 84])
         self.assertEqual(outer(flex("flex-basis:0px;aspect-ratio:2", block, 1)), [0, 0, 5, 24])
         self.assertEqual(outer(flex("flex-basis:0px;aspect-ratio:2", inline, 1)), [0, 0, 1, 24])
+
+    def test_container_width_ignores_max_width_and_min_width_in_every_shrink_path(self):
+        # コンテナ（枠線 1px）の矩形。収縮幅の 3 経路（inline-flex・float・絶対配置）は同じ幅 166 になり、
+        # アイテムの max-width（アイテムは 104）も min-width も数えない。ブロックの flex はコンテナ幅（320）を使う。
+        def container(host, item):
+            st = host + ";flex-direction:column;height:300px;align-items:flex-start;border:1px solid"
+            return rows(flex(item, st, 1))[0]["borders"][1][:4]
+        for host in ("display:inline-flex", "display:flex;float:left", "display:flex;position:absolute"):
+            for item in ("flex-basis:80px;aspect-ratio:2;max-width:100px", "flex-basis:80px;aspect-ratio:2;min-width:200px"):
+                with self.subTest(host=host, item=item):
+                    self.assertEqual(container(host, item), [0, 0, 166, 302])
+        self.assertEqual(container("display:flex", "flex-basis:80px;aspect-ratio:2;max-width:100px"), [0, 0, 320, 302])
+
+    def test_float_and_absolute_do_not_count_min_width_either(self):
+        for host in ("display:flex;float:left", "display:flex;position:absolute"):
+            with self.subTest(host=host):
+                st = host + ";flex-direction:column;height:300px;align-items:flex-start"
+                self.assertEqual(outer(flex("flex-basis:80px;aspect-ratio:2;min-width:200px", st, 1)), [0, 0, 164, 84])
+                self.assertEqual(outer(flex("flex-basis:0px;aspect-ratio:2", st, 1)), [0, 0, 1, 24])
 
     def test_border_box_without_a_ratio_is_treated_as_content_box(self):
         # 比率のない列方向 flex-basis は box-sizing によらず内容の高さ（枠線は外側）。未対応・現行維持。
