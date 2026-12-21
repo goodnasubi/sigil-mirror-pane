@@ -35,6 +35,18 @@ class GridTrackCqTests(unittest.TestCase):
         # 解決後に負になる calc() は、cq を使わない負の calc() と同じく無効で、トラック指定なしと同じになる。
         self.same("grid-template-columns:calc(10px - 10cqw) 1fr", "")
 
+    def test_line_names_are_not_rewritten(self):
+        # 行名（[...]）の中の `-<数>cqw` は識別子の一部。cq を含まない宣言が無効になってはいけない。
+        self.same("grid-template-columns:[x-50cqw] 100px 100px", "grid-template-columns:[x] 100px 100px")
+        self.same("grid-template-columns:50cqw [x-50cqw] 50cqw", "grid-template-columns:100px [x] 100px")
+        self.assertNotEqual(grid("grid-template-columns:[x-50cqw] 100px 100px"), grid(""))
+
+    def test_a_calc_that_is_positive_only_in_this_container(self):
+        # 幅と高さの比・大きさで符号が決まる calc() も、配置時の寸法で正なら有効（50cqw - 60cqh - 1px = 39px）。
+        self.same("grid-template-columns:calc(50cqw - 60cqh - 1px) 1fr", "grid-template-columns:39px 1fr")
+        self.same("grid-template-columns:minmax(calc(50cqw - 60cqh - 1px),1fr) 1fr", "grid-template-columns:minmax(39px,1fr) 1fr")
+        self.assertTrue(supports_matches("(grid-template-columns: calc(50cqw - 60cqh - 1px))"))
+
     def test_auto_tracks(self):
         self.same("grid-auto-columns:50cqw;grid-auto-flow:column", "grid-auto-columns:100px;grid-auto-flow:column")
         self.same("grid-auto-rows:30cqh", "grid-auto-rows:30px")

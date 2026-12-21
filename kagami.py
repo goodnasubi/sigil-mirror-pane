@@ -1721,7 +1721,7 @@ def _is_calc_word(word):
     return word.startswith("calc(") and word.endswith(")")
 
 
-CQ_TRACK_UNIT = re.compile(r"(?<![\w.])(-?(?:[0-9]*\.[0-9]+|[0-9]+))(cq(?:w|i|h|b|min|max))(?![\w-])", re.I)
+CQ_TRACK_UNIT = re.compile(r"\[[^\]]*\]|(?<![\w.])(-?(?:[0-9]*\.[0-9]+|[0-9]+))(cq(?:w|i|h|b|min|max))(?![\w-])", re.I)
 
 
 class CqTracks(str):
@@ -1732,6 +1732,8 @@ class CqTracks(str):
 def resolve_cq_tracks(text, cq):
     # <数>cqw 等を、コンテナの寸法 cq = (幅, 高さ) で求めた px の語に置き換える。
     def px(match):
+        if match[2] is None:
+            return match[0]   # 行名（[...]）の中は置き換えない（`[x-50cqw]` は行名のまま）。
         result = calculate(f"calc({match[1]}{match[2].lower()})", 16, cq)
         value = result[0] if result and result[0] is not None else 0
         return f"{max(-1638400.0, min(1638400.0, value)):.4f}px"
@@ -1739,9 +1741,17 @@ def resolve_cq_tracks(text, cq):
     return CQ_TRACK_UNIT.sub(px, str(text))
 
 
+CQ_PROBES = tuple((w, h) for w in (0, 10000, 1000000) for h in (0, 10000, 1000000))
+
+
+def has_cq_unit(text):
+    # 行名（[...]）の外に cq 単位があるか。
+    return any(match[2] is not None for match in CQ_TRACK_UNIT.finditer(text))
+
+
 def cq_tracks_valid(text, parse):
-    # cq を 0px と十分大きい値の 2 通りで置き換え、どちらかで解釈できれば書き方は有効（calc() の負値を除くため）。
-    return any(parse(resolve_cq_tracks(text, size)) is not None for size in ((0, 0), (10000, 10000)))
+    # cq を 0px と大きい値の組み合わせ（幅・高さを 0・10000・1000000 で振った 9 通り）で置き換え、どれかで解釈できれば書き方は有効。
+    return any(parse(resolve_cq_tracks(text, size)) is not None for size in CQ_PROBES)
 
 
 def grid_track(word):
@@ -2684,13 +2694,13 @@ def parse_value(name, value):
     if name == "grid-area":
         return grid_area(value)
     if name in ("grid-template-columns", "grid-template-rows"):
-        if CQ_TRACK_UNIT.search(value):
+        if has_cq_unit(value):
             # 段6cy: cq 単位はコンテナの寸法が分かる枠の組み立てで解決する。ここでは cq を 0px にして書き方だけ確かめる。
             return {name: CqTracks(value)} if cq_tracks_valid(value, grid_tracks) else {}
         tracks = grid_tracks(value)
         return {name: tracks} if tracks is not None else {}
     if name in ("grid-auto-columns", "grid-auto-rows"):
-        if CQ_TRACK_UNIT.search(value):
+        if has_cq_unit(value):
             return {name: CqTracks(value.lower())} if cq_tracks_valid(value.lower(), grid_auto_tracks) else {}
         tracks = grid_auto_tracks(value.lower())
         return {name: tracks} if tracks is not None else {}
