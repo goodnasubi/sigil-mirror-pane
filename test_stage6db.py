@@ -3,7 +3,7 @@
 import unittest
 
 from kagami import supports_matches
-from test_stage6ck import outer
+from test_stage6ck import outer, rows
 from test_stage6cv import block
 
 
@@ -21,6 +21,19 @@ class IntrinsicTests(unittest.TestCase):
             self.assertEqual(outer(block(ctx + "width:min-content", "a longest"))[2],
                              outer(block(ctx, "longest"))[2])
             self.assertEqual(outer(block(ctx + "width:fit-content"), width=160)[2], 160)
+
+    def test_nested_inline_fit_content(self):
+        for parent, expected in (("min-content", 104), ("fit-content(140px)", 144)):
+            def parent_width(css):
+                child = f'<span style="display:inline-block;border:2px solid;{css}">hello world foo</span>'
+                return rows(block("width:" + parent, child))[0]["borders"][-1][2]
+
+            auto = parent_width("width:auto")
+            self.assertEqual(auto, expected)
+            for css in ("width:fit-content", "min-width:fit-content", "width:280px;max-width:fit-content",
+                        "width:fit-content(50%)", "width:fit-content(calc(50% + 10px))"):
+                with self.subTest(parent=parent, css=css):
+                    self.assertEqual(parent_width(css), auto)
 
     def test_limits_and_invalid_declarations(self):
         for ctx in self.contexts:

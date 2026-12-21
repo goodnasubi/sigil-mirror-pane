@@ -2517,14 +2517,20 @@ def percent_spec(spec):
         not isinstance(spec, Relative) and isinstance(spec, tuple) and bool(spec[1]))
 
 
-def intrinsic_resolver(keyword, box, width, scale, measure):
+def intrinsic_resolver(keyword, box, width, scale, measure, minimum=False):
     sides = box.inset[1] + box.inset[3]
     # 段6da: 外寸から margin を除く枠線と padding だけを引いてから内在幅と比較する。
     trim = sides - box.margin[1] - box.margin[3] if keyword.border_box else 0
 
     def content_px(spec):
-        while isinstance(spec.limit, Relative):
-            parsed = calculate(spec.limit.source, width / scale, keyword.cq)
+        while True:
+            limit = spec.limit
+            # 祖先の最小内容幅を測る間は % の基準幅が不定なので auto と同じ扱い。
+            if minimum and percent_spec(limit):
+                return None
+            if not isinstance(limit, Relative):
+                break
+            parsed = calculate(limit.source, width / scale, keyword.cq)
             if parsed and parsed[0] is not None and parsed[0] >= 0:
                 limit = (min(parsed[0], 1638400), False)
                 break
@@ -2535,9 +2541,7 @@ def intrinsic_resolver(keyword, box, width, scale, measure):
                 spec = spec._replace(cq=keyword.cq)
             if not isinstance(spec, (IntrinsicWidth, IntrinsicLimit)):
                 return max(0, pixels(spec, width, scale) - trim)
-        else:
-            limit = spec.limit
-        if spec == "min-content":
+        if spec == "min-content" or (minimum and spec == "fit-content" and limit is None):
             return measure(True)
         most = measure(False)
         if spec != "fit-content" or (isinstance(spec, IntrinsicWidth) and limit is None):
@@ -2549,10 +2553,10 @@ def intrinsic_resolver(keyword, box, width, scale, measure):
     return content_px, trim
 
 
-def shrink_widths(frame, box, width, scale, measure):
+def shrink_widths(frame, box, width, scale, measure, minimum=False):
     # 段6db: 収縮幅を決める前に内在寸法を通常の内容幅指定へ変換する。
     keyword = frame.intrinsic
-    resolve, trim = intrinsic_resolver(keyword, box, width, scale, measure)
+    resolve, trim = intrinsic_resolver(keyword, box, width, scale, measure, minimum)
     widths = list(frame.widths)
     floor = 1
     for i, spec in enumerate((keyword.kind and keyword, keyword.lo, keyword.hi)):
@@ -8549,7 +8553,7 @@ class Document(PageParser):
                     self.inline_measures[key] = self.natural_width(rebased, 0, 0, neutral, least)
                 return self.inline_measures[key]
 
-            (preferred, lo_w, hi_w), floor = shrink_widths(frame, box, max_width, scale, measure)
+            (preferred, lo_w, hi_w), floor = shrink_widths(frame, box, max_width, scale, measure, minimum)
         if preferred is not None:
             content = pixels(preferred, max_width, scale)
         elif isinstance(spec, BlockBox):
