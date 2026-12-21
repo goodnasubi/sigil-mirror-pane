@@ -2302,8 +2302,8 @@ StickyEntry = namedtuple("StickyEntry", "rows top bottom top_px bottom_px xspec 
 # float は "left"・"right"、clear は "left"・"right"・"both"、offset は position の
 # (top, right, bottom, left)、position は "relative"・"absolute"・"fixed"・"sticky"、
 # z_index は配置済み要素の整数値。いずれも継承しない。
-Frame = namedtuple("Frame", "edges widths heights clip background float clear offset position z_index flex item",
-                   defaults=(None, None, None, None, None, None, None))
+Frame = namedtuple("Frame", "edges widths heights clip background float clear offset position z_index flex item ratio",
+                   defaults=(None, None, None, None, None, None, None, None))
 EMPTY_EDGES = (Edge(0, 0, 0, "none", "transparent"),) * 4
 
 
@@ -2522,6 +2522,40 @@ def parse_value(name, value):
         return grid_line_shorthand(name, value)
     value = value.lower()
     result = {}
+    if name == "aspect-ratio":
+        # 段6ck: auto・<比率>・auto <比率>・<比率> auto。比率は <数> [/ <数>]。auto と退化した比率（0 を含む）は 0.0 として
+        # 比率なしを表す（先に宣言された比率を打ち消す）。継承しない。
+        words = value.replace("/", " / ").split()
+        ratio = None
+        if words and words[0] == "auto":
+            words = words[1:]
+            ratio = 0.0
+        elif words and words[-1] == "auto" and len(words) > 1:
+            words = words[:-1]
+        if not words:
+            if ratio is not None:
+                result[name] = 0.0
+        else:
+            text = " ".join(words)
+            match = re.fullmatch(r"([0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?: / ([0-9]+(?:\.[0-9]+)?|\.[0-9]+))?", text)
+            if match:
+                top, bottom = float(match[1]), float(match[2]) if match[2] is not None else 1.0
+                result[name] = min(1e6, top / bottom) if top and bottom and math.isfinite(top / bottom) else 0.0
+        return result
+    if name == "object-fit":
+        if value in ("fill", "contain", "cover", "none", "scale-down"):
+            result[name] = value
+        return result
+    if name == "object-position":
+        # 段6ck: キーワード（left・center・right・top・bottom）・%・長さ（px・em・rem・0）を 1〜4 語。値は解釈するだけで描画には使わない。
+        words = value.split()
+        ok = 1 <= len(words) <= 4 and all(
+            w in ("left", "center", "right", "top", "bottom")
+            or ((m := LENGTH.fullmatch(w)) and m[2] in (None, "px", "em", "rem", "%") and (m[2] or not float(m[1])))
+            for w in words)
+        if ok:
+            result[name] = " ".join(words)
+        return result
     if name == "gap":
         words = list(box_words(value))
         if 1 <= len(words) <= 2:
@@ -3194,6 +3228,7 @@ content display overflow visibility font-weight font-style text-transform white-
 text-overflow list-style-type list-style-position list-style opacity text-indent
 letter-spacing word-spacing text-align text-decoration line-height font-size vertical-align
 table-layout border-collapse border-spacing caption-side empty-cells box-sizing
+aspect-ratio object-fit object-position
 color background-color font-family container-type container-name container
 float clear position z-index
 flex-direction flex-wrap justify-content align-items align-self order flex-grow flex-shrink gap flex
@@ -4460,6 +4495,35 @@ class Stylesheet:
             limits = tuple(v._replace(cq=cq) if isinstance(v, Relative) else v
                            for v in (props.get(key) for key in WIDTH_KEYS))
             heights = tuple(height_px(props.get(key), parent.definite, cq) for key in HEIGHT_KEYS)
+            ratio = props.get("aspect-ratio") or None
+            ratio_frame = None
+            if ratio and not table_role and not is_table_disp and tag not in TABLE_TAGS and tag not in ("html", "body"):
+                # 段6ck: aspect-ratio（限定対応）。幅が px（%・calc でない）で高さが auto なら、比率から求めた高さを
+                # 最小の高さにする（内容が高ければ伸びる）。高さが px で幅が auto なら幅を比率から決める。
+                # box-sizing: border-box では比率は外寸（枠の寸法）に掛かるため、換算前の指定にそのまま掛ける。
+                plain = lambda v: isinstance(v, tuple) and not v[1]
+                wide = limits[0]
+                if heights[0] is None and plain(wide):
+                    size = wide[0]
+                    if plain(limits[2]):
+                        size = min(size, limits[2][0])
+                    if plain(limits[1]):
+                        size = max(size, limits[1][0])
+                    derived = min(16384, size / ratio)
+                    if heights[2] is not None:
+                        derived = min(derived, heights[2])
+                    heights = (None, max(heights[1] or 0, derived), heights[2])
+                elif heights[0] is not None and wide is None:
+                    size = heights[0]
+                    if heights[2] is not None:
+                        size = min(size, heights[2])
+                    if heights[1] is not None:
+                        size = max(size, heights[1])
+                    limits = ((min(1638400, size * ratio), False),) + limits[1:]
+                elif heights[0] is None and (wide is None or (isinstance(wide, tuple) and wide[1])) and (
+                        tag in BLOCKS or is_grid_child) and not is_inline_box:
+                    # 幅が auto・% のブロックは、配置で決まる幅から閉じるときに高さを求める（Frame.ratio）。
+                    ratio_frame = (ratio, bsizing == "border-box")
             if bsizing == "border-box":
                 # 段6by: 指定寸法は padding・border を含む外寸として、内容寸法へ換算して枠に持つ。
                 # 表自身の寸法（own_widths / own_heights）もこの枠から写すため、配分は内寸で行われる。
@@ -4470,7 +4534,7 @@ class Stylesheet:
             definite, low, high = heights
             if definite is not None:
                 definite = max(low or 0, min(definite, high if high is not None else definite))
-            sized = any(v is not None for v in heights)
+            sized = any(v is not None for v in heights) or ratio_frame is not None
             floating = clear = offset = position = z_index = flex = item = None
             if ((tag in BLOCKS and tag not in TABLE_TAGS) or is_table_disp) and table_role is None:
                 # 段6bc/6bd/6be: 表の内部・html・body・行内要素の指定は無視する。非表示の要素は浮動・絶対・固定・粘着・重なり順の対象にしない。
@@ -4560,12 +4624,12 @@ class Stylesheet:
                              if f.edges is not EMPTY_EDGES or any(f.widths)
                              or any(v is not None for v in f.heights)
                              or f.float or f.clear or f.offset or f.flex or f.item
-                             or f.position in ("absolute", "fixed") or f.z_index is not None)
+                             or f.position in ("absolute", "fixed") or f.z_index is not None or f.ratio)
             if (real_frame and real_count < 8) or (not is_table_struct and position in ("relative", "sticky") and not real_frame and len(boxes) < 64):
                 clip = (sized or out_of_flow) and props.get("overflow") in ("hidden", "clip")
                 frame_bg = background if (sized or out_of_flow or is_inline_box) else None
                 boxes += (Frame(edges or EMPTY_EDGES, limits, heights, clip, frame_bg,
-                                floating, clear, offset, position, z_index, flex, item),)
+                                floating, clear, offset, position, z_index, flex, item, ratio_frame),)
                 flexc = (False if flex is None or isinstance(flex, BlockBox)
                          else "grid" if isinstance(flex, GridBox) else "flex")
         elif edges:
@@ -5150,7 +5214,7 @@ class Document(PageParser):
                     self.sections.append(object())
                 # 本文のないブロックでも高さと背景を確保する。
                 if (tag not in TABLE_TAGS and not css_struct and tag != "hr" and len(style.boxes) > style.container
-                        and (any(v is not None for v in style.boxes[-1].heights)
+                        and (any(v is not None for v in style.boxes[-1].heights) or style.boxes[-1].ratio
                              or (style.boxes[-1].position in ("absolute", "fixed")
                                  and style.boxes[-1].offset[0] is not None
                                  and style.boxes[-1].offset[2] is not None))):
@@ -6132,6 +6196,17 @@ class Document(PageParser):
                         floats[:] = [f for f in floats if id(f) in outer_ids]
                 preferred, low, high = frame.heights
                 height = natural if preferred is None else round(preferred * scale)
+                if preferred is None and frame.ratio:
+                    # 段6ck: 配置で決まった幅から比率で高さを求める。内容が高ければ内容の高さ（最小の高さとして働く）。
+                    ratio, outer = frame.ratio
+                    inner_w = box.width - box.inset[1] - box.inset[3]
+                    if outer:
+                        horizontal = box.inset[1] + box.inset[3] - box.margin[1] - box.margin[3]
+                        vertical = box.inset[0] + box.inset[2] - box.margin[0] - box.margin[2]
+                        derived = (inner_w + horizontal) / ratio - vertical
+                    else:
+                        derived = inner_w / ratio
+                    height = max(height, round(max(0, derived)))
                 if high is not None:
                     height = min(height, round(high * scale))
                 height = max(height, round((low or 0) * scale))
@@ -6308,7 +6383,7 @@ class Document(PageParser):
             # 祖先の枠も同時に開く場合は、枠の内側に隙間が入らないよう通常どおり扱う。
             marker_only = (isinstance(block, BoxStart) and common >= len(style.boxes) - 1
                            and style.boxes[-1].position not in ("absolute", "fixed")
-                           and not any(v is not None for v in style.boxes[-1].heights))
+                           and not any(v is not None for v in style.boxes[-1].heights) and not style.boxes[-1].ratio)
             if marker_only:
                 gap = 0
             before = y
