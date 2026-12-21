@@ -1059,6 +1059,16 @@ def ratio_height(ratio, box, inner_w):
     return max(0, round(inner_w / value))
 
 
+def clamp_shrink_width(child, outer, sides, scale):
+    # 段6cr: 収縮幅の計算で、flex-basis × 比率の幅にアイテムの min-width / max-width（% は基準が無いので数えない）と
+    # 下限（最小 1px）を数える。outer は border-box 比率なら外寸、そうでなければ内容の幅（sides を除いた値で比べる）。
+    content = max(0, outer - sides) if child.ratio[1] else outer
+    low, high = child.widths[1], child.widths[2]
+    low_v = pixels(low, 0, scale) if low is not None and not percent_spec(low) else 0
+    high_v = pixels(high, 0, scale, float("inf")) if high is not None and not percent_spec(high) else float("inf")
+    return max(1, low_v, min(content, high_v)) + sides
+
+
 def border_box_width(spec, edges):
     # 段6by: box-sizing: border-box の width / min-width / max-width は padding・border を含む外寸。
     # 枠の作成時に内容寸法へ換算し、以降の配置（ブロック・inline-block・表・flex / grid の子など）は
@@ -6842,6 +6852,12 @@ class Document(PageParser):
             neutral = (frame._replace(widths=(None, None, None), float=None, clear=None, item=None)
                        if frame is not None else
                        Frame(EMPTY_EDGES, (None, None, None), (None, None, None), False, None))
+            if (frame is not None and frame.ratio and spec.direction.startswith("column") and info.basis is not None
+                    and frame.widths[0] is None and (info.align or spec.align) in ("stretch", "normal")
+                    and frame.heights[0] is None):
+                # 段6cr: 列方向で幅が stretch で確定する比率つきアイテムは、高さを比率ではなく flex-basis から決める
+                # （内容が大きければ内容の高さ）。比率の高さを使わないよう、中身の枠の比率を外す。
+                neutral = neutral._replace(ratio=None)
             blocks = [self.rebase_entry(e, index + 1, neutral, frame is not None) for e in group]
             items.append(dict(frame=frame, neutral=neutral, blocks=blocks, info=info,
                               sides=horizontal(frame), vsides=vertical(frame)))
@@ -6894,6 +6910,22 @@ class Document(PageParser):
                 if not row.get("fixed"):
                     row.setdefault("copy_line", (base, number, row["y"]))
             return first, bottom
+
+        def snapshot():
+            # 仮置き・やり直しのために、place が書き換える状態を控える（段6cq・6cr）。
+            return (len(out), number, list(budget) if budget is not None else None, dict(self.anchors),
+                    list(self.anchor_order), list(self.headings), self.fixed_count, self.custom_heights,
+                    self.box_count, dict(self.subgrids), set(self.marked))
+
+        def restore(state):
+            nonlocal number
+            del out[state[0]:]
+            number = state[1]
+            if state[2] is not None:
+                budget[:] = state[2]
+            self.anchors, self.anchor_order, self.headings = dict(state[3]), list(state[4]), list(state[5])
+            (self.fixed_count, self.custom_heights, self.box_count) = state[6:9]
+            self.subgrids, self.marked = dict(state[9]), set(state[10])
 
         def natural(item):
             return self.natural_width(item["blocks"], 0, 0, item["neutral"])
@@ -6950,17 +6982,9 @@ class Document(PageParser):
             # 1 回目: 仮置きで高さを測り、列に振り分ける（置いた行・件数・予算は取り消す）。
             columns, current, used = [], [], 0
             for item, size in zip(items, sizes):
-                mark, counted, saved = len(out), number, list(budget) if budget is not None else None
-                state = (dict(self.anchors), list(self.anchor_order), list(self.headings), self.fixed_count,
-                         self.custom_heights, self.box_count, dict(self.subgrids), set(self.marked))
+                state = snapshot()
                 _, _, h = column_height(item, x, size, y)
-                del out[mark:]
-                number = counted
-                if saved is not None:
-                    budget[:] = saved
-                # place が書き換える見出し・アンカー・個数も仮置きの前へ戻す。
-                self.anchors, self.anchor_order, self.headings = state[0], state[1], state[2]
-                self.fixed_count, self.custom_heights, self.box_count, self.subgrids, self.marked = state[3:]
+                restore(state)
                 if current and used + h > fixed_height:
                     columns.append(current)
                     current, used = [], 0
@@ -7016,42 +7040,65 @@ class Document(PageParser):
         elif column:
             # 列方向: 主軸は縦。flex-basis は高さの下限として、flex-grow は height が確定しているときの
             # 余りの配分として扱う。flex-wrap の折り返しと flex-shrink は列方向では行わない。
-            iy = y
-            placed = []
-            preferred = container.heights[0]
-            fixed_height = round(preferred * scale) if preferred is not None else None
-            for item in items:
-                frame = item["frame"]
-                align = cross(item["info"].align or spec.align)
-                a = autos(item)
-                if a[1] or a[3]:
-                    # 交差軸（横）の margin:auto は余りを吸収する（stretch・align より優先）。
-                    iw = min(width, content_size(item, False) + item["sides"])
-                    ix = x + ((width - iw) // 2 if a[1] and a[3] else width - iw if a[3] else 0)
-                elif align == "stretch" and (frame is None or frame.widths[0] is None):
-                    iw, ix = width, x
-                else:
-                    iw = min(width, content_size(item, False) + item["sides"])
-                    ix = x + {"start": 0, "center": (width - iw) // 2, "end": width - iw,
-                              "stretch": 0}[align]
-                first, bottom = put(item, ix, iw, iy)
-                h = bottom - iy
-                basis = item["info"].basis
-                if basis is not None:
-                    h = max(h, pixels(basis, fixed_height or 0, scale) + (0 if frame is not None and frame.ratio and frame.ratio[1] else item["vsides"]))
-                placed.append([first, len(out), h, bottom - iy, ix, iw, iy])
-                iy = bottom + row_gap
-            natural_total = sum(p[3] for p in placed) + row_gap * max(0, len(placed) - 1)
-            heights = [p[2] for p in placed]
-            if fixed_height is not None:
-                free = fixed_height - sum(heights) - row_gap * max(0, len(heights) - 1)
-                grows = [item["info"].grow for item in items]
-                if free > 0 and sum(grows) > 0:
-                    share = free * min(1.0, sum(grows))
-                    extra = [share * g / sum(grows) for g in grows]
-                    for p, e in zip(placed, extra):
-                        p[2] += int(round(e))
-                    heights = [p[2] for p in placed]
+            overrides = {}
+            snap = snapshot()
+            for attempt in (0, 1):
+                if attempt:
+                    restore(snap)
+                iy = y
+                placed = []
+                preferred = container.heights[0]
+                fixed_height = round(preferred * scale) if preferred is not None else None
+                for item in items:
+                    frame = item["frame"]
+                    align = cross(item["info"].align or spec.align)
+                    a = autos(item)
+                    if a[1] or a[3]:
+                        # 交差軸（横）の margin:auto は余りを吸収する（stretch・align より優先）。
+                        iw = min(width, content_size(item, False) + item["sides"])
+                        ix = x + ((width - iw) // 2 if a[1] and a[3] else width - iw if a[3] else 0)
+                    elif align == "stretch" and (frame is None or frame.widths[0] is None):
+                        iw, ix = width, x
+                    else:
+                        iw = min(width, overrides.get(id(item), content_size(item, False) + item["sides"]))
+                        ix = x + {"start": 0, "center": (width - iw) // 2, "end": width - iw,
+                                  "stretch": 0}[align]
+                    first, bottom = put(item, ix, iw, iy)
+                    h = bottom - iy
+                    basis = item["info"].basis
+                    if basis is not None:
+                        h = max(h, pixels(basis, fixed_height or 0, scale) + (0 if frame is not None and frame.ratio and frame.ratio[1] else item["vsides"]))
+                    placed.append([first, len(out), h, bottom - iy, ix, iw, iy])
+                    iy = bottom + row_gap
+                natural_total = sum(p[3] for p in placed) + row_gap * max(0, len(placed) - 1)
+                heights = [p[2] for p in placed]
+                if fixed_height is not None:
+                    free = fixed_height - sum(heights) - row_gap * max(0, len(heights) - 1)
+                    grows = [item["info"].grow for item in items]
+                    if free > 0 and sum(grows) > 0:
+                        share = free * min(1.0, sum(grows))
+                        extra = [share * g / sum(grows) for g in grows]
+                        for p, e in zip(placed, extra):
+                            p[2] += int(round(e))
+                        heights = [p[2] for p in placed]
+                if attempt:
+                    break
+                # 段6cr: 列方向で flex-grow により伸びた高さに、幅 auto（stretch でない）の aspect-ratio アイテムの幅が
+                # 比率で追随する。伸びた高さが分かった後で、その幅を使ってもう一度置く。
+                for item, p in zip(items, placed):
+                    frame = item["frame"]
+                    if (frame is not None and frame.ratio and frame.widths[0] is None and p[2] > p[3]
+                            and item["info"].grow > 0 and item["info"].basis is not None
+                            and cross(item["info"].align or spec.align) != "stretch"
+                            and not (autos(item)[1] or autos(item)[3])):
+                        inner_h = p[2] if frame.ratio[1] else p[2] - item["vsides"]
+                        content = round(inner_h * frame.ratio[0])
+                        if frame.ratio[1]:
+                            content = max(0, content - item["sides"])
+                        low, high = limits(item)
+                        overrides[id(item)] = max(1, low, min(content, high)) + item["sides"]
+                if not overrides:
+                    break
             for item, p in zip(items, placed):
                 if p[2] > p[3] and item["frame"] is not None and item["frame"].heights[0] is None:
                     self.stretch_paint(out, p[0], p[1], item["frame"], p[4], p[5], p[6], p[3], p[2] - p[3], scale, unit)
@@ -8105,7 +8152,7 @@ class Document(PageParser):
                         # 段6cp: 列方向の flex-basis（高さ）× 比率が幅。
                         outer = round(pixels(info.basis, round(column_h * scale) if column_h is not None else 0, scale)
                                       * child.ratio[0])
-                        widths.append(outer if child.ratio[1] else outer + sides(child.edges))
+                        widths.append(clamp_shrink_width(child, outer, sides(child.edges), scale))
                         cursor = stop
                         continue
                     if (isinstance(info, FlexItem) and info.basis is not None and isinstance(spec, FlexBox)
@@ -8316,7 +8363,7 @@ class Document(PageParser):
                 # 段6cp: 列方向の flex-basis（高さ）× 比率が幅（place_flex の content_size と同じ規則）。
                 outer = round(pixels(info.basis, round(column_h * scale) if column_h is not None else 0, scale)
                               * child.ratio[0])
-                widths.append(outer if child.ratio[1] else outer + sides)
+                widths.append(clamp_shrink_width(child, outer, sides, scale))
                 continue
             if info is not None and info.basis is not None and not spec.direction.startswith("column"):
                 size = info.basis

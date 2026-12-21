@@ -84,10 +84,10 @@ class PinnedCurrentBehaviourTests(unittest.TestCase):
         self.assertEqual(outer(html), [2, 2, 318, 162])
         self.assertEqual(at(html, "x")[1], 184)
 
-    def test_column_flex_basis_stays_a_height_lower_bound(self):
-        # 列方向の flex-basis は高さの下限として扱う（段6bh）。比率の高さが大きければそちら（未対応: basis による高さの確定）。
+    def test_column_flex_basis_decides_the_height_when_stretched(self):
+        # 段6cr: 幅が stretch で確定する列方向のアイテムは、比率の高さ（162）ではなく flex-basis から高さを決める（枠線 2px×2 を足して 66）。
         html = f'<div style="display:flex;flex-direction:column;{B}"><div style="flex-basis:60px;aspect-ratio:2;{B}">a</div><div>b</div></div><p>x</p>'
-        self.assertEqual(outer(html), [2, 2, 318, 162])
+        self.assertEqual(outer(html), [2, 2, 318, 66])
 
     def test_grid_auto_rows_follow_the_stretched_width(self):
         html = grid("aspect-ratio:2")
