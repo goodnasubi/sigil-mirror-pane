@@ -8201,6 +8201,7 @@ class Document(PageParser):
         row_bottoms = []
         spanned = []
         paints = []
+        drawn = set()
         placed = []
         for index, cells in enumerate(rows):
             bottom = y
@@ -8247,8 +8248,12 @@ class Document(PageParser):
                     for c in range(column, column + span):
                         paint = table.col_paint[c] if c < len(table.col_paint) else None
                         if paint:
+                            # 左の列の右辺が実際に描かれる行（左のセルが描かれ、右辺をセル自身が持たない）だけ、同種の左辺を統合する。
                             paints.append((index, cell, x + starts[c] * size, x + (starts[c] + natural[c]) * size, paint,
-                                           table.col_paint[c - 1] if c and table.collapse and c - 1 < len(table.col_paint) else None))
+                                           table.col_paint[c - 1] if c and table.collapse and (index, c - 1) in drawn
+                                           else None))
+                            if 1 not in cell.own_sides:
+                                drawn.update((r, c) for r in range(index, index + cell.rowspan))
                     placed.append((index, cell, column, span,
                                    self.cell_border(out, start, x + left * size, x + right * size, cell)))
             # 段6br: 表セル（td/th）の vertical-align（top / middle / bottom / baseline）。

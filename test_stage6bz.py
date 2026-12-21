@@ -258,3 +258,9 @@ class ReviewFixTests(unittest.TestCase):
                 '<col style="border:1px solid #000"></colgroup><tr><td>a</td><td>b</td></tr></table>')
         got = sorted(sides(html), key=len)
         self.assertEqual(got, [[0, 1, 2], [0, 1, 2, 3]])
+
+    def test_hidden_left_cell_keeps_the_column_border(self):
+        html = ('<table style="border-collapse:collapse"><colgroup><col style="border:1px solid #000">'
+                '<col style="border:1px solid #000"></colgroup>'
+                '<tr><td style="visibility:hidden">a</td><td>b</td></tr></table>')
+        self.assertEqual(sides(html), [[0, 1, 2, 3]])
