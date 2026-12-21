@@ -236,6 +236,8 @@ class Table:
         self.col_paint = []
         # 段6ce: 表自身の罫線から省く区間（辺, 下限, 上限）、列の hidden の境界、hidden で隠れるセルの辺。
         self.omit = []
+        # 段6ch: display: table の要素を持たない暗黙の CSS 表（行・セルだけ）。親要素の枠は表自身の枠ではない。
+        self.implicit = False
         self.col_hide = set()
         self.derived = {}
         self.own_widths = (None, None, None)
@@ -5381,11 +5383,14 @@ class Document(PageParser):
         table = Table(parent, css=True)
         # 段6bx: 表自身の寸法は、行グループ等を挟んでも display: table / inline-table の要素から写す。
         # 表の部品でない要素を挟んだ匿名表には、外側の表の寸法を及ぼさない。
+        table.implicit = True
         for _, ancestor, _ in reversed(self.stack[:-1]):
             if ancestor.disp in ("table", "block table", "inline-table", "inline table"):
                 set_own_size(table, ancestor)
+                table.implicit = False
                 break
-            if ancestor.table_role is None:
+            if ancestor.table_role is None or ancestor.table_role == "td":
+                # 段6ch: セル（table-cell）は外側の表との境界。その内側の表に外側の表の寸法・枠は及ばない。
                 break
         self.add_block(table)
         self.tables.append(table)
@@ -6470,7 +6475,7 @@ class Document(PageParser):
                 y += size * 5 // 4
             elif isinstance(block, Table):
                 y = self.place_table(block, x, width, y, cur_out, bold)
-                if block.omit and active and active[-1][0] is own_frame(block.style):
+                if block.omit and active and not block.implicit and active[-1][0] is own_frame(block.style):
                     # 段6ce: セルの辺が勝つ区間は、表自身の罫線を描かない（枠の描画時に省く）。
                     active[-1][1].omit = block.omit
             else:
@@ -8492,11 +8497,10 @@ class Document(PageParser):
                     # 段6bv: キャプションの幅も収縮幅（自然な幅）に数える。
                     width = max(width, self.measure(block.caption, True))
                 # 段6cg: 入れ子の表の自身の枠（左右の罫線・余白）も収縮幅に数える（数えないと、狭いセルの中で左右の罫線が潰れる）。
-                frame = own_frame(block.style) if nested else None
-                if frame is not None:
+                if nested:
                     unit = 16 * (self.zoom // 100)
                     sideways = sum(box_px(e.margin, 0) + box_px(e.padding, 0) + e.width
-                                   for e in (frame.edges[1], frame.edges[3])) * (self.zoom // 100)
+                                   for frame in block.style.boxes for e in (frame.edges[1], frame.edges[3])) * (self.zoom // 100)
                     width += (sideways + unit - 1) // unit
             elif isinstance(block, Disclosure):
                 width = 0 if block.summary else 3
@@ -8707,7 +8711,7 @@ class Document(PageParser):
                         if table.collapse and stack_span >= 1 and stack_column is not None:
                             # 段6cf・6cg: 縦並びの表の列要素・列グループの hidden。複数の列を跨ぐセルは、跨ぐ範囲の左端の列の左・
                             # 右端の列の右の境界と、覆う列のうち上（下）が hidden の列の最初（最後）のセルとして扱う。
-                            entry = [cell, self.cell_border(out, begin, x, x + width, cell), set(), stack_column, stack_span]
+                            entry = [cell, self.cell_border(out, begin, x, x + width, cell), set(), stack_column, stack_span, len(tops)]
                             for covered in range(stack_column, stack_column + stack_span):
                                 pending.setdefault(covered, []).append(entry)
                         tops.append(begin)
@@ -8744,10 +8748,18 @@ class Document(PageParser):
                 if column_hidden(table, column, 2):
                     items[-1][2].add(2)
             applied = set()
+            stacked_omit = []
             for column, items in pending.items():
-                for cell, ref, shut_sides, *_ in items:
+                for cell, ref, shut_sides, _, _, at in items:
                     if id(cell) not in applied and shut_sides:
                         applied.add(id(cell))
+                        # 段6ch: 隠した辺と重なる区間だけ、表自身の罫線も描かない。縦並びのセルは表の幅いっぱいなので、
+                        # 左右の辺はそのセルの高さの範囲、上は表の最初のセル、下は最後のセルのときだけ表の端に当たる。
+                        for side in shut_sides:
+                            if side in (1, 3):
+                                stacked_omit.append((side, ys[at], bottoms[at]))
+                            elif (side == 0 and at == 0) or (side == 2 and at == len(tops) - 1):
+                                stacked_omit.append((side, -(1 << 30), 1 << 30))
                         table.derived[id(cell)] = set(shut_sides)
                         if ref is not None:
                             run, at = ref
@@ -8755,6 +8767,7 @@ class Document(PageParser):
                             run["borders"][at] = (left, top, right, bottom,
                                                   [line for line in kept if tuple(line)[0] not in shut_sides])
             paints = [tuple(entry) for entry in paints]
+            real.omit = stacked_omit
             return y, ((tops, ys, bottoms, [], paints) if tops else None)
         if table.collapsed:
             rows, count, table = grid
@@ -8995,7 +9008,7 @@ class Document(PageParser):
         def rank(line):
             return line[1], order.get(line[2], 0)
 
-        frame = own_frame(table.style)
+        frame = own_frame(table.style) if not table.implicit else None
         zoom = self.zoom // 100
         outer = {side: (side, e.width * zoom, e.style, e.color) for side, e in enumerate(frame.edges)
                  if e.width and e.style != "none"} if frame is not None else {}
