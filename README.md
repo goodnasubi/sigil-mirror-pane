@@ -3167,3 +3167,38 @@ CSS 2.1 の優先（セル > 行 > 行グループ > 列 > 列グループ > 表
 ### 実ページの確認（段6co）
 
 この環境では実ページの取得をしていないため、固定の試験ページ（`test_stage6co.py`）で確認しました。
+
+## 段6cp　aspect-ratio 残り補完4
+
+### 対応範囲
+
+- 列方向 flex の `flex-basis`（高さ）: 内容の高さとして扱い、`box-sizing: content-box` の枠線・padding は外側に足す（従来は枠線・padding を含めた外寸として数えていた）。`%` の基準は確定した `height`。内容が大きければ内容の高さが残る（`min-height: auto` と同じ）。枠線・padding のないアイテムの表示は変わらない。
+- 列方向 flex で `flex-basis` と `aspect-ratio` があり、幅が `auto`（`stretch` でない揃え）のアイテムは、幅を `flex-basis × 比率` から決める（`box-sizing: border-box` では外寸の比率）。`width` が指定されていればその幅のまま。段6co の列折り返しでも、列の幅の決定に同じ規則を使う。
+
+### 現行維持（試験で固定）
+
+- 行方向の折り返しでは、`flex-basis` は `width` と同じ配置になり、`flex-grow` で伸びた幅から比率の高さを求める（段6cn のとおり）。
+- 列方向で幅が `stretch` で確定する `aspect-ratio` アイテムは、`flex-basis` による高さの確定を行わず、比率の高さを使う（未対応）。`flex-basis` と `height` を併記したアイテムは、`flex-basis` を主軸の大きさとして数えるが描画の高さは `height`（既存の挙動）。
+- `min-height: min-content` / `max-content`・`height: min-content` などの内在寸法のキーワードは解釈せず（宣言を無視）、ブロックでは内容の高さと同じ結果になる。flex・grid アイテムの交差軸の `min-content` 扱い（`min-height: auto` による縮小の下限）は未対応。
+- 列方向のコンテナの高さが `flex-basis` の合計より小さいとき、コンテナの高さは内容に合わせて伸びる（従来どおり。CSS ではあふれるだけ）。
+
+### `@supports` と `@container style()`
+
+新しく解釈する宣言はない。`(flex-basis: <長さ|%>)`・`(aspect-ratio: 2)` は真、不正な比率と `min-height: min-content` は偽。
+
+### 既存試験の期待値の差し替え
+
+`test_stage6co.py::test_flex_basis_is_a_height_lower_bound_like_nowrap` の 1 件（枠線つきアイテムの列方向 `flex-basis:80px` の間隔が 80px から枠線ぶん増えて 84px になる）。枠線・padding のない列方向の `flex-basis` の既存試験は変わらない。
+
+### 影響するページ・未対応
+
+- 影響するのは、列方向 flex で枠線・padding のあるアイテムに `flex-basis` を指定したページ（高さが枠線・padding の分だけ大きくなる）と、列方向で `flex-basis` と `aspect-ratio` を併用し幅が `auto` のアイテムを含むページ（幅が変わる）。使わないページ、行方向の表示は変えない。
+- 未対応: 上記の各「未対応」。
+
+### 上限と信頼境界
+
+上限（`MAX_*` など）と信頼境界は変えていない（画像・動画・サブリソースの取得は始めない）。
+
+### 実ページの確認（段6cp）
+
+この環境では実ページの取得をしていないため、固定の試験ページ（`test_stage6cp.py`）で確認しました。

@@ -6818,6 +6818,12 @@ class Document(PageParser):
             box = Box(frame.edges, width, unit, scale)
             return box.inset[1] + box.inset[3]
 
+        def vertical(frame):
+            if frame is None:
+                return 0
+            box = Box(frame.edges, width, unit, scale)
+            return box.inset[0] + box.inset[2]
+
         row_gap = max(0, pixels(spec.row_gap, width, scale))
         column_gap = max(0, pixels(spec.column_gap, width, scale))
         if isinstance(spec.row_gap, tuple) and spec.row_gap[1] and not isinstance(spec.row_gap, Relative):
@@ -6830,7 +6836,7 @@ class Document(PageParser):
                        Frame(EMPTY_EDGES, (None, None, None), (None, None, None), False, None))
             blocks = [self.rebase_entry(e, index + 1, neutral, frame is not None) for e in group]
             items.append(dict(frame=frame, neutral=neutral, blocks=blocks, info=info,
-                              sides=horizontal(frame)))
+                              sides=horizontal(frame), vsides=vertical(frame)))
         rest = []
         for frame, group, _ in groups[MAX_FLEX_ITEMS:]:
             neutral = (frame._replace(widths=(None, None, None), float=None, clear=None, item=None)
@@ -6899,6 +6905,15 @@ class Document(PageParser):
             frame, info = item["frame"], item["info"]
             if main and info.basis is not None:
                 size = pixels(info.basis, width, scale)
+            elif (not main and column and info.basis is not None and frame is not None and frame.ratio
+                    and frame.widths[0] is None and (container.heights[0] is not None or not (
+                        info.basis[1] if isinstance(info.basis, tuple) else True))):
+                # 段6cp: 列方向で flex-basis（高さ）と比率があり幅が auto のとき、幅は flex-basis × 比率から決まる
+                # （border-box では外寸の比率）。
+                definite = round(container.heights[0] * scale) if container.heights[0] is not None else 0
+                size = round(pixels(info.basis, definite, scale) * frame.ratio[0])
+                if frame.ratio[1]:
+                    size = max(0, size - item["sides"])
             elif frame is not None and frame.widths[0] is not None:
                 size = pixels(frame.widths[0], width, scale)
             else:
@@ -6927,7 +6942,7 @@ class Document(PageParser):
                 basis = item["info"].basis
                 if basis is not None:
                     # 列方向の flex-basis は高さの下限（nowrap と同じ。% の基準は確定した height）。
-                    h = max(h, pixels(basis, fixed_height, scale))
+                    h = max(h, pixels(basis, fixed_height, scale) + (0 if frame is not None and frame.ratio and frame.ratio[1] else item["vsides"]))
                     if h > bottom - iy and frame is not None and frame.heights[0] is None:
                         self.stretch_paint(out, first, len(out), frame, ix, iw, iy, bottom - iy, h - (bottom - iy), scale, unit)
                 if used and used + h > fixed_height:
@@ -6963,7 +6978,7 @@ class Document(PageParser):
                 h = bottom - iy
                 basis = item["info"].basis
                 if basis is not None:
-                    h = max(h, pixels(basis, fixed_height or 0, scale))
+                    h = max(h, pixels(basis, fixed_height or 0, scale) + (0 if frame is not None and frame.ratio and frame.ratio[1] else item["vsides"]))
                 placed.append([first, len(out), h, bottom - iy, ix, iw, iy])
                 iy = bottom + row_gap
             natural_total = sum(p[3] for p in placed) + row_gap * max(0, len(placed) - 1)

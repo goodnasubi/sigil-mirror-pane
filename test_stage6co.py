@@ -129,7 +129,7 @@ class ColumnWrapTests(unittest.TestCase):
         wrap = "flex-direction:column;flex-wrap:wrap;height:120px"
         item = "height:20px;width:60px;flex-basis:80px"
         self.assertEqual(coords(flex(wrap, 4, item)), [(2, 2), (66, 2), (130, 2), (194, 2), (0, 120)])
-        self.assertEqual(coords(flex("flex-direction:column;height:320px", 4, item))[:4], [(2, 2), (2, 82), (2, 162), (2, 242)])
+        self.assertEqual(coords(flex("flex-direction:column;height:320px", 4, item))[:4], [(2, 2), (2, 86), (2, 170), (2, 254)])  # 段6cp: flex-basis は内容の高さ（枠線 4px は外側）
         self.assertEqual(coords(flex(wrap, 4, "height:20px;width:60px;flex-basis:50%")),
                          [(2, 2), (2, 62), (66, 2), (66, 62), (0, 120)])
 
