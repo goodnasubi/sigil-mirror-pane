@@ -1721,6 +1721,29 @@ def _is_calc_word(word):
     return word.startswith("calc(") and word.endswith(")")
 
 
+CQ_TRACK_UNIT = re.compile(r"(?<![\w.])(-?(?:[0-9]*\.[0-9]+|[0-9]+))(cq(?:w|i|h|b|min|max))(?![\w-])", re.I)
+
+
+class CqTracks(str):
+    # 段6cy: cq 単位を含む grid のトラック指定。コンテナの寸法が分かる枠の組み立てで px に置き換えてから解釈する。
+    pass
+
+
+def resolve_cq_tracks(text, cq):
+    # <数>cqw 等を、コンテナの寸法 cq = (幅, 高さ) で求めた px の語に置き換える。
+    def px(match):
+        result = calculate(f"calc({match[1]}{match[2].lower()})", 16, cq)
+        value = result[0] if result and result[0] is not None else 0
+        return f"{max(-1638400.0, min(1638400.0, value)):.4f}px"
+
+    return CQ_TRACK_UNIT.sub(px, str(text))
+
+
+def cq_tracks_valid(text, parse):
+    # cq を 0px と十分大きい値の 2 通りで置き換え、どちらかで解釈できれば書き方は有効（calc() の負値を除くため）。
+    return any(parse(resolve_cq_tracks(text, size)) is not None for size in ((0, 0), (10000, 10000)))
+
+
 def grid_track(word):
     if word == "auto":
         return ("auto",)
@@ -2661,9 +2684,14 @@ def parse_value(name, value):
     if name == "grid-area":
         return grid_area(value)
     if name in ("grid-template-columns", "grid-template-rows"):
+        if CQ_TRACK_UNIT.search(value):
+            # 段6cy: cq 単位はコンテナの寸法が分かる枠の組み立てで解決する。ここでは cq を 0px にして書き方だけ確かめる。
+            return {name: CqTracks(value)} if cq_tracks_valid(value, grid_tracks) else {}
         tracks = grid_tracks(value)
         return {name: tracks} if tracks is not None else {}
     if name in ("grid-auto-columns", "grid-auto-rows"):
+        if CQ_TRACK_UNIT.search(value):
+            return {name: CqTracks(value.lower())} if cq_tracks_valid(value.lower(), grid_auto_tracks) else {}
         tracks = grid_auto_tracks(value.lower())
         return {name: tracks} if tracks is not None else {}
     if name in ("grid-column-start", "grid-column-end", "grid-row-start", "grid-row-end"):
@@ -4820,13 +4848,22 @@ class Stylesheet:
                                    props.get("align-content", "normal"), inline_flex)
                 if visible and ((tag in BLOCKS and disp_val in ("grid", "block grid")) or is_inline_grid):
                     inline_box = is_inline_grid and not parent.flexc and position not in ("absolute", "fixed") and not floating
-                    flex = GridBox(props.get("grid-template-columns", ()), props.get("grid-template-rows", ()),
+                    def grid_spec(key, auto=False):
+                        # 段6cy: cq 単位を含むトラック指定は、置かれたコンテナの寸法で px にしてから解釈する。
+                        spec = props.get(key, ())
+                        if isinstance(spec, CqTracks):
+                            text = resolve_cq_tracks(spec, cq)
+                            parsed = grid_auto_tracks(text) if auto else grid_tracks(text)
+                            return () if parsed is None else parsed
+                        return spec
+
+                    flex = GridBox(grid_spec("grid-template-columns"), grid_spec("grid-template-rows"),
                                    props.get("grid-template-areas", ()),
                                    flex_length("row-gap"), flex_length("column-gap"),
                                    props.get("justify-items", "stretch"), props.get("align-items", "stretch"),
                                    props.get("justify-content", "normal"), props.get("align-content", "normal"),
                                    props.get("grid-auto-flow", ("row", False)),
-                                   props.get("grid-auto-columns", ()), props.get("grid-auto-rows", ()),
+                                   grid_spec("grid-auto-columns", True), grid_spec("grid-auto-rows", True),
                                    inline_box)
                 if is_inline_block and not parent.flexc and position not in ("absolute", "fixed") and not floating:
                     # 段6bo: 行内の箱。flex・grid の子、浮動、絶対・固定配置では（CSS と同じく）ブロック化して通常のブロックとして置く。

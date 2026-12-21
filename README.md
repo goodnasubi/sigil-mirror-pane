@@ -3444,3 +3444,23 @@ CSS 2.1 の優先（セル > 行 > 行グループ > 列 > 列グループ > 表
 ### 未対応
 
 この Issue の範囲外の cq 単位の経路は確認していない。上限と信頼境界は変えていない。試験は `test_stage6cx.py`。
+
+## 段6cy　grid トラックの cq 単位
+
+幅 200px のコンテナ内で `grid-template-columns:50cqw 50cqw` が宣言ごと無視され、トラック指定なしと同じ 1 列になっていた既存問題を直した。
+
+### 対応範囲
+
+- `grid-template-columns` / `grid-template-rows` の cq 単位（`cqw` / `cqi` / `cqh` / `cqb` / `cqmin` / `cqmax`）を、置かれたコンテナの寸法で解決する（幅 200px・高さ 100px のコンテナでは `50cqw` は 100px、`50cqh` は 50px）。`repeat()`・`minmax()`・`calc()` の中の cq 単位、`grid-auto-columns` / `grid-auto-rows` の cq 単位、`inline-grid` も同じ。コンテナの外では他の要素と同じ既定（表示幅）で解決する。
+- 実現方法: 構文の検査は cq を 0px と十分大きい値に置き換えて行い、cq 単位を含む指定は枠の組み立てで、コンテナの寸法で px に置き換えてからトラックとして解釈する。`cqh` / `cqb` は高さを持つコンテナ（`container-type: size`）でだけ値を持つ（`inline-size` のコンテナでは従来どおり 0）。
+- `@supports (grid-template-columns: 50cqw)` などは偽から真へ。不正な単位（`50cqx`）は偽のまま。
+
+### 現行維持（試験で固定）
+
+- `grid-template` / `grid` の省略形の中の cq 単位は解釈せず、宣言ごと無視する（未対応）。
+- 解決後に負になる `calc()` は、cq を使わない負の `calc()` と同じく無効（トラック指定なしと同じ）。
+- 数値・%・fr・キーワード・`calc()` の非 cq 部分、`gap` など解決済みの cq 経路は変えていない。
+
+### 上限と信頼境界
+
+上限（`MAX_*` など）と信頼境界は変えていない（画像・動画・サブリソースの取得は始めない）。試験は `test_stage6cy.py`。
