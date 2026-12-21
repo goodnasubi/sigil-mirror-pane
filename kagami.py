@@ -637,9 +637,9 @@ def valid_display(value):
 Rule = namedtuple("Rule", "style identifiers")
 Style = namedtuple("Style", "color size background displayed visible reduced script weight italic align decoration leading family boxes inline lang "
                    "indent letter word transform opacity ink paper container definite enlarged flexc valign table_role "
-                   "tlay bcoll bspace cwid cside ecells disp cmin cmax",
+                   "tlay bcoll bspace cwid cside ecells disp cmin cmax bsizing",
                    defaults=(None, None, 0, 0, "none", 1, "#000000", "#ffffff", 0, None, False, False, None, None,
-                             None, None, None, None, None, None, None, None, None))
+                             None, None, None, None, None, None, None, None, None, "content-box"))
 DEFAULT_STYLE = Style("#000000", None, None, True, True, False, 0, None, None, "left", None, None, None, (), None)
 
 
@@ -913,6 +913,47 @@ def box_edges(props, color, parent, opacity, cq=None, block_auto=False):
                                        and props.get("float") not in ("left", "right")))
         edges.append(Edge(margin, padding, width, style, ink, auto))
     return tuple(edges) if any(e.margin or e.padding or e.width or e.auto for e in edges) else None
+
+
+def border_box_width(spec, edges):
+    # 段6by: box-sizing: border-box の width / min-width / max-width は padding・border を含む外寸。
+    # 枠の作成時に内容寸法へ換算し、以降の配置（ブロック・inline-block・表・flex / grid の子など）は
+    # 従来の content-box の計算をそのまま使う。margin は外寸に含めない。内容寸法は 0 未満にしない
+    # （指定が padding・border の合計より小さいときは、外寸がその合計まで広がる）。
+    if spec is None or not edges:
+        return spec
+    pair = (edges[1], edges[3])
+    border = sum(e.width for e in pair)
+    if not any(isinstance(e.padding, Relative) for e in pair):
+        extra = border + sum(e.padding for e in pair)
+        if not extra:
+            return spec
+        if not isinstance(spec, Relative) and not spec[1]:
+            return max(0, spec[0] - extra), False
+        expr = spec.source if isinstance(spec, Relative) else f"{spec[0]}%"
+        cq = spec.cq if isinstance(spec, Relative) else None
+        return Relative(f"max(0px, calc({expr} - {extra}px))", cq)
+    # padding が calc()（%・cq 単位を含む）のときは、式のまま差し引く。
+    # 配置時の Box は padding を 0〜32px に丸めるため、同じ丸めを式にも入れる。
+    terms = [f"max(0px, min(32px, {e.padding.source}))" if isinstance(e.padding, Relative)
+             else f"{e.padding}px" for e in pair]
+    if border:
+        terms.append(f"{border}px")
+    expr = spec.source if isinstance(spec, Relative) else f"{spec[0]}{'%' if spec[1] else 'px'}"
+    cq = spec.cq if isinstance(spec, Relative) else next(
+        e.padding.cq for e in pair if isinstance(e.padding, Relative))
+    return Relative(f"max(0px, calc({expr} - {' - '.join(terms)}))", cq)
+
+
+def border_box_height(value, edges):
+    # 段6by: height / min-height / max-height も同様に、上下の padding・border を差し引いて内容の高さにする。
+    # 上下 padding が calc() で % を含む場合は、基準（包含ブロックの幅）が枠の作成時に定まらないため、
+    # % の分は差し引かない（cq 単位の分は差し引く）。未対応の組み合わせとして README に明記する。
+    if value is None or not edges:
+        return value
+    pair = (edges[0], edges[2])
+    extra = sum(e.width + box_px(e.padding, 0) for e in pair)
+    return max(0, value - extra)
 
 
 def clip_rows(rows, first, bottom, skip_ids=None):
@@ -2109,6 +2150,12 @@ Frame = namedtuple("Frame", "edges widths heights clip background float clear of
 EMPTY_EDGES = (Edge(0, 0, 0, "none", "transparent"),) * 4
 
 
+def percent_spec(spec):
+    # 段6by: % を含む寸法指定か。border-box の換算で % 指定は calc() 式になるため、式の中も見る。
+    return (isinstance(spec, Relative) and "%" in spec.source) or (
+        not isinstance(spec, Relative) and isinstance(spec, tuple) and bool(spec[1]))
+
+
 def pixels(length, containing, scale, fallback=0):
     if length is None:
         return fallback
@@ -2337,6 +2384,10 @@ def parse_value(name, value):
                 number *= 16
             number = min(1638400, max(-1638400, number))
             result[name] = (number, unit == "%")
+    elif name == "box-sizing" and value in ("content-box", "border-box", "inherit", "initial", "unset"):
+        # 段6by: 継承しない（初期値は content-box）。inherit は親の計算値、initial / unset は初期値。
+        # revert / revert-layer は未対応で、その宣言だけを無視する。
+        result[name] = value
     elif name == "table-layout" and value in ("auto", "fixed"):
         result[name] = value
     elif name == "border-collapse" and value in ("collapse", "separate"):
@@ -2846,7 +2897,7 @@ LAYER_TOP = 1 << 30
 VARIABLE_PROPERTIES = set(LENGTH_KEYS) | set("""
 content display overflow visibility font-weight font-style text-transform opacity text-indent
 letter-spacing word-spacing text-align text-decoration line-height font-size vertical-align
-table-layout border-collapse border-spacing caption-side empty-cells
+table-layout border-collapse border-spacing caption-side empty-cells box-sizing
 color background-color font-family container-type container-name container
 float clear position z-index
 flex-direction flex-wrap justify-content align-items align-self order flex-grow flex-shrink gap flex
@@ -3195,6 +3246,9 @@ def container_prop_value(key, tag, props, style, attributes):
         return style.cside or "top"
     if key == "empty-cells":
         return style.ecells or "show"
+    if key == "box-sizing":
+        # 段6by: 計算値（inherit / initial / unset は解決済み）と比較する。
+        return style.bsizing
     if key == "container-type":
         return props.get("container-type", "normal")
     if key == "container-name":
@@ -3982,6 +4036,10 @@ class Stylesheet:
             preferred = low = high = None
             if len(style.boxes) > style.container:
                 preferred, low, high = (height_px(props.get(key), parent.definite, cq) for key in HEIGHT_KEYS)
+                if style.bsizing == "border-box":
+                    # 段6by: 枠の高さは内容の高さへ換算済み。測定でも同じ換算をする。
+                    own = style.boxes[-1].edges
+                    preferred, low, high = (border_box_height(v, own) for v in (preferred, low, high))
             height = preferred or 0
             if high is not None:
                 height = min(height, high)
@@ -4040,6 +4098,10 @@ class Stylesheet:
         row_collapsed = (visible is COLLAPSE and parent.visible is not COLLAPSE
                          and (table_role in ROW_PARTS or (table_role is None and tag in ROW_PARTS
                                                           and disp_val is None)))
+        # 段6by: box-sizing は継承しない。inherit は親の計算値、initial / unset / 未指定は content-box。
+        bsizing = props.get("box-sizing")
+        bsizing = parent.bsizing if bsizing == "inherit" else bsizing if bsizing in (
+            "content-box", "border-box") else "content-box"
         # 段6bx: 非ブロック要素の display: table / inline-table も表自身の枠を持つ。
         is_table_disp = (disp_val in ("table", "block table", "inline-table", "inline table")
                          and tag not in ("html", "body") and tag not in TABLE_TAGS)
@@ -4087,6 +4149,13 @@ class Stylesheet:
             limits = tuple(v._replace(cq=cq) if isinstance(v, Relative) else v
                            for v in (props.get(key) for key in WIDTH_KEYS))
             heights = tuple(height_px(props.get(key), parent.definite, cq) for key in HEIGHT_KEYS)
+            if bsizing == "border-box":
+                # 段6by: 指定寸法は padding・border を含む外寸として、内容寸法へ換算して枠に持つ。
+                # 表自身の寸法（own_widths / own_heights）もこの枠から写すため、配分は内寸で行われる。
+                # セル・列の width / min-width / max-width（cwid / cmin / cmax）は列幅そのもの
+                # （padding を含む外寸）として従来どおり扱うため、ここでは換算しない。
+                limits = tuple(border_box_width(v, edges) for v in limits)
+                heights = tuple(border_box_height(v, edges) for v in heights)
             definite, low, high = heights
             if definite is not None:
                 definite = max(low or 0, min(definite, high if high is not None else definite))
@@ -4213,7 +4282,8 @@ class Stylesheet:
                      props.get("width"), props.get("caption-side", parent.cside),
                      props.get("empty-cells", parent.ecells), disp_val,
                      props.get("min-width")._replace(cq=cq) if isinstance(props.get("min-width"), Relative) else props.get("min-width"),
-                     props.get("max-width")._replace(cq=cq) if isinstance(props.get("max-width"), Relative) else props.get("max-width"))
+                     props.get("max-width")._replace(cq=cq) if isinstance(props.get("max-width"), Relative) else props.get("max-width"),
+                     bsizing)
 
 
 class Disclosure:
@@ -7273,7 +7343,7 @@ class Document(PageParser):
                         size = info.basis
                     elif child.widths[0] is not None:
                         size = child.widths[0]
-                    if size is not None and not (isinstance(size, tuple) and size[1]):
+                    if size is not None and not percent_spec(size):
                         widths.append(max(1, pixels(size, 0, scale)) + sides(child.edges))
                     else:
                         widths.append(self.natural_width(blocks, cursor, index + 1, child, minimum)
@@ -7362,11 +7432,11 @@ class Document(PageParser):
                 rebased = [self.rebase_entry(e, ig.index + 1, neutral, child is not None) for e in group]
                 c_sides = (Box(child.edges, avail, unit, scale).inset[1] + Box(child.edges, avail, unit, scale).inset[3]
                            if child is not None else 0)
-                if child is not None and child.widths[0] is not None and not (isinstance(child.widths[0], tuple) and child.widths[0][1]):
+                if child is not None and child.widths[0] is not None and not percent_spec(child.widths[0]):
                     iw = max(1, pixels(child.widths[0], avail, scale)) + c_sides
                 else:
                     iw = self.natural_width(rebased, 0, 0, neutral, minimum) + c_sides
-                if child is not None and child.widths[0] is not None and not (isinstance(child.widths[0], tuple) and child.widths[0][1]):
+                if child is not None and child.widths[0] is not None and not percent_spec(child.widths[0]):
                     mn = iw
                 else:
                     mn = min(iw, self.natural_width(rebased, 0, 0, neutral, True) + c_sides)
@@ -7468,7 +7538,7 @@ class Document(PageParser):
                 size = info.basis
             elif child is not None and child.widths[0] is not None:
                 size = child.widths[0]
-            if size is not None and not (isinstance(size, tuple) and size[1]):
+            if size is not None and not percent_spec(size):
                 widths.append(max(1, pixels(size, avail, scale)) + sides)
             else:
                 widths.append(self.natural_width(rebased, 0, 0, neutral, minimum) + sides)

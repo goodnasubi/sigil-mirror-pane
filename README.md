@@ -2500,3 +2500,20 @@ Tk を模擬に置き換えた状態でだけ通過を確認し、実際の Tk �
 ### 実ページの確認（段6bx）
 
 この環境では実ページの取得をしていないため、固定の試験ページ（`test_stage6bx.py` 20 件）で確認しました。`inline-table`・float・絶対配置・flex / grid の子・非ブロック要素の `display: table` での幅と高さの配分、匿名表に外側の寸法を及ぼさないこと、キャプション上下と `min-height`・`height`・`max-height` の優先、border・padding の内寸、`height` の `%`、列・セルの `min-width` / `max-width`（固定・自動・列要素・再配分・`calc()`・拡大率・先頭行と全行・`colspan`・詰めた列）、`rowspan` の `vertical-align`、不正値の無視と `@supports`・`@container style()` の真偽、既存の表の配置を扱います。
+
+## 段6by　box-sizing（content-box / border-box）対応
+
+`box-sizing: border-box` を限定的に解釈します（`test_stage6by.py`）。段6bx まで未対応だったため、`width` / `height` に padding・border が含まれる前提で組まれた実ページ（`* { box-sizing: border-box; }` の reset 指定など）の配置が一律にずれていました。
+
+- `box-sizing: content-box`（初期値）/ `border-box` を解釈する。継承はしない。`inherit` は親の計算値、`initial` / `unset` は初期値（`content-box`）として扱うため、`html { box-sizing: border-box } * { box-sizing: inherit }` の定型も効く。`revert` / `revert-layer` と不正な値（`padding-box` を含む）はその宣言だけを無視する。`var()` 経由の指定も解釈する。
+- `border-box` では、指定した `width` / `height` と `min-width` / `max-width` / `min-height` / `max-height` が padding・border を含む外寸になる（margin は含めない）。枠の作成時に padding・border を差し引いて内容寸法へ換算し、以降の配置は従来の計算をそのまま使う。内容寸法は 0 未満にしないため、指定が padding・border の合計より小さいときは外寸がその合計（+最小の内容）まで広がる。`content-box` と未指定では従来どおり内容寸法として扱い、表示は変わらない。
+- 適用範囲は、既に `width` / `height` を解釈している箱に限る: ブロック、`inline-block` / `inline-table` / `inline-flex` / `inline-grid`、float・絶対配置、flex / grid の子（既存で寸法指定が効く範囲）、表自身とセル。寸法指定自体が未対応の要素（行内要素の `width` など）では新たに効かせない。
+- 表自身の `width` / `height` / `min-height` / `max-height` は、border・padding を差し引いた内寸で列・行へ配分する（段6bx までの配分と整合）。セルの `width` / `min-width` / `max-width` は列幅そのもの（padding を含む外寸）として従来どおり扱うため、`border-box` でも `content-box` でも列幅は指定どおりになる（差は出ない近似）。列要素（`col` / `colgroup`）の幅も列幅として従来どおり。セルの `height` は `border-box` で外寸になる。
+- 全称セレクター（`* { box-sizing: border-box; }`）の一括指定も効く。`%`・`calc()` の寸法指定、padding が `calc()`（`%`・cq 単位）の場合も外寸に収める。拡大率 100%・200% の両方で追従する。
+- `@supports` / `@container style()` は対応した書き方（`content-box` / `border-box` / `inherit` / `initial` / `unset`）が真、未対応・不正値が偽で、対応範囲と一致する。`@container style()` は計算値と比較するため、`style(box-sizing: border-box)` は継承・`inherit` で `border-box` になったコンテナにも一致する。段6bx の試験で未対応代表値として検証していた `box-sizing: border-box` の期待は、本段の対応に合わせて真へ更新した。
+- 未対応: `flex-basis` への適用（従来どおり内容寸法として扱う）、上下 padding が `calc()` で `%` を含む場合の `height` 系（基準の幅が枠の作成時に定まらないため、`%` の分は差し引かない。cq 単位の分は差し引く）、行・行グループの padding・border 自体（従来どおり未対応のため差し引くものがない）、複雑な組み合わせ（狭い幅で左右の装飾が比例縮小される場合などは従来の近似のまま）。
+- 既存の表示は、`box-sizing` を使わないページでは変わらない。上限（`MAX_TABLE_DEPTH = 8`・`MAX_SPAN = 1000`・`MAX_COLS = 64` など。全体 10 秒・転送 5 回・本文 64 KiB・配置 2 秒・メモリ 128 MiB）と信頼境界（HTTPS のみ・サブリソースなし・Cookie なし・JS 既定無効・WebMCP 読み取り専用）は変えていない。
+
+### 実ページの確認（段6by）
+
+この環境では実ページの取得をしていないため、固定の試験ページ（`test_stage6by.py` 17 件）で確認しました。ブロックの `width` / `height` / `min-width` / `max-width` / `min-height` / `max-height`、`content-box`・未指定で従来どおりであること、margin を含めないこと、`%`・`calc()`・`calc()` の padding、指定が padding・border より小さい場合、全称セレクター・継承しないこと・`inherit` / `initial` / `unset`、不正値の無視と `var()`、拡大率、`inline-block`・float・絶対配置・flex / grid の子、表自身の幅と高さの内寸配分・セルの列幅と高さ、不正値の無視と `@supports`・`@container style()` の真偽、既存の表示を扱います。
