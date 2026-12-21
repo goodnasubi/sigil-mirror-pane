@@ -155,9 +155,10 @@ class ColumnOverCellTests(unittest.TestCase):
         html = col_table("2px dashed #f00", "2px solid #000")
         self.assertEqual(sides(html), [[0, 2, 3], [0, 1, 2, 3]])
 
-    def test_equal_rank_with_a_different_color_keeps_both(self):
+    def test_equal_rank_with_a_different_color_cell_wins_since_6ce(self):
+        # 段6ce: 同順位で色だけが違うときは、CSS の優先（セル > 列）でセルの罫線が勝ち、列の罫線を省く（段6cb は両方を残していた）。
         html = col_table("2px solid #f00", "2px solid #000")
-        self.assertEqual(sides(html), [[0, 1, 2, 3], [0, 1, 2, 3]])
+        self.assertEqual(sides(html), [[0, 2, 3], [0, 1, 2, 3]])
 
     def test_only_rows_where_the_column_line_is_drawn_are_removed(self):
         # b は 2 行を跨ぐ。1 行目は a（列の線が描かれる）、2 行目の c は自身の右辺があり列の線が描かれない。
@@ -187,10 +188,12 @@ class TableBorderTests(unittest.TestCase):
         # 同じ太さで表の線種が上（表が solid・セルが dashed）なら、セルの辺を省く。
         self.assertEqual(self.one("3px solid #f00", "3px dashed #f00"), [])
 
-    def test_thinner_table_or_color_only_difference_keeps_both_as_documented(self):
-        self.assertEqual(self.one("1px solid #000", "3px solid #f00"), [0, 1, 2, 3])
-        self.assertEqual(self.one("3px solid #00f", "3px solid #f00"), [0, 1, 2, 3])
-        self.assertEqual(self.one("3px dashed #f00", "3px solid #f00"), [0, 1, 2, 3])
+    def test_thinner_table_or_color_only_difference_drops_the_table_line_since_6ce(self):
+        # 段6ce: 表のほうが細い・同順位で色だけが違うときは、CSS の優先（セル > 表）に従い表の罫線を省く（段6cb は両方を残していた）。
+        for table, cell in (("1px solid #000", "3px solid #f00"), ("3px solid #00f", "3px solid #f00"),
+                            ("3px dashed #f00", "3px solid #f00")):
+            html = f'<table style="border-collapse:collapse;border:{table}"><tr><td style="border:{cell}">a</td></tr></table>'
+            self.assertEqual(sides(html), [[0, 1, 2, 3]], table)
 
 
 class SupportsTests(unittest.TestCase):
