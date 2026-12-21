@@ -1743,7 +1743,12 @@ def _grid_track_item(token):
         parts = _split_top_comma(token[7:-1])
         if parts is None or len(parts) != 2:
             return None
-        lo, hi = grid_track(parts[0].strip()), grid_track(parts[1].strip())
+        hi_text = parts[1].strip()
+        if hi_text.startswith("fit-content(") and hi_text.endswith(")"):
+            # 段6co: minmax(auto, fit-content(<長さ>)) は fit-content(<長さ>) と同じ（下限は auto の内容の最小）。
+            fit = _grid_track_item(hi_text)
+            return fit if fit is not None and parts[0].strip().lower() == "auto" else None
+        lo, hi = grid_track(parts[0].strip()), grid_track(hi_text)
         if lo is None or hi is None or lo[0] == "fr":
             return None
         return ("minmax", lo, hi)
@@ -2188,6 +2193,69 @@ def grid_areas(value):
     return (len(rows), col_count, tuple(entries))
 
 
+def content_alignment(value):
+    # 段6co: align-content の safe / unsafe（余りがあるときだけ効く本実装では修飾なしと同じ）と baseline
+    # （first baseline は start、last baseline は end のフォールバック）。
+    words = value.split()
+    if len(words) == 2 and words[0] in ("safe", "unsafe") and words[1] in ("center", "start", "end", "flex-start", "flex-end"):
+        return words[1]
+    if words in (["baseline"], ["first", "baseline"]):
+        return "start"
+    if words == ["last", "baseline"]:
+        return "end"
+    return value
+
+
+GRID_AUTO_RESET = {"grid-auto-flow": ("row", False), "grid-auto-columns": (), "grid-auto-rows": ()}
+AUTO_FLOW_WORD = re.compile(r"auto-flow(?=\s|$)", re.I)
+DENSE_WORD = re.compile(r"dense(?=\s|$)", re.I)
+
+
+def grid_shorthand(value):
+    # 段6co: grid 短縮形。grid-template の形に加えて、
+    #   auto-flow [dense] [<自動行>] / <列>      （grid-auto-flow: row）
+    #   <行> / auto-flow [dense] [<自動列>]      （grid-auto-flow: column）
+    # 対応外の書き方は宣言を無視する。どの形でも、短縮形が設定する暗黙トラックの長手は（書かなければ）初期値に戻す。
+    text = value.strip()
+    parts = _split_top_slash(text)
+    if parts is None or len(parts) != 2:
+        template = grid_template(value)
+        return {**GRID_AUTO_RESET, **template} if template else {}
+    left, right = parts[0].strip(), parts[1].strip()
+
+    def flow(words):
+        # words: auto-flow [dense] [<自動トラック>]。 (dense, 自動トラック) を返す。
+        rest = AUTO_FLOW_WORD.sub("", words, count=1).strip()
+        dense = False
+        if match := DENSE_WORD.match(rest):
+            dense, rest = True, rest[match.end():].strip()
+        auto = ()
+        if rest:
+            auto = grid_auto_tracks(rest.lower())
+            if auto is None:
+                return None
+        return dense, auto
+
+    if AUTO_FLOW_WORD.match(left):
+        if AUTO_FLOW_WORD.match(right):
+            return {}
+        columns = grid_tracks(right)
+        parsed = flow(left)
+        if columns is None or isinstance(columns, Subgrid) or parsed is None:
+            return {}
+        return {"grid-template-columns": columns, "grid-template-rows": (), "grid-template-areas": (),
+                "grid-auto-flow": ("row", parsed[0]), "grid-auto-rows": parsed[1], "grid-auto-columns": ()}
+    if AUTO_FLOW_WORD.match(right):
+        rows = grid_tracks(left)
+        parsed = flow(right)
+        if rows is None or isinstance(rows, Subgrid) or parsed is None:
+            return {}
+        return {"grid-template-rows": rows, "grid-template-columns": (), "grid-template-areas": (),
+                "grid-auto-flow": ("column", parsed[0]), "grid-auto-columns": parsed[1], "grid-auto-rows": ()}
+    template = grid_template(value)
+    return {**GRID_AUTO_RESET, **template} if template else {}
+
+
 def grid_auto_flow(value):
     # row | column | dense | row dense | dense row | column dense | dense column。
     words = value.split()
@@ -2518,6 +2586,8 @@ def parse_value(name, value):
         return {name: areas} if areas is not None else {}
     if name == "grid-template":
         return grid_template(value)
+    if name == "grid":
+        return grid_shorthand(value)
     if name == "grid-area":
         return grid_area(value)
     if name in ("grid-template-columns", "grid-template-rows"):
@@ -2715,8 +2785,8 @@ def parse_value(name, value):
         result[name] = value
     elif name == "justify-content" and value in FLEX_JUSTIFY:
         result[name] = FLEX_JUSTIFY[value]
-    elif name == "align-content" and value in ALIGN_CONTENT:
-        result[name] = ALIGN_CONTENT[value]
+    elif name == "align-content" and content_alignment(value) in ALIGN_CONTENT:
+        result[name] = ALIGN_CONTENT[content_alignment(value)]
     elif name == "align-items" and value in FLEX_ALIGN:
         result[name] = FLEX_ALIGN[value]
     elif name == "align-self" and (value == "auto" or value in FLEX_ALIGN):
@@ -3273,7 +3343,7 @@ aspect-ratio object-fit object-position
 color background-color font-family container-type container-name container
 float clear position z-index
 flex-direction flex-wrap justify-content align-items align-self order flex-grow flex-shrink gap flex
-grid-template grid-template-columns grid-template-rows grid-template-areas grid-auto-flow grid-auto-columns grid-auto-rows
+grid grid-template grid-template-columns grid-template-rows grid-template-areas grid-auto-flow grid-auto-columns grid-auto-rows
 grid-column grid-row grid-area grid-column-start grid-column-end grid-row-start grid-row-end
 justify-items justify-self align-content
 """.split())
@@ -3546,6 +3616,9 @@ def container_prop_keys(name):
         return ("flex-grow", "flex-shrink", "flex-basis")
     if name == "grid-template":
         return ("grid-template-columns", "grid-template-rows", "grid-template-areas")
+    if name == "grid":
+        return ("grid-template-columns", "grid-template-rows", "grid-template-areas",
+                "grid-auto-flow", "grid-auto-columns", "grid-auto-rows")
     if name == "grid-column":
         return ("grid-column-start", "grid-column-end")
     if name == "grid-row":
@@ -6833,7 +6906,39 @@ class Document(PageParser):
             low, high = limits(item)
             return max(1, low, min(size, high))
 
-        if column:
+        if column and spec.wrap != "nowrap" and container.heights[0] is not None:
+            # 段6co: 列方向の折り返し（height が確定しているときだけ）。アイテムを上から積み、列の高さ（height）を
+            # 超える手前で次の列（右隣）へ送る。列の幅はアイテムの幅の最大値（全列で共通）。wrap-reverse は wrap と同じ。
+            # 列ごとの justify-content・flex-grow の配分、列ごとの幅の違いは行わない。
+            fixed_height = round(container.heights[0] * scale)
+            sizes = [min(width, content_size(item, False) + item["sides"]) for item in items]
+            col_w = max(sizes, default=0)
+            cx, iy, used = x, y, 0
+            for item in items:
+                frame = item["frame"]
+                align = cross(item["info"].align or spec.align)
+                if align == "stretch" and (frame is None or frame.widths[0] is None):
+                    iw = col_w
+                else:
+                    iw = min(col_w, content_size(item, False) + item["sides"])
+                ix = cx + {"start": 0, "center": (col_w - iw) // 2, "end": col_w - iw, "stretch": 0}[align]
+                first, bottom = put(item, ix, iw, iy)
+                h = bottom - iy
+                basis = item["info"].basis
+                if basis is not None:
+                    # 列方向の flex-basis は高さの下限（nowrap と同じ。% の基準は確定した height）。
+                    h = max(h, pixels(basis, fixed_height, scale))
+                    if h > bottom - iy and frame is not None and frame.heights[0] is None:
+                        self.stretch_paint(out, first, len(out), frame, ix, iw, iy, bottom - iy, h - (bottom - iy), scale, unit)
+                if used and used + h > fixed_height:
+                    # この列に収まらない: 次の列の先頭へ動かす（描画位置だけ）。
+                    self.move_rows(out, first, col_w + column_gap, y - iy, len(out))
+                    cx += col_w + column_gap
+                    iy, used = y, 0
+                iy += h + row_gap
+                used += h + row_gap
+            y = y + fixed_height
+        elif column:
             # 列方向: 主軸は縦。flex-basis は高さの下限として、flex-grow は height が確定しているときの
             # 余りの配分として扱う。flex-wrap の折り返しと flex-shrink は列方向では行わない。
             iy = y
