@@ -56,10 +56,10 @@ class MinMaxHeightTests(unittest.TestCase):
             self.assertEqual(outer(html), [0, 0, 124, 64], value)
         self.assertEqual(outer(inline("aspect-ratio:2;min-height:30%")), [0, 0, 20, 24])
 
-    def test_a_percent_min_or_max_width_disables_the_move(self):
-        # 幅の min/max が px でないときは移さない（未対応。現行の挙動を固定）。
-        self.assertEqual(outer(inline("aspect-ratio:2;min-height:60px;min-width:10%")), [0, 0, 36, 64])
-        self.assertEqual(outer(inline("aspect-ratio:2;min-height:60px;max-width:90%")), [0, 0, 20, 64])
+    def test_a_percent_min_or_max_width_is_combined_with_the_move(self):
+        # 段6cm で % / calc() の幅の min/max も移しに含めた（段6cl では移さなかった）。
+        self.assertEqual(outer(inline("aspect-ratio:2;min-height:60px;min-width:10%")), [0, 0, 124, 64])
+        self.assertEqual(outer(inline("aspect-ratio:2;min-height:60px;max-width:90%")), [0, 0, 124, 64])
 
     def test_an_explicit_min_or_max_width_still_counts(self):
         self.assertEqual(outer(inline("aspect-ratio:2;min-height:60px;min-width:200px"))[2], 204)

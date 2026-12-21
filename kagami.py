@@ -4551,18 +4551,24 @@ class Stylesheet:
                 # box-sizing: border-box では比率は外寸（枠の寸法）に掛かるため、換算前の指定にそのまま掛ける。
                 plain = lambda v: isinstance(v, tuple) and not v[1]
                 wide = limits[0]
-                if heights[0] is None and wide is None and is_inline_box and (heights[1] or heights[2] is not None) and all(
-                        v is None or plain(v) for v in limits[1:]):
+                if heights[0] is None and wide is None and is_inline_box and (heights[1] or heights[2] is not None):
                     # 段6cl: 幅が auto の inline-block（収縮幅）は、min-height / max-height を比率で幅の下限・上限へ移す。
                     # 幅が収縮幅のまま、下限（最小の高さ × 比率）より狭ければ広げ、上限（最大の高さ × 比率）より広ければ狭める。
-                    low_w = limits[1][0] if limits[1] else None
-                    high_w = limits[2][0] if limits[2] else None
+                    # 段6cm: 明示した min-width / max-width が %・calc() のときは、式（max() / min()）にして配置時に解決する。
+                    def merge(spec, px, fn):
+                        if spec is None:
+                            return (min(1638400, px), False)
+                        if isinstance(spec, tuple) and not spec[1]:
+                            return (min(1638400, (max if fn == "max" else min)(spec[0], px)), False)
+                        source = spec.source if isinstance(spec, Relative) else f"{spec[0]}%"
+                        return Relative(f"{fn}({min(1638400, px)}px, {source})", spec.cq if isinstance(spec, Relative) else None)
+
+                    low_w, high_w = limits[1], limits[2]
                     if heights[1]:
-                        low_w = max(low_w or 0, heights[1] * ratio)
+                        low_w = merge(low_w, heights[1] * ratio, "max")
                     if heights[2] is not None:
-                        high_w = heights[2] * ratio if high_w is None else min(high_w, heights[2] * ratio)
-                    limits = (limits[0], (min(1638400, low_w), False) if low_w is not None else None,
-                              (min(1638400, high_w), False) if high_w is not None else None)
+                        high_w = merge(high_w, heights[2] * ratio, "min")
+                    limits = (limits[0], low_w, high_w)
                 # % や calc の min-width / max-width は配置で幅が決まるまで分からないため、閉じるときの経路へ回す。
                 fixed_limits = all(v is None or plain(v) for v in limits[1:])
                 if heights[0] is None and plain(wide) and fixed_limits:
@@ -8126,6 +8132,11 @@ class Document(PageParser):
         definite, low_h, high_h = frame.heights
         if definite is not None:
             content_h = max(0, round(definite * scale))
+            # 段6cm: 指定の高さにも max-height で切り、min-height を掛ける（min 優先）。
+            if high_h is not None:
+                content_h = min(content_h, round(high_h * scale))
+            if low_h is not None:
+                content_h = max(content_h, round(low_h * scale))
         else:
             if frame.ratio:
                 content_h = max(content_h, ratio_height(frame.ratio, box, inner_w))
