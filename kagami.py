@@ -8697,7 +8697,7 @@ class Document(PageParser):
         if grid is None:
             # 段6bz: 縦並びに切り替えたセルも、1 つずつを行として数え、表の height / min-height の配分に使う。
             # rowspan を跨ぐセルの vertical-align は、縦並びでは跨ぐ先の行が重ならないよう揃えない（未対応）。
-            tops, ys, bottoms, paints = [], [], [], []
+            tops, ys, bottoms, paints, stack_cells = [], [], [], [], []
             # 段6ca: 縦並びでも列要素の背景・罫線を描く。列の位置は幅の上限なしに求め直し、1 つの列だけを占めるセルに載せる。
             full = table_grid(ordered, 1 << 30)
             where = {id(cell): (column, span) for cells in (full[0] if full else ()) for cell, column, span in cells}
@@ -8716,6 +8716,7 @@ class Document(PageParser):
                                 pending.setdefault(covered, []).append(entry)
                         tops.append(begin)
                         ys.append(before)
+                        stack_cells.append(cell)
                         bottoms.append(y)
                         column, span = where.get(id(cell), (None, 0))
                         column, paint = spanned_paint(table, column, span)
@@ -8766,6 +8767,28 @@ class Document(PageParser):
                             left, top, right, bottom, kept = run["borders"][at]
                             run["borders"][at] = (left, top, right, bottom,
                                                   [line for line in kept if tuple(line)[0] not in shut_sides])
+            # 段6ci: hidden でない強い列の罫線も、表自身の罫線より勝つ（太い、同じ太さで線種が上、同順位で色だけが違う）とき、
+            # 列の罫線が実際に描かれる区間（セル自身にその辺の罫線がなく、hidden でないセル）だけ表自身の罫線を描かない。
+            # 上は表の最初のセルの列の最初のセル、下は表の最後のセルの列の最後のセルのときだけ表の端に当たる。
+            frame = own_frame(table.style) if not table.implicit else None
+            if frame is not None and table.collapse:
+                zoom = self.zoom // 100
+                order = {"solid": 3, "dashed": 2, "dotted": 1}
+                edges = {side: (e.width * zoom, order.get(e.style, 0), e.color) for side, e in enumerate(frame.edges)
+                         if e.width and e.style not in ("none", "hidden")}
+                for entry in paints:
+                    shut = table.derived.get(id(stack_cells[entry[0]]), ())
+                    for side, w, st, col in entry[4][1]:
+                        mine, theirs = (w * zoom, order.get(st, 0)), edges.get(side)
+                        if theirs is None or side in shut or side in entry[7]:
+                            continue
+                        if not (mine > theirs[:2] or (mine == theirs[:2] and col != theirs[2])):
+                            continue
+                        if side in (1, 3):
+                            stacked_omit.append((side, ys[entry[0]], bottoms[entry[0]]))
+                        elif (side == 0 and entry[6][1] and entry[0] == 0) or (
+                                side == 2 and entry[6][2] and entry[0] == len(tops) - 1):
+                            stacked_omit.append((side, -(1 << 30), 1 << 30))
             paints = [tuple(entry) for entry in paints]
             real.omit = stacked_omit
             return y, ((tops, ys, bottoms, [], paints) if tops else None)
