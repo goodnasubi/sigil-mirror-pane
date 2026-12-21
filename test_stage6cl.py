@@ -37,6 +37,30 @@ class MinMaxHeightTests(unittest.TestCase):
         html = inline("box-sizing:border-box;aspect-ratio:2;min-height:60px")
         self.assertEqual(outer(html), [0, 0, 120, 60])
 
+    def test_min_height_wins_over_max_height(self):
+        # min が max に優先する（CSS）。幅も高さも min 側に従い、比率が保たれる。
+        self.assertEqual(outer(inline("aspect-ratio:2;min-height:60px;max-height:20px")), [0, 0, 124, 64])
+        self.assertEqual(outer(box("min-height:300px;max-height:40px")), [0, 0, 320, 304])
+        # 比率のない inline-block の高さも min が優先する（段6clで max 優先から改めた）。
+        self.assertEqual(outer(inline("min-height:60px;max-height:20px")), [0, 0, 20, 64])
+
+    def test_inline_flex_and_inline_grid_follow_the_same_rule(self):
+        for display in ("inline-flex", "inline-grid"):
+            html = f'<span style="display:{display};aspect-ratio:2;min-height:60px;{B}">a</span>b'
+            self.assertEqual(outer(html), [0, 0, 124, 64], display)
+
+    def test_a_percent_or_calc_min_height_moves_when_it_resolves_to_pixels(self):
+        # 親の高さが確定していれば % も px に解決され、移しが効く。確定していなければ min-height 自体が効かない（現行）。
+        for value in ("30%", "calc(30px + 30px)"):
+            html = f'<div style="height:200px"><span style="{IB};aspect-ratio:2;min-height:{value};{B}">a</span></div>'
+            self.assertEqual(outer(html), [0, 0, 124, 64], value)
+        self.assertEqual(outer(inline("aspect-ratio:2;min-height:30%")), [0, 0, 20, 24])
+
+    def test_a_percent_min_or_max_width_disables_the_move(self):
+        # 幅の min/max が px でないときは移さない（未対応。現行の挙動を固定）。
+        self.assertEqual(outer(inline("aspect-ratio:2;min-height:60px;min-width:10%")), [0, 0, 36, 64])
+        self.assertEqual(outer(inline("aspect-ratio:2;min-height:60px;max-width:90%")), [0, 0, 20, 64])
+
     def test_an_explicit_min_or_max_width_still_counts(self):
         self.assertEqual(outer(inline("aspect-ratio:2;min-height:60px;min-width:200px"))[2], 204)
         # min が max より優先される（CSS）。
@@ -63,7 +87,10 @@ class PercentWidthInlineBlockTests(unittest.TestCase):
         self.assertEqual(outer(inline("width:200px;max-width:25%;aspect-ratio:2")), [0, 0, 84, 44])
 
     def test_an_empty_box_keeps_its_height(self):
-        self.assertEqual(spots(inline("width:50%;aspect-ratio:2", "")), [("b", 164, 0)])
+        html = f'<span style="{IB};width:50%;aspect-ratio:2;{B}"></span><p>x</p>'
+        self.assertEqual(at(html, "x"), (0, 84))
+        # 比率がなければ空の箱の高さは文字の行（枠の分だけ）。
+        self.assertEqual(at(html.replace("aspect-ratio:2;", ""), "x"), (0, 4))
 
 
 class FlexGridItemTests(unittest.TestCase):

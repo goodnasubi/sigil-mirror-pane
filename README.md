@@ -3024,9 +3024,11 @@ CSS 2.1 の優先（セル > 行 > 行グループ > 列 > 列グループ > 表
 
 ### min-height / max-height の幅への移し（新規対応）
 
-- 幅も高さも `auto` の `inline-block`（収縮幅）で、`min-height` / `max-height`（`px`）を比率で幅の下限・上限へ移す。収縮幅が `min-height × 比率` より狭ければ広げ、`max-height × 比率` より広ければ狭める。広げた幅から高さが比率で決まる（段6ck の閉じるときの経路）。`min-width` / `max-width`（`px`）があればそれとも合わせ、`min` が `max` より優先される（CSS と同じ）。`box-sizing: border-box` では外寸に掛かる。
+- 幅も高さも `auto` の収縮幅の箱（`inline-block`・`inline-flex`・`inline-grid`。float・絶対配置・flex / grid の子としてブロック化されたものも含む）で、`min-height` / `max-height` を比率で幅の下限・上限へ移す。収縮幅が `min-height × 比率` より狭ければ広げ、`max-height × 比率` より広ければ狭める。広げた幅から高さが比率で決まる（段6ck の閉じるときの経路）。`min-width` / `max-width`（`px`）があればそれとも合わせ、`min` が `max` より優先される（CSS と同じ）。`box-sizing: border-box` では外寸に掛かる。
+- `min-height` が `max-height` より大きいときは min が優先し、幅も高さも min 側に従う（比率が保たれる）。このため `inline-block` の高さの切り詰めの順を、上限で切ってから下限を掛ける順に改めた（比率のない `inline-block` で `min-height` > `max-height` と併記したページだけ高さが変わる。従来は max 優先。ブロックは従来から min 優先）。
+- `min-height` / `max-height` が `%`・`calc()` でも、親の高さが確定していて `px` に解決できれば移しが効く（解決できないとき `min-height` 自体が効かない現行のまま）。
 - ブロックは幅が収縮でなく親いっぱいのため、`min-height` / `max-height` を幅へは移さない（高さは従来どおり、比率で求めた高さに `min-height` / `max-height` が掛かる。試験で固定）。幅または高さが指定されている場合は段6ck の規則のまま。
-- 未対応: `%`・`calc()` の `min-height` / `max-height`、幅が `%` などで決まる箱の幅への移し、`max-height` が定まった高さより小さいときの `inline-block` の高さ（従来から `inline-block` の指定の高さは `max-height` で切り詰めない。範囲外）。
+- 未対応: 明示した `min-width` / `max-width` が `%`・`calc()` など `px` でないときは移し全体を行わない（現行の挙動を試験で固定。比率が崩れる）。幅が `%` などで決まる箱の幅への移し。
 
 ### inline-block の % / calc() 幅
 
@@ -3051,7 +3053,7 @@ CSS 2.1 の優先（セル > 行 > 行グループ > 列 > 列グループ > 表
 
 ### 影響するページ・未対応
 
-- 影響するのは、幅・高さが `auto` の `inline-block` に `aspect-ratio` と `min-height` / `max-height` を併用したページ（幅が変わる）。使わないページ、`aspect-ratio` を使わない flex・grid、文字の位置（押し下げ・幅の変化を除く）は変えない。
+- 影響するのは、幅・高さが `auto` の収縮幅の箱（`inline-block`・`inline-flex`・`inline-grid`）に `aspect-ratio` と `min-height` / `max-height` を併用したページ（幅が変わる）と、比率のない `inline-block` に `min-height` > `max-height` を併記したページ（高さが min 優先になる）。使わないページ、`aspect-ratio` を使わない flex・grid、文字の位置（押し下げ・幅の変化を除く）は変えない。
 - 未対応: 上記の各「未対応」。
 
 ### 上限と信頼境界

@@ -8129,10 +8129,11 @@ class Document(PageParser):
         else:
             if frame.ratio:
                 content_h = max(content_h, ratio_height(frame.ratio, box, inner_w))
-            if low_h is not None:
-                content_h = max(content_h, round(low_h * scale))
+            # 段6cl: 上限で切ってから下限を掛ける（min-height が max-height に優先する。CSS と同じ）。
             if high_h is not None:
                 content_h = min(content_h, round(high_h * scale))
+            if low_h is not None:
+                content_h = max(content_h, round(low_h * scale))
         gh = max(1, box.inset[0] + content_h + box.inset[2])
         has_bg = frame.background is not None
         if (has_bg or box.lines) and not tmp_out:
