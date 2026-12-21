@@ -84,8 +84,8 @@ class PriorityTests(unittest.TestCase):
         thick = f'<table style="border-collapse:collapse;border:3px solid #000"><tr>{cell % "1px solid #000"}</tr></table>'
         self.assertEqual(sorted(sides(thick), key=len), [[], [0, 1, 2, 3]])
         thin = f'<table style="border-collapse:collapse;border:1px solid #000"><tr>{cell % "3px solid #000"}</tr></table>'
-        # 表のほうが細いときは、表の罫線を省けないので両方を残す（未対応）。
-        self.assertEqual(sorted(sides(thin), key=len), [[0, 1, 2, 3], [0, 1, 2, 3]])
+        # 段6ce: 表のほうが細いときは、CSS の優先（セル > 表）に従い、表の罫線を省く（段6ca・6cb は両方を残していた）。
+        self.assertEqual(sorted(sides(thin), key=len), [[0, 1, 2, 3]])
 
     def test_separate_and_default_keep_both_lines(self):
         for style in ("border-collapse:separate", ""):
