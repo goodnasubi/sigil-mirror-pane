@@ -52,6 +52,21 @@ class FlexBasisTests(unittest.TestCase):
         self.assertEqual(outer(inline("aspect-ratio:2;width:80px")), outer(inline("aspect-ratio:2;width:80px;flex-basis:200px")))
 
 
+class OutsideFlexTests(unittest.TestCase):
+    def test_flex_basis_does_not_change_a_grid_item(self):
+        # flex 外では flex-basis は無効。grid アイテムで有無により高さが変わらない（レビュー指摘の対応）。
+        for extra in ("min-width:120px", "max-width:40px", "padding:10px"):
+            a = grid(f"width:80px;aspect-ratio:2;{extra}")
+            b = grid(f"width:80px;aspect-ratio:2;{extra};flex-basis:200px")
+            self.assertEqual((outer(a), at(a, "x")), (outer(b), at(b, "x")), extra)
+
+    def test_flex_basis_does_not_change_a_block_or_absolute_box(self):
+        for extra in ("", ";position:absolute"):
+            a = box(f"width:80px;aspect-ratio:2{extra}")
+            b = box(f"width:80px;aspect-ratio:2;flex-basis:200px{extra}")
+            self.assertEqual(outer(a), outer(b))
+
+
 class PinnedCurrentBehaviourTests(unittest.TestCase):
     """CSS の規則に照らして現行が妥当、または未対応の組み合わせの現行挙動を固定する。"""
 

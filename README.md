@@ -3119,7 +3119,7 @@ CSS 2.1 の優先（セル > 行 > 行グループ > 列 > 列グループ > 表
 
 ### 影響するページ・未対応
 
-- 影響するのは、`flex-basis` と `width`（または `flex:` ＋ `width`）を併記した `aspect-ratio` の flex アイテム（高さが変わる）のみ。`aspect-ratio` や `flex-basis` を使わないページは変えない。
+- 影響するのは、`flex-basis` と `width`（または `flex:` ＋ `width`）を併記した `aspect-ratio` の flex アイテム（高さが変わる）のみ。flex 外（grid アイテム・ブロック・絶対配置など）では `flex-basis` は無効のため、導出を止める条件を flex アイテムに限っている（試験で固定）。`aspect-ratio` や `flex-basis` を使わないページは変えない。
 - 未対応: 列方向の `flex-basis` による高さの確定、`flex-wrap` との組み合わせの網羅、flex・grid の `min-content` 系の交差軸。
 
 ### 上限と信頼境界
