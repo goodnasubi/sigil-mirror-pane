@@ -2634,4 +2634,4 @@ Tk を模擬に置き換えた状態でだけ通過を確認し、実際の Tk �
 
 ### 実ページの確認（段6cc）
 
-この環境では実ページの取得をしていないため、固定の試験ページ（`test_stage6cc.py` 37 件）で確認しました。`white-space`（5 値・継承・`pre` 要素・`br`・拡大率）、折り返し（`break-*`・`normal`・`keep-all`・日本語・優先）、`text-overflow`（条件・行ごと・子要素・入れ子・拡大率）、リスト（`none`・記号・番号の種類・`start`・`reversed`・`value`・入れ子・非表示・継承・`inside`）、`@supports`・`@container style()` の真偽を扱います。
+この環境では実ページの取得をしていないため、固定の試験ページ（`test_stage6cc.py` 40 件）で確認しました。`white-space`（5 値・継承・`pre` 要素・`br`・拡大率）、折り返し（`break-*`・`normal`・`keep-all`・日本語・優先）、`text-overflow`（条件・行ごと・子要素・入れ子・拡大率）、リスト（`none`・記号・番号の種類・`start`・`reversed`・`value`・入れ子・非表示・継承・`inside`）、`@supports`・`@container style()` の真偽を扱います。

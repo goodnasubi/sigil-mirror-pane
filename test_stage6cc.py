@@ -164,6 +164,22 @@ class ListTests(unittest.TestCase):
         self.assertEqual(texts('<ol reversed start="5"><li>a<li value="2">b<li>c</ol>'), ["5. a", "2. b", "1. c"])
         self.assertEqual(texts('<ol start="bogus"><li>a</ol>'), ["1. a"])
 
+    def test_reversed_with_none_items_counts_them_and_leaves_no_placeholder(self):
+        self.assertEqual(texts('<ol reversed style="list-style-type:none"><li>a<li>b</ol>'), ["a", "b"])
+        self.assertEqual(texts('<ol reversed><li>a<li style="list-style-type:none">b<li>c</ol>'), ["3. a", "b", "1. c"])
+        self.assertEqual(texts('<ol reversed><li>a<li style="list-style-type:none" value="7">b<li>c</ol>'), ["3. a", "b", "6. c"])
+
+    def test_unclosed_reversed_lists_are_settled_at_the_end(self):
+        self.assertEqual(texts("<ol reversed><li>a<li>b"), ["2. a", "1. b"])
+        self.assertEqual(texts("<ol reversed><li>a</li><li>b</li>"), ["2. a", "1. b"])
+        self.assertEqual(texts("<div><ol reversed><li>a<li>b</div>"), ["2. a", "1. b"])
+        self.assertEqual(texts("<ol><li>a<li>b"), ["1. a", "2. b"])
+
+    def test_the_placeholder_never_reaches_the_output(self):
+        for html in ("<ol reversed><li>a<li>b", '<ol reversed style="list-style-type:none"><li>a</ol>',
+                     "<ol reversed><li>a<ol reversed><li>b"):
+            self.assertFalse(any("\x00" in t for t in texts(html)), html)
+
     def test_nested_lists_and_hidden_items_are_counted_separately(self):
         html = '<ol><li>a<li style="display:none">x<li>b<ol><li>n<li>m</ol><li>c</ol>'
         self.assertEqual(texts(html), ["1. a", "2. b", "1. n", "2. m", "3. c"])

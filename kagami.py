@@ -2346,7 +2346,7 @@ class ListState:
         for current, index, kind, value in self.items:
             if value is not None:
                 number = value
-            if index < len(current) and current[index][0] == REVERSED_MARK:
+            if current is not None and index < len(current) and current[index][0] == REVERSED_MARK:
                 current[index] = (list_marker(kind, number),) + tuple(current[index][1:])
             number -= 1
 
@@ -5354,6 +5354,9 @@ class Document(PageParser):
             while self.stack:
                 self.pop_element()
         self.close_css_tables_at(0)
+        # 段6cc: 終了タグのない逆順のリストも、文書の末尾で番号を確定する。
+        for state in reversed(self.lists):
+            state.finish()
 
     def same_time(self, start, value):
         # 長さが一致する場合だけ比較し、深い入れ子で本文を何度も走査しない。
@@ -5633,10 +5636,16 @@ class Document(PageParser):
         kind = style.ltype or ("decimal" if state.ordered else "disc")
         if state.reversed:
             # 逆順の番号は、リストの項目数が分かる終了タグで確定する（それまで仮の文字を置く）。
+            # none の項目は文字を置かないが、番号の進行（項目数と value）には数える。
+            if kind == "none":
+                state.items.append((None, 0, kind, value))
+                return
             before = len(self.current) if self.current is not None else 0
             self.add_text(REVERSED_MARK)
-            if self.current is not None and len(self.current) > before and kind != "none":
+            if self.current is not None and len(self.current) > before:
                 state.items.append((self.current, len(self.current) - 1, kind, value))
+            else:
+                state.items.append((None, 0, kind, value))
             return
         if state.ordered:
             state.number = value if value is not None else (
@@ -5727,6 +5736,9 @@ class Document(PageParser):
             if data is None:
                 data = "\n"
                 pre = True
+            if data == REVERSED_MARK:
+                # 段6cc: 確定しなかった逆順の番号の仮の文字は描かない。
+                continue
             if style.transform == "uppercase":
                 data = data.upper()
             elif style.transform == "lowercase":
