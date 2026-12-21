@@ -153,6 +153,43 @@ class StackedSpanningTests(unittest.TestCase):
         self.assertEqual(got[1], [0, 1, 2, 3])
 
 
+class SpanningCellColumnTests(unittest.TestCase):
+    # 複数の列を跨ぐセルについて、列の太い左右罫線で置き換えるのは外側の境界（左端の列の左・右端の列の右）だけ。
+    def html(self, cols):
+        return table(cols + f'<tr><td colspan="2" style="{SOLID}">s</td></tr><tr>{CELLS}</tr>')
+
+    @staticmethod
+    def blue(html):
+        return [(b[0], b[2], sorted(line[0] for line in b[4] if line[3] == "#0000ff"))
+                for b in borders(html) if any(line[3] == "#0000ff" for line in b[4])]
+
+    def test_an_inner_right_border_is_not_drawn_inside_the_spanning_cell(self):
+        html = self.html('<col style="border-right:4px solid #00f"><col>')
+        # 青い線は 2 行目の左のセル（x = 0..32）だけ。跨ぐセル（x = 0..80）の内側には描かない。
+        self.assertEqual(self.blue(html), [(0, 32, [1])])
+        self.assertEqual(sides(html), [[1], [0, 1, 2, 3], [2, 3], [1, 2]])
+
+    def test_an_inner_left_border_is_not_drawn_inside_the_spanning_cell(self):
+        html = self.html('<col><col style="border-left:4px solid #00f">')
+        self.assertEqual(self.blue(html), [(48, 80, [3])])
+        self.assertEqual(sides(html), [[3], [0, 1, 2, 3], [2, 3], [1, 2]])
+
+    def test_the_outer_boundaries_still_replace_the_spanning_cell_edges(self):
+        html = self.html('<col style="border-left:4px solid #00f"><col>')
+        self.assertEqual(self.blue(html), [(0, 32, [3]), (0, 32, [3])])
+        self.assertEqual(sides(html)[2], [0, 1, 2])
+        html = self.html('<col><col style="border-right:4px solid #00f">')
+        self.assertEqual(self.blue(html), [(48, 80, [1]), (48, 80, [1])])
+        self.assertEqual(sides(html)[2], [0, 2, 3])
+
+    def test_separate_and_unspecified_keep_everything(self):
+        for mode in ("separate", ""):
+            html = table('<col style="border-right:4px solid #00f"><col>'
+                         f'<tr><td colspan="2" style="{SOLID}">s</td></tr><tr>{CELLS}</tr>', mode)
+            self.assertEqual(self.blue(html), [])
+            self.assertEqual(sides(html), [[0, 1, 2, 3]] * 3, mode)
+
+
 class ColourTieTests(unittest.TestCase):
     def test_column_group_edge_is_beaten_by_the_column(self):
         html = table('<colgroup style="border-right:2px solid #00f"><col><col style="border-right:2px solid #f00"></colgroup>' + TR)

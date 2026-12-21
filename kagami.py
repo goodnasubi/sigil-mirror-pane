@@ -8589,7 +8589,7 @@ class Document(PageParser):
         row_ys, row_bottoms = rows
         last = len(row_ys) - 1
         fills, borders = [], []
-        for index, cell, left, right, (background, lines, *_), column, links, own in paints:
+        for index, cell, left, right, (background, lines, *_), column, links, own, ends in paints:
             end = min(last, index + cell.rowspan - 1)
 
             def span_of(first, stop):
@@ -8617,6 +8617,8 @@ class Document(PageParser):
 
             kept = [(side, w * size_scale, st, col) for side, w, st, col in lines
                     if (side not in own or (links is not None and not stacked
+                                            and (side in (0, 2) or (side == 3 and column == ends[0])
+                                                 or (side == 1 and column == ends[1]))
                                             and stronger((side, w, st, col), side)))
                     and side not in hidden and (side in (1, 3) or (side == 0 and first_row)
                                                        or (side == 2 and last_row))]
@@ -8717,7 +8719,7 @@ class Document(PageParser):
                                 cell.hide_empty and not table.collapse and self.blocks_empty(cell.blocks)):
                             ref = self.cell_border(out, begin, x, x + width, cell)
                             paints.append([len(tops) - 1, StackedCell(1, cell.own_bg), x, x + width, paint, column,
-                                           ["stack", False, False], cell.own_sides if ref is not None else {}])
+                                           ["stack", False, False], cell.own_sides if ref is not None else {}, None])
             # 上の罫線は列の最初のセル、下の罫線は列の最後のセルに描く（縦に並ぶ各セルの左右は常に描く）。
             seen = {}
             for entry in paints:
@@ -8893,7 +8895,8 @@ class Document(PageParser):
                             leftown.setdefault((index, c), set()).add(own[3])
                         if paint:
                             paints.append((index, cell, x + starts[c] * size, x + (starts[c] + natural[c]) * size, paint,
-                                           c, (boundary, leftown, hidden_at) if table.collapse else None, own))
+                                           c, (boundary, leftown, hidden_at) if table.collapse else None, own,
+                                           (column, column + span - 1)))
                     placed.append((index, cell, column, span, ref))
             # 段6br: 表セル（td/th）の vertical-align（top / middle / bottom / baseline）。
             if any(c.valign is not None for c, _, _, _ in cell_info):
