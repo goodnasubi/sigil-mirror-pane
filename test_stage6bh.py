@@ -359,8 +359,11 @@ class ReviewFixTests(unittest.TestCase):
         got = spots(flex("flex-direction:column;height:100px",
                          '<div style="flex-grow:1">A</div><div>B</div>'))
         self.assertEqual([(t, y + dy) for t, _, y, dy in got], [("A", 0), ("B", 80)])
-        # 列方向の flex-wrap は折り返さず 1 列に積む（README に未対応と明記）。
+        # 列方向の flex-wrap は、height が確定していれば列を送る（段6co で対応。以前は 1 列に積んでいた）。
         got = spots(flex("flex-direction:column;flex-wrap:wrap;height:40px", ITEMS))
+        self.assertEqual([x for _, x, _, _ in got], [0, 0, 16])
+        # height が未確定なら従来どおり 1 列。
+        got = spots(flex("flex-direction:column;flex-wrap:wrap", ITEMS))
         self.assertEqual([x for _, x, _, _ in got], [0, 0, 0])
 
     def test_row_cross_axis_uses_container_height(self):
