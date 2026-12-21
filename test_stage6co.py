@@ -78,8 +78,7 @@ class FitContentInMinmaxTests(unittest.TestCase):
         self.assertEqual(a[:2], [(2, 2), (22, 2)])
 
     def test_other_lower_bounds_are_not_supported(self):
-        # 下限が auto 以外のときは宣言を無視する（現行維持）。
-        self.assertEqual(coords(grid("grid-template-columns:minmax(20px, fit-content(60px)) 100px")), STACKED)
+        # 段6cq で下限が長さ・% のときは対応した（test_stage6cq）。上限が不正なものは従来どおり無視する。
         self.assertEqual(coords(grid("grid-template-columns:minmax(auto, fit-content(2fr)) 100px")), STACKED)
 
 
@@ -147,9 +146,10 @@ class ColumnWrapTests(unittest.TestCase):
         self.assertEqual(xs("flex-end"), [2, 82, 86])
         self.assertEqual(xs("stretch"), [2, 2, 2])
 
-    def test_wrap_reverse_is_the_same_as_wrap(self):
+    def test_wrap_reverse_reverses_the_column_order(self):
+        # 段6cq で wrap-reverse は列を右から左へ並べるようになった（段6co は wrap と同じ配置だった）。
         self.assertEqual(coords(flex("flex-direction:column;flex-wrap:wrap-reverse;height:120px")),
-                         coords(flex("flex-direction:column;flex-wrap:wrap;height:120px")))
+                         [(258, 2), (258, 56), (194, 2), (194, 56), (130, 2), (130, 56), (0, 120)])
 
     def test_without_a_definite_height_nothing_wraps(self):
         # height が未確定のときは従来どおり折り返さない（現行維持）。
@@ -201,7 +201,7 @@ class SupportsTests(unittest.TestCase):
             ("(grid: auto-flow / auto-flow)", False),
             ("(grid: bogus)", False),
             ("(grid-template-columns: minmax(auto, fit-content(60px)))", True),
-            ("(grid-template-columns: minmax(20px, fit-content(60px)))", False),
+            ("(grid-template-columns: minmax(20px, fit-content(60px)))", True),   # 段6cq で対応
             ("(grid-template-columns: minmax(auto, fit-content(2fr)))", False),
         ]:
             with self.subTest(cond=cond):

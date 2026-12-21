@@ -1747,7 +1747,15 @@ def _grid_track_item(token):
         if hi_text.startswith("fit-content(") and hi_text.endswith(")"):
             # 段6co: minmax(auto, fit-content(<長さ>)) は fit-content(<長さ>) と同じ（下限は auto の内容の最小）。
             fit = _grid_track_item(hi_text)
-            return fit if fit is not None and parts[0].strip().lower() == "auto" else None
+            if fit is None:
+                return None
+            if parts[0].strip().lower() == "auto":
+                return fit
+            # 段6cq: minmax(<長さ・%・calc()>, fit-content(<長さ>)) は、下限を保ったまま fit-content の大きさまで伸びる。
+            lo = grid_track(parts[0].strip())
+            if lo is not None and lo[0] in ("len", "pct", "calc"):
+                return ("minmax", lo, fit)
+            return None
         lo, hi = grid_track(parts[0].strip()), grid_track(hi_text)
         if lo is None or hi is None or lo[0] == "fr":
             return None
@@ -6923,35 +6931,87 @@ class Document(PageParser):
 
         if column and spec.wrap != "nowrap" and container.heights[0] is not None:
             # 段6co: 列方向の折り返し（height が確定しているときだけ）。アイテムを上から積み、列の高さ（height）を
-            # 超える手前で次の列（右隣）へ送る。列の幅はアイテムの幅の最大値（全列で共通）。wrap-reverse は wrap と同じ。
-            # 列ごとの justify-content・flex-grow の配分、列ごとの幅の違いは行わない。
+            # 超える手前で次の列（右隣）へ送る。段6cq: 列の幅は列ごと（その列のアイテムの幅の最大値）で、次の列は
+            # 前の列の実幅の直後から始まる。余りの横幅は align-content で列へ配り（start/end/center/space-*）、
+            # wrap-reverse は列を右から左へ並べる。列ごとの justify-content・flex-grow の配分は行わない。
             fixed_height = round(container.heights[0] * scale)
             sizes = [min(width, content_size(item, False) + item["sides"]) for item in items]
-            col_w = max(sizes, default=0)
-            cx, iy, used = x, y, 0
-            for item in items:
-                frame = item["frame"]
-                align = cross(item["info"].align or spec.align)
-                if align == "stretch" and (frame is None or frame.widths[0] is None):
-                    iw = col_w
-                else:
-                    iw = min(col_w, content_size(item, False) + item["sides"])
-                ix = cx + {"start": 0, "center": (col_w - iw) // 2, "end": col_w - iw, "stretch": 0}[align]
+
+            def column_height(item, ix, iw, iy):
+                # アイテムを置いたときの高さ（flex-basis の下限を含む）。仮置きは呼び出し側で取り消す。
                 first, bottom = put(item, ix, iw, iy)
                 h = bottom - iy
                 basis = item["info"].basis
+                frame = item["frame"]
                 if basis is not None:
-                    # 列方向の flex-basis は高さの下限（nowrap と同じ。% の基準は確定した height）。
                     h = max(h, pixels(basis, fixed_height, scale) + (0 if frame is not None and frame.ratio and frame.ratio[1] else item["vsides"]))
-                    if h > bottom - iy and frame is not None and frame.heights[0] is None:
-                        self.stretch_paint(out, first, len(out), frame, ix, iw, iy, bottom - iy, h - (bottom - iy), scale, unit)
-                if used and used + h > fixed_height:
-                    # この列に収まらない: 次の列の先頭へ動かす（描画位置だけ）。
-                    self.move_rows(out, first, col_w + column_gap, y - iy, len(out))
-                    cx += col_w + column_gap
-                    iy, used = y, 0
-                iy += h + row_gap
+                return first, bottom, h
+
+            # 1 回目: 仮置きで高さを測り、列に振り分ける（置いた行・件数・予算は取り消す）。
+            columns, current, used = [], [], 0
+            for item, size in zip(items, sizes):
+                mark, counted, saved = len(out), number, list(budget) if budget is not None else None
+                state = (dict(self.anchors), list(self.anchor_order), list(self.headings), self.fixed_count,
+                         self.custom_heights, self.box_count, dict(self.subgrids), set(self.marked))
+                _, _, h = column_height(item, x, size, y)
+                del out[mark:]
+                number = counted
+                if saved is not None:
+                    budget[:] = saved
+                # place が書き換える見出し・アンカー・個数も仮置きの前へ戻す。
+                self.anchors, self.anchor_order, self.headings = state[0], state[1], state[2]
+                self.fixed_count, self.custom_heights, self.box_count, self.subgrids, self.marked = state[3:]
+                if current and used + h > fixed_height:
+                    columns.append(current)
+                    current, used = [], 0
+                current.append((item, size, h))
                 used += h + row_gap
+            if current:
+                columns.append(current)
+            widths_of = [max(entry[1] for entry in column) for column in columns]
+            total = sum(widths_of) + column_gap * max(0, len(columns) - 1)
+            free = width - total
+            lead, between = 0, 0.0
+            mode = spec.align_content
+            if free > 0 and columns:
+                count = len(columns)
+                if mode == "end":
+                    lead = free
+                elif mode == "center":
+                    lead = free // 2
+                elif mode == "between" and count > 1:
+                    between = free / (count - 1)
+                elif mode == "around":
+                    between = free / count
+                    lead = round(between / 2)
+                elif mode == "evenly":
+                    between = free / (count + 1)
+                    lead = round(between)
+            offset = lead
+            for number_, (column_items, col_w) in enumerate(zip(columns, widths_of)):
+                shift = int(round(between * number_))   # 累積の実数から丸める（誤差を蓄積しない）
+                left = x + (width - offset - shift - col_w if flip else offset + shift)
+                iy = y
+                for item, size, _ in column_items:
+                    frame = item["frame"]
+                    align = cross(item["info"].align or spec.align)
+                    a = autos(item)
+                    if (align == "stretch" and (frame is None or frame.widths[0] is None)
+                            and not (a[1] or a[3])):
+                        iw = col_w
+                    else:
+                        iw = min(col_w, content_size(item, False) + item["sides"])
+                    if a[1] or a[3]:
+                        # 段6cq: 列の中の横方向の margin:auto は列の余りを吸収する（stretch より優先）。
+                        ix = left + ((col_w - iw) // 2 if a[1] and a[3] else col_w - iw if a[3] else 0)
+                    else:
+                        ix = left + {"start": 0, "center": (col_w - iw) // 2, "end": col_w - iw, "stretch": 0}[align]
+                    first, bottom, h = column_height(item, ix, iw, iy)
+                    basis = item["info"].basis
+                    if basis is not None and h > bottom - iy and frame is not None and frame.heights[0] is None:
+                        self.stretch_paint(out, first, len(out), frame, ix, iw, iy, bottom - iy, h - (bottom - iy), scale, unit)
+                    iy += h + row_gap
+                offset += col_w + column_gap
             y = y + fixed_height
         elif column:
             # 列方向: 主軸は縦。flex-basis は高さの下限として、flex-grow は height が確定しているときの
@@ -7500,6 +7560,15 @@ class Document(PageParser):
                 mins[number_] = max([floor(item) for item in narrow] + [0])
                 nat_v = max([natural(item) for item in narrow] + [0])
                 sizes[number_] = min(nat_v, max(mins[number_], limit_v))
+            elif track[0] == "minmax" and track[2][0] == "fit-content":
+                # 段6cq: minmax(<下限>, fit-content(<上限>)): max(下限, min(max-content, max(min-content, 上限)))。伸びない。
+                lo, limit = track[1], track[2][1]
+                lo_v = round(lo[1] * scale) if lo[0] == "len" else round(width * lo[1] / 100)
+                limit_v = round(limit[1] * scale) if limit[0] == "len" else round(width * limit[1] / 100)
+                c_min = max([floor(item) for item in narrow] + [0])
+                c_nat = max([natural(item) for item in narrow] + [0])
+                mins[number_] = lo_v
+                sizes[number_] = max(lo_v, min(c_nat, max(c_min, limit_v)))
             elif track[0] == "minmax":
                 lo, hi = track[1], track[2]
                 lo_in = lo[0] in ("auto", "min-content", "max-content")
@@ -7658,6 +7727,14 @@ class Document(PageParser):
                     row_frs[r] = track[1]
                 else:
                     row_auto[r] = True
+            elif track[0] == "minmax" and track[2][0] == "fit-content":
+                # 段6cq: 下限を保ち、中身の高さが fit-content の上限までなら中身の高さ。伸びない。
+                lo, limit = track[1], track[2][1]
+                lo_v = (round(lo[1] * scale) if lo[0] == "len" else
+                        round(definite * lo[1] / 100) if definite is not None else 0)
+                limit_v = (round(limit[1] * scale) if limit[0] == "len" else
+                           round(definite * limit[1] / 100) if definite is not None else max(0, need))
+                heights[r] = max(lo_v, min(max(0, need), limit_v))
             elif track[0] == "minmax":
                 lo, hi = track[1], track[2]
                 lo_v = (round(lo[1] * scale) if lo[0] == "len" else
@@ -8178,6 +8255,11 @@ class Document(PageParser):
                                                else round(avail * lim[1] / 100))))
                 elif track[0] == "min-content":
                     col_ws.append(low)
+                elif track[0] == "minmax" and track[2][0] == "fit-content":
+                    lo_px = round(track[1][1] * scale) if track[1][0] == "len" else round(avail * track[1][1] / 100)
+                    lim = track[2][1]
+                    limit_px = round(lim[1] * scale) if lim[0] == "len" else round(avail * lim[1] / 100)
+                    col_ws.append(max(lo_px, min(nat, max(low, limit_px))))
                 elif track[0] == "minmax":
                     lo_t, hi_t = track[1], track[2]
                     lo_px = (round(lo_t[1] * scale) if lo_t[0] == "len" else

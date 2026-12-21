@@ -3137,7 +3137,7 @@ CSS 2.1 の優先（セル > 行 > 行グループ > 列 > 列グループ > 表
 - `grid` 短縮形の `auto-flow`: `grid: auto-flow [dense] [<自動行>] / <列>`（`grid-auto-flow: row`、列は `grid-template-columns`）と `grid: <行> / auto-flow [dense] [<自動列>]`（`grid-auto-flow: column`）。短縮形が設定する他の長手（テンプレートの行・領域、自動の列・行・フロー）は初期値に戻る。それ以外の形（`grid-template` と同じ形・`none`）は `grid-template` として解釈し、暗黙トラック（`grid-auto-flow`・`grid-auto-columns`・`grid-auto-rows`）も初期値に戻す。語はタブ・改行を含む任意の空白で区切れ、大文字小文字を区別しない。
 - `minmax(auto, fit-content(<長さ|%|calc>))` は `fit-content(<…>)` と同じ。
 - `align-content` の `safe <値>` / `unsafe <値>`（`center`・`start`・`end`・`flex-start`・`flex-end`）は修飾なしの値と同じ（余りがあるときだけ配るため、`safe` と `unsafe` に差は出ない）。`baseline` / `first baseline` は `start`、`last baseline` は `end` に倒す（CSS の fallback alignment と同じ）。grid・flex 共通。
-- 列方向の flex 折り返し（`flex-direction: column` ＋ `flex-wrap: wrap`。`height` が確定しているときだけ）: アイテムを上から積み、`height` を超える手前で右隣の列へ送る。`gap` は列の高さに数える。列の幅は全列で共通（最も広いアイテムの幅）。`flex-basis` は列方向の折り返しなしと同じく高さの下限（`%` の基準は `height`）として列送りの判定に数え、`align-items` / `align-self` は列の中での横位置（`stretch` は幅 auto のアイテムを列幅いっぱいに広げる）に効く。`wrap-reverse` は `wrap` と同じ。コンテナの高さは `height`。
+- 列方向の flex 折り返し（`flex-direction: column` ＋ `flex-wrap: wrap`。`height` が確定しているときだけ）: アイテムを上から積み、`height` を超える手前で右隣の列へ送る。`gap` は列の高さに数える。列の幅は全列で共通（最も広いアイテムの幅。段6cq で列ごとの幅に変更）。`flex-basis` は列方向の折り返しなしと同じく高さの下限（`%` の基準は `height`）として列送りの判定に数え、`align-items` / `align-self` は列の中での横位置（`stretch` は幅 auto のアイテムを列幅いっぱいに広げる）に効く。`wrap-reverse` は `wrap` と同じ（段6cq で列の逆順に変更）。コンテナの高さは `height`。
 
 ### 未対応（現行維持。試験で固定）
 
@@ -3145,7 +3145,7 @@ CSS 2.1 の優先（セル > 行 > 行グループ > 列 > 列グループ > 表
 - `minmax(<auto 以外>, fit-content())`・`minmax(auto, fit-content(<fr>))`（宣言を無視）。
 - `subgrid` の行の高さの共有: `grid-template-rows: subgrid` を指定しても親の行はアイテムの中身の高さで決まり、行ごとの共有は行わない。
 - `align-content` の `safe` / `unsafe` 単独・`baseline` と他の値の併記など不完全な値（宣言を無視）。
-- 列方向の折り返し: `height` が未確定のとき（従来どおり折り返さない）、列ごとの幅の違い、`margin: auto` による横位置、列ごとの `justify-content`・`flex-grow` の配分、`align-content` による列の配置、`wrap-reverse` の逆順。
+- 列方向の折り返し（段6cq で列ごとの幅・`margin: auto`・`align-content`・`wrap-reverse` は対応）: `height` が未確定のとき（従来どおり折り返さない）、列ごとの幅の違い、`margin: auto` による横位置、列ごとの `justify-content`・`flex-grow` の配分、`align-content` による列の配置、`wrap-reverse` の逆順。
 
 ### `@supports` と `@container style()`
 
@@ -3204,3 +3204,43 @@ CSS 2.1 の優先（セル > 行 > 行グループ > 列 > 列グループ > 表
 ### 実ページの確認（段6cp）
 
 この環境では実ページの取得をしていないため、固定の試験ページ（`test_stage6cp.py`）で確認しました。
+
+## 段6cq　grid/flex 残り補完2
+
+### 対応範囲
+
+- 列方向 flex の折り返し（`height` 確定時）の**列ごとの幅**: 列の幅は、その列に入ったアイテムの幅（`width`・内容幅・`flex-basis`×比率）の最大値。次の列は前の列の実幅 + `column-gap` の直後から始まる（段6co は全列で共通の幅だった）。`align-items`・`margin: auto`・`stretch` は、アイテム自身の列の幅の中で解決する。列への振り分けは、アイテムを仮に置いて高さを測り（`flex-basis` の下限を含む）、上から積んで `height` を超える手前で次の列へ送る。仮置きした行・予算は取り消す。
+- 列の配置 `align-content`: 余りの横幅（コンテナの内容幅 − 列の幅の合計 − `column-gap`）を `flex-end` / `center` / `space-between` / `space-around` / `space-evenly` で配る。`normal`・`stretch`・`flex-start` は先頭寄せ（列を広げる `stretch` は行わない）。
+- `flex-wrap: wrap-reverse`: 列を右端から左へ並べる（1 列目が右）。`align-content` の `start`/`end` と `align-items` の `start`/`end` は交差軸の反転に従って入れ替わる。列の幅の合計がコンテナより広いときは、左へはみ出す。
+- 列内の横方向の `margin: auto`: 列の余りを吸収する（`align-items` より優先）。
+- `grid-template-columns` / `grid-template-rows` の `minmax(<長さ|%|calc()>, fit-content(<長さ|%>))`: 列は `max(下限, min(max-content, max(min-content, 上限)))`、行は `max(下限, min(内容の高さ, 上限))`（`%` は基準が確定しているときだけ。行の `%` の基準がなければ上限は内容の高さ、下限は 0）。伸びない。`inline-grid` の幅の計算も同じ。`minmax(auto, fit-content())`（段6co）は従来どおり `fit-content()` と同じ。
+
+### 現行維持（試験で固定）
+
+- `minmax(<fr・min-content・max-content>, fit-content())`・`fit-content()` の引数が長さ・% 以外のもの（`2fr` など）・空は宣言ごと無視する。
+- 列方向折り返しの列ごとの `justify-content` / `flex-grow` の配分、`height` 未確定時の折り返し、列を広げる `align-content: stretch` は未対応（従来どおり）。
+- `subgrid`（`grid-template-rows: subgrid`）の行高共有は未対応のまま（親の行高に子の行が影響しない。段6co の代表ページで固定）。1 段に収まらないため、この段では扱わない（別 Issue への切り出しは PR 本文で報告）。
+
+### `@supports` と `@container style()`
+
+`(grid-template-columns: minmax(50px, fit-content(120px)) 1fr)` などの `minmax(<長さ|%>, fit-content(<長さ|%>))` は真、`minmax(1fr, fit-content(...))`・`fit-content(2fr)`・`minmax(min-content, fit-content(...))` は偽。不正な宣言は宣言ごと無視し、後続の規則は壊さない。
+
+### 既存試験の期待値の差し替え
+
+- `test_stage6co.py::test_other_lower_bounds_are_not_supported` の `minmax(20px, fit-content(60px))`（宣言を無視する固定）の行を、段6cq で対応したため外し、同じ書き方を `test_stage6cq.py` で新しい挙動として固定した。
+- `test_stage6co.py` の `@supports (grid-template-columns: minmax(20px, fit-content(60px)))` を偽から真へ変更。
+- `test_stage6co.py::test_wrap_reverse_is_the_same_as_wrap`（wrap-reverse が wrap と同じ配置）は、段6cq で列を右から左へ並べるようになったため `test_wrap_reverse_reverses_the_column_order` に差し替えた（座標は 258/194/130 の順）。
+- 段6co・段6cp の列折り返しの代表ケース（アイテムの幅がそろっている場合）の座標は変わらない（`test_stage6cq.py::test_uniform_column_wrap_matches_the_older_representative_case`）。
+
+### 影響するページ・未対応
+
+- 影響するのは、列方向 flex の折り返し（`height` 確定）で幅の違うアイテムを含むページ、列方向折り返しで `align-content`・`wrap-reverse`・横方向の `margin: auto` を使うページ、`minmax(<長さ|%>, fit-content())` を使うページだけ。使わないページ、行方向の flex・nowrap の列方向の表示は変えない。
+- 未対応: 上記「現行維持」の各項目。
+
+### 上限と信頼境界
+
+上限（`MAX_*` など）と信頼境界は変えていない（画像・動画・サブリソースの取得は始めない）。
+
+### 実ページの確認（段6cq）
+
+この環境では実ページの取得をしていないため、固定の試験ページ（`test_stage6cq.py`）で確認しました。
