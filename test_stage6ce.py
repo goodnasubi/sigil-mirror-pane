@@ -102,13 +102,13 @@ class RowHiddenTests(unittest.TestCase):
                          f'<tr><td style="{SOLID}">c</td></tr>', mode)
             self.assertEqual(sides(html), [[0, 1, 2, 3], [0, 1, 2, 3]], mode)
 
-    def test_css_table_rows_are_not_interpreted(self):
-        # display: table-row の枠は描かれないため、hidden も解釈しない（2 行目の上辺は、通常どおり 1 行目の下辺が勝って省かれる）。
+    def test_css_table_rows_hidden_is_interpreted_since_6cf(self):
+        # 段6cf: display: table-row の hidden も HTML の tr と同じに解釈する（1 行目の下辺・2 行目の上辺が隠れる）。
         html = ('<div style="display:table;border-collapse:collapse">'
                 '<div style="display:table-row;border-bottom:2px hidden #f00">'
                 f'<div style="display:table-cell;{SOLID}">a</div></div>'
                 f'<div style="display:table-row"><div style="display:table-cell;{SOLID}">c</div></div></div>')
-        self.assertEqual(sides(html), [[0, 1, 2, 3], [1, 2, 3]])
+        self.assertEqual(sides(html), [[0, 1, 3], [1, 2, 3]])
 
 
 class HiddenCellAndTableTests(unittest.TestCase):
@@ -219,8 +219,8 @@ class ColumnColorTieTests(unittest.TestCase):
 
     def test_a_stronger_column_line_still_removes_the_neighbour(self):
         html = table(f'<col style="border-right:4px solid #f00"><col><tr>{CELLS}</tr>')
-        # 列の罫線が強いと、左のセルの右辺は列の罫線に置き換わる（セルの辺は省かれ、列の線は別に描かれる）。
-        self.assertTrue(any(s == [1] for s in sides(html)) or sides(html) == [[0, 1, 2, 3], [0, 1, 2]])
+        # 段6cf: 実際の挙動に固定。右のセルの左辺は省かれるが、左のセル自身の右辺は残り、列の太い線は描かれない（未対応。段6cf README）。
+        self.assertEqual(sides(html), [[0, 1, 2, 3], [0, 1, 2]])
 
     def test_cell_tie_goes_to_the_left_cell(self):
         html = table('<tr><td style="border:2px solid #f00">a</td><td style="border:2px solid #00f">b</td></tr>')
@@ -262,7 +262,8 @@ class SupportsTests(unittest.TestCase):
         css = ("div.o{container-type:inline-size;border-style:hidden} "
                "@container style(border-style:hidden){col{border-right:2px hidden #f00}}")
         html = f'<style>{css}</style><div class="o">' + table(f'<col><col><tr>{CELLS}</tr>') + "</div>"
-        self.assertIsInstance(sides(html), list)
+        # 段6cf: col は全列に掛かるので、どちらの列の右辺も hidden（左のセルの右辺・右のセルの右辺が省かれる）。
+        self.assertEqual(sides(html), [[0, 2, 3], [0, 2]])
 
 
 if __name__ == "__main__":
