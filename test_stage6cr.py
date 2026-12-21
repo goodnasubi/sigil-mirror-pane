@@ -102,7 +102,7 @@ class KeywordTests(unittest.TestCase):
 class SupportsTests(unittest.TestCase):
     def test_supports_is_unchanged(self):
         for cond, expected in [("(aspect-ratio: 2)", True), ("(flex-basis: 60px)", True), ("(aspect-ratio: bogus)", False),
-                               ("(min-height: min-content)", False)]:
+                               ("(min-height: min-content)", True)]:
             with self.subTest(cond=cond):
                 self.assertIs(supports_matches(cond), expected)
 

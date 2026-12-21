@@ -3318,3 +3318,39 @@ CSS 2.1 の優先（セル > 行 > 行グループ > 列 > 列グループ > 表
 ### 実ページの確認（段6cs）
 
 この環境では実ページの取得をしていないため、固定の試験ページ（`test_stage6cs.py`）で確認しました。
+
+## 段6ct　aspect-ratio 残り補完6
+
+### 対応範囲
+
+- `height: min-content` / `max-content` / `fit-content`: 内容の高さとして、高さ `auto` と同じ（指定なし）に扱う。`aspect-ratio` と併用したときは、比率で高さを決めない（段6cr までは宣言を無視して比率の高さになっていた）。例: `width:100px; aspect-ratio:2; height:min-content` は高さが比率の 50px ではなく内容の高さ。後から指定した長さ・`auto` が優先する（`height:min-content; height:80px` は 80px、`height:80px; height:min-content` は内容の高さ）。`min-height` / `max-height` の同じキーワードは、内容の高さを下限・上限にするので効果がなく、`min-height: min-content` などを宣言しても表示は変わらない（宣言として受理する）。
+- `box-sizing: border-box` で比率のない列方向 `flex-basis`: 外寸（枠線・padding を含む高さ）として扱う（段6cp では content-box と同じ扱いで、枠線の分だけ大きかった）。折り返しの列でも同じ。`content-box`・行方向・比率つき（外寸の比率）は変わらない。内容が `flex-basis` より高ければ内容の高さが残る。
+
+### 現行維持（試験で固定）
+
+- `width` / `min-width` / `max-width` の `min-content` / `max-content` は解釈せず（宣言を無視）、`fit-content` 以外の不正値も従来どおり無視する。
+- flex・grid アイテムの交差軸の `min-height: auto` の縮小下限は、この環境の配置ではすでに効いている（指定した `height` より内容が高ければ内容の高さまで伸びる。`overflow:hidden` なら指定の高さのまま）。ブロックも同じ扱い（CSS の「指定サイズ以下に抑える」自動最小サイズとは異なる。範囲外のため変更しない）。
+- 収縮幅コンテナの幅の計算は `min-width` / `max-width` の `%` を数えない（段6cr のとおり）。アイテムの配置では `%` がコンテナの幅を基準に解決されるため、`inline-flex` とブロックの flex で結果が異なる。
+- コンテナの `height` がアイテムの `flex-basis` の合計より小さいとき、コンテナは内容に合わせて伸びる（CSS ではあふれるだけ。従来どおり）。
+- `flex-grow` で伸びた高さに比率の幅を追随させる置き直しは 1 回だけ。内容の折り返しが変わる入れ子の再追随は行わない。
+
+### `@supports` と `@container style()`
+
+`(height: min-content)`・`(height: max-content)`・`(height: fit-content)`・`(min-height: min-content)`・`(max-height: max-content)` は偽から真へ。`(height: content)` など不正なキーワードは偽のまま（その宣言だけを無視し、後続の規則は壊さない）。
+
+### 既存試験の期待値の差し替え
+
+- `test_stage6cp.py::test_border_box_without_a_ratio_is_treated_as_content_box` → `test_border_box_without_a_ratio_is_the_outer_height`（高さ 84 → 80）。`test_stage6cp.py`・`test_stage6cr.py` の `@supports (min-height: min-content)` の期待を偽から真へ。
+
+### 影響するページ・未対応
+
+- 影響するのは、`height` に `min-content` / `max-content` / `fit-content` を書いたページ（比率との併用で高さが変わる）と、`box-sizing: border-box` で比率のない列方向 `flex-basis` を使うページ（高さが枠線の分だけ小さくなる）だけ。使わないページは変えない。
+- 未対応: 上記「現行維持」の各項目。
+
+### 上限と信頼境界
+
+上限（`MAX_*` など）と信頼境界は変えていない（画像・動画・サブリソースの取得は始めない）。
+
+### 実ページの確認（段6ct）
+
+この環境では実ページの取得をしていないため、固定の試験ページ（`test_stage6ct.py`）で確認しました。
