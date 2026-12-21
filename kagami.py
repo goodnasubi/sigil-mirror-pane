@@ -1423,6 +1423,12 @@ LENGTH = re.compile(r"([+-]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+))(px|em|rem|%|cq(?:m
 WIDTH_KEYS = ("width", "min-width", "max-width")
 HEIGHT_KEYS = ("height", "min-height", "max-height")
 CONTENT_SIZES = ("min-content", "max-content", "fit-content")
+class IntrinsicWidth(str):
+    # 段6cu: width: min-content / max-content / fit-content。width の値そのものに持たせ、var()・calc() の後勝ちにも追随する。
+    # 様式の組み立ての先頭で取り出し、props の width は未指定（auto）に戻す（表・列など他の消費者には渡らない）。
+    pass
+
+
 CONTENT_HEIGHT = "content"   # height: min-content 等の値（指定なしと同じだが、aspect-ratio で高さを決めない）
 SIZE_KEYS = WIDTH_KEYS + HEIGHT_KEYS
 # 段6bc: position:relative のずらし量。負の値と auto を受け付け、継承しない。
@@ -2401,8 +2407,8 @@ StickyEntry = namedtuple("StickyEntry", "rows top bottom top_px bottom_px xspec 
 # float は "left"・"right"、clear は "left"・"right"・"both"、offset は position の
 # (top, right, bottom, left)、position は "relative"・"absolute"・"fixed"・"sticky"、
 # z_index は配置済み要素の整数値。いずれも継承しない。
-Frame = namedtuple("Frame", "edges widths heights clip background float clear offset position z_index flex item ratio",
-                   defaults=(None, None, None, None, None, None, None, None))
+Frame = namedtuple("Frame", "edges widths heights clip background float clear offset position z_index flex item ratio intrinsic",
+                   defaults=(None, None, None, None, None, None, None, None, None))
 EMPTY_EDGES = (Edge(0, 0, 0, "none", "transparent"),) * 4
 
 
@@ -2419,6 +2425,11 @@ def pixels(length, containing, scale, fallback=0):
         return round(max(-1638400, min(1638400, relative_px(length, containing / scale))) * scale)
     number, percent = length
     return round(number * containing / 100 if percent else number * scale)
+
+
+def border_padding(edges, scale):
+    # 左右の枠線と padding の合計（margin を含まない）。border-box の flex-basis の換算に使う。
+    return sum(box_px(e.padding, 0) + e.width for e in (edges[1], edges[3])) * scale
 
 
 def height_px(value, basis, cq=None):
@@ -2779,10 +2790,12 @@ def parse_value(name, value):
             result[name] = (0.0, False)
         elif name in LENGTH_KEYS and name not in GAP_KEYS and value == ("none" if name.startswith("max-") else "auto"):
             result[name] = None
+        elif name == "width" and value in CONTENT_SIZES:
+            result[name] = IntrinsicWidth(value)
         elif name in HEIGHT_KEYS and value in CONTENT_SIZES:
             # 段6ct: 高さの min-content / max-content / fit-content は内容の高さ。高さ auto と同じ（指定なし）だが、
             # height では aspect-ratio から高さを求めない（値そのものに印を持つので、var()・calc() の後勝ちでも追随する）。
-            result[name] = CONTENT_HEIGHT if name == "height" else None
+            result[name] = CONTENT_HEIGHT if name in ("height", "max-height") else None
         elif match := LENGTH.fullmatch(value):
             number, unit = float(match[1]), match[2]
             if ((not unit and number) or (spacing and unit == "%")
@@ -4534,6 +4547,9 @@ class Stylesheet:
 
     @staticmethod
     def style(tag, attributes, parent, props, cq=None):
+        width_kw = props.get("width") if isinstance(props.get("width"), IntrinsicWidth) else None
+        if width_kw:
+            props["width"] = None   # 段6cu: 幅の内在寸法キーワードは枠だけが持つ（他の消費者には auto に見せる）。
         if tag == "mark":
             props.setdefault("background-color", "#ffff00")
         elif tag in ("code", "pre", "kbd", "samp", "var", "tt"):
@@ -4643,6 +4659,8 @@ class Stylesheet:
             ratio = props.get("aspect-ratio") or None
             if props.get("height") == CONTENT_HEIGHT:
                 ratio = None   # 段6ct: 高さが内容（min-content / max-content）なら、比率で高さを決めない。
+            if props.get("max-height") == CONTENT_HEIGHT and heights[0] is None:
+                ratio = None   # 段6cu: max-height が内容の高さなら、比率の最小の高さは内容の高さに抑えられて効かない。
             ratio_frame = None
             if ratio and not table_role and not is_table_disp and tag not in TABLE_TAGS and tag not in ("html", "body"):
                 # 段6ck: aspect-ratio（限定対応）。幅が px（%・calc でない）で高さが auto なら、比率から求めた高さを
@@ -4683,7 +4701,7 @@ class Stylesheet:
                     if heights[2] is not None:
                         derived = min(derived, heights[2])
                     heights = (None, max(heights[1] or 0, derived), heights[2])
-                elif heights[0] is not None and wide is None:
+                elif heights[0] is not None and wide is None and not width_kw:
                     size = heights[0]
                     if heights[2] is not None:
                         size = min(size, heights[2])
@@ -4799,7 +4817,7 @@ class Stylesheet:
                 clip = (sized or out_of_flow) and props.get("overflow") in ("hidden", "clip")
                 frame_bg = background if (sized or out_of_flow or is_inline_box) else None
                 boxes += (Frame(edges or EMPTY_EDGES, limits, heights, clip, frame_bg,
-                                floating, clear, offset, position, z_index, flex, item, ratio_frame),)
+                                floating, clear, offset, position, z_index, flex, item, ratio_frame, width_kw),)
                 flexc = (False if flex is None or isinstance(flex, BlockBox)
                          else "grid" if isinstance(flex, GridBox) else "flex")
         elif edges:
@@ -6640,8 +6658,9 @@ class Document(PageParser):
                         sides = box.inset[1] + box.inset[3]
                         natural = width
                         shrink = isinstance(frame.flex, BlockBox) and frame.flex.kind == "table"
-                        if (floating or shrink) and preferred is None:
-                            natural = self.natural_width(blocks, position, index, frame)
+                        if (floating or shrink or frame.intrinsic) and preferred is None:
+                            # 段6cu: width: min-content / max-content / fit-content のブロックは内容の幅（min-content は最小幅）に縮む。
+                            natural = self.natural_width(blocks, position, index, frame, frame.intrinsic == "min-content")
                         target = min(pixels(preferred, width, scale, natural),
                                      pixels(maximum, width, scale, width))
                         content = max(1, pixels(minimum, width, scale), target)
@@ -6857,6 +6876,12 @@ class Document(PageParser):
             box = Box(frame.edges, width, unit, scale)
             return box.margin[0] + box.margin[2]
 
+        def horizontal_margin(frame):
+            if frame is None:
+                return 0
+            box = Box(frame.edges, width, unit, scale)
+            return box.margin[1] + box.margin[3]
+
         row_gap = max(0, pixels(spec.row_gap, width, scale))
         column_gap = max(0, pixels(spec.column_gap, width, scale))
         if isinstance(spec.row_gap, tuple) and spec.row_gap[1] and not isinstance(spec.row_gap, Relative):
@@ -6875,7 +6900,8 @@ class Document(PageParser):
                 neutral = neutral._replace(ratio=None)
             blocks = [self.rebase_entry(e, index + 1, neutral, frame is not None) for e in group]
             items.append(dict(frame=frame, neutral=neutral, blocks=blocks, info=info,
-                              sides=horizontal(frame), vsides=vertical(frame), vmargin=vertical_margin(frame)))
+                              sides=horizontal(frame), vsides=vertical(frame), vmargin=vertical_margin(frame),
+                              hmargin=horizontal_margin(frame)))
         rest = []
         for frame, group, _ in groups[MAX_FLEX_ITEMS:]:
             neutral = (frame._replace(widths=(None, None, None), float=None, clear=None, item=None)
@@ -6960,6 +6986,9 @@ class Document(PageParser):
             frame, info = item["frame"], item["info"]
             if main and info.basis is not None:
                 size = pixels(info.basis, width, scale)
+                if info.border_box and not column:
+                    # 段6cu: border-box の行方向 flex-basis は外寸（枠線・padding を含む幅。margin は含まない）。
+                    size = max(0, size - (item["sides"] - item.get("hmargin", 0)))
             elif (not main and column and info.basis is not None and frame is not None and frame.ratio
                     and frame.widths[0] is None and (container.heights[0] is not None or not (
                         info.basis[1] if isinstance(info.basis, tuple) else True))):
@@ -8187,6 +8216,7 @@ class Document(PageParser):
                 elif child.position not in ("absolute", "fixed"):
                     info = child.item
                     size = None
+                    trim = 0
                     column_h = container.heights[0]
                     if (isinstance(info, FlexItem) and info.basis is not None and isinstance(spec, FlexBox)
                             and spec.direction.startswith("column") and child.ratio and child.widths[0] is None
@@ -8200,10 +8230,11 @@ class Document(PageParser):
                     if (isinstance(info, FlexItem) and info.basis is not None and isinstance(spec, FlexBox)
                             and not spec.direction.startswith("column")):
                         size = info.basis
+                        trim = border_padding(child.edges, scale) if info.border_box else 0
                     elif child.widths[0] is not None:
                         size = child.widths[0]
                     if size is not None and not percent_spec(size):
-                        widths.append(max(1, pixels(size, 0, scale)) + sides(child.edges))
+                        widths.append(max(1, pixels(size, 0, scale) - trim) + sides(child.edges))
                     else:
                         widths.append(self.natural_width(blocks, cursor, index + 1, child, minimum)
                                       + sides(child.edges))
@@ -8407,12 +8438,15 @@ class Document(PageParser):
                               * child.ratio[0])
                 widths.append(clamp_shrink_width(child, outer, sides, scale))
                 continue
+            trim = 0
             if info is not None and info.basis is not None and not spec.direction.startswith("column"):
                 size = info.basis
+                if info.border_box:
+                    trim = border_padding(child.edges, scale)
             elif child is not None and child.widths[0] is not None:
                 size = child.widths[0]
             if size is not None and not percent_spec(size):
-                widths.append(max(1, pixels(size, avail, scale)) + sides)
+                widths.append(max(1, pixels(size, avail, scale) - trim) + sides)
             else:
                 widths.append(self.natural_width(rebased, 0, 0, neutral, minimum) + sides)
         if not widths:

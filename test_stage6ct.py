@@ -40,7 +40,8 @@ class HeightKeywordTests(unittest.TestCase):
         self.assertEqual(outer(auto.format("height:min-content;height:calc(80px)")), outer(auto.format("height:80px")))
 
     def test_min_and_max_height_keywords_change_nothing(self):
-        for style in ("min-height:min-content", "min-height:max-content", "max-height:min-content", "max-height:max-content"):
+        # 段6cu: max-height の内容キーワードは比率の最小の高さを抑える（test_stage6cu）。ここでは min-height だけ。
+        for style in ("min-height:min-content", "min-height:max-content"):
             with self.subTest(style=style):
                 self.assertEqual(outer(block(style)), [0, 0, 102, 52])
 
@@ -67,11 +68,6 @@ class HeightKeywordTests(unittest.TestCase):
                                ("(height: bogus)", False)]:
             with self.subTest(cond=cond):
                 self.assertIs(supports_matches(cond), expected)
-
-    def test_width_keywords_are_still_not_interpreted(self):
-        # 未対応（現行維持）: width / min-width / max-width の min-content・max-content は宣言を無視する。
-        self.assertEqual(outer('<div style="width:max-content;border:1px solid">a</div><p>x</p>')[2],
-                         outer('<div style="border:1px solid">a</div><p>x</p>')[2])
 
 
 class BorderBoxBasisTests(unittest.TestCase):
@@ -115,9 +111,10 @@ class BorderBoxBasisTests(unittest.TestCase):
     def test_the_ratio_case_is_unchanged(self):
         self.assertEqual(outer(flex("box-sizing:border-box;flex-basis:80px;aspect-ratio:2", COLUMN)), [0, 0, 160, 80])
 
-    def test_row_direction_is_unchanged(self):
+    def test_row_direction_is_now_the_outer_width(self):
+        # 段6cu: 行方向の border-box の flex-basis も外寸（段6ct では content-box と同じ 84 だった）。
         html = flex("box-sizing:border-box;flex-basis:80px", "width:300px", 1)
-        self.assertEqual(outer(html)[2], 84)
+        self.assertEqual(outer(html)[2], 80)
 
 
 class PinnedTests(unittest.TestCase):
