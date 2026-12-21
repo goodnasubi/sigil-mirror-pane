@@ -4802,17 +4802,19 @@ class Stylesheet:
                     and position not in ("absolute", "fixed") and edges and (edges[1].auto or edges[3].auto)):
                 # 段6bp: 左右 margin:auto の表は、表の幅（収縮幅）に合わせて中央に寄せる。
                 flex = BlockBox(False, "table")
+            if tag == "table" or is_table_disp or is_table_struct or table_role is not None:
+                width_kw = None   # 段6cu: 表の width の内在寸法キーワードは従来どおり auto と同じ（未対応）。
             out_of_flow = position in ("absolute", "fixed")
             # 段6bv: display: table-row / 行グループの height は、中のセルへ引き継ぐ高さだけの枠にする。
             real_frame = (is_table_struct and heights[0] is not None) or (
                 not is_table_struct
                 and bool(edges or any(limits) or sized or floating or clear or offset
-                         or out_of_flow or z_index is not None or flex or item))
+                         or out_of_flow or z_index is not None or flex or item or width_kw))
             real_count = sum(1 for f in boxes
                              if f.edges is not EMPTY_EDGES or any(f.widths)
                              or any(v is not None for v in f.heights)
                              or f.float or f.clear or f.offset or f.flex or f.item
-                             or f.position in ("absolute", "fixed") or f.z_index is not None or f.ratio)
+                             or f.position in ("absolute", "fixed") or f.z_index is not None or f.ratio or f.intrinsic)
             if (real_frame and real_count < 8) or (not is_table_struct and position in ("relative", "sticky") and not real_frame and len(boxes) < 64):
                 clip = (sized or out_of_flow) and props.get("overflow") in ("hidden", "clip")
                 frame_bg = background if (sized or out_of_flow or is_inline_box) else None
@@ -6658,7 +6660,7 @@ class Document(PageParser):
                         sides = box.inset[1] + box.inset[3]
                         natural = width
                         shrink = isinstance(frame.flex, BlockBox) and frame.flex.kind == "table"
-                        if (floating or shrink or frame.intrinsic) and preferred is None:
+                        if (floating or shrink or (frame.intrinsic and not isinstance(frame.flex, BlockBox))) and preferred is None:
                             # 段6cu: width: min-content / max-content / fit-content のブロックは内容の幅（min-content は最小幅）に縮む。
                             natural = self.natural_width(blocks, position, index, frame, frame.intrinsic == "min-content")
                         target = min(pixels(preferred, width, scale, natural),
@@ -6889,7 +6891,7 @@ class Document(PageParser):
         items = []
         for frame, group, _ in groups[:MAX_FLEX_ITEMS]:
             info = frame.item if frame is not None and frame.item else FlexItem(0, 0.0, 1.0, None, None)
-            neutral = (frame._replace(widths=(None, None, None), float=None, clear=None, item=None)
+            neutral = (frame._replace(widths=(None, None, None), float=None, clear=None, item=None, intrinsic=None)
                        if frame is not None else
                        Frame(EMPTY_EDGES, (None, None, None), (None, None, None), False, None))
             if (frame is not None and frame.ratio and spec.direction.startswith("column") and info.basis is not None
@@ -6904,7 +6906,7 @@ class Document(PageParser):
                               hmargin=horizontal_margin(frame)))
         rest = []
         for frame, group, _ in groups[MAX_FLEX_ITEMS:]:
-            neutral = (frame._replace(widths=(None, None, None), float=None, clear=None, item=None)
+            neutral = (frame._replace(widths=(None, None, None), float=None, clear=None, item=None, intrinsic=None)
                        if frame is not None else
                        Frame(EMPTY_EDGES, (None, None, None), (None, None, None), False, None))
             rest.append(dict(frame=frame, neutral=neutral,
@@ -7305,7 +7307,7 @@ class Document(PageParser):
             return box.inset[1] + box.inset[3]
 
         def make(frame, group):
-            neutral = (frame._replace(widths=(None, None, None), float=None, clear=None, item=None)
+            neutral = (frame._replace(widths=(None, None, None), float=None, clear=None, item=None, intrinsic=None)
                        if frame is not None else
                        Frame(EMPTY_EDGES, (None, None, None), (None, None, None), False, None))
             info = frame.item if frame is not None and isinstance(frame.item, GridItem) else \
@@ -8316,7 +8318,7 @@ class Document(PageParser):
             item_ws = []
             item_mins = []   # 各アイテムの最小幅（min-content。fit-content()・min-content・minmax() の下限に使う）
             for child, group, _ in groups[:MAX_GRID_ITEMS]:
-                neutral = (child._replace(widths=(None, None, None), float=None, clear=None, item=None)
+                neutral = (child._replace(widths=(None, None, None), float=None, clear=None, item=None, intrinsic=None)
                            if child is not None else
                            Frame(EMPTY_EDGES, (None, None, None), (None, None, None), False, None))
                 rebased = [self.rebase_entry(e, ig.index + 1, neutral, child is not None) for e in group]
@@ -8421,7 +8423,7 @@ class Document(PageParser):
         gap = max(0, pixels(spec.column_gap, avail, scale))
         widths = []
         for child, group, _ in groups[:MAX_FLEX_ITEMS]:
-            neutral = (child._replace(widths=(None, None, None), float=None, clear=None, item=None)
+            neutral = (child._replace(widths=(None, None, None), float=None, clear=None, item=None, intrinsic=None)
                        if child is not None else
                        Frame(EMPTY_EDGES, (None, None, None), (None, None, None), False, None))
             rebased = [self.rebase_entry(e, ig.index + 1, neutral, child is not None) for e in group]

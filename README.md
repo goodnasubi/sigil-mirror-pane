@@ -3366,7 +3366,8 @@ CSS 2.1 の優先（セル > 行 > 行グループ > 列 > 列グループ > 表
 ### 現行維持（試験で固定）
 
 - `min-width` / `max-width` の `min-content` / `max-content` / `fit-content` は解釈せず、宣言を無視する（`@supports (min-width: min-content)` は偽のまま）。
-- flex・grid アイテム、`inline-block`、表の `width` の内在寸法キーワードは、従来どおり auto と同じに扱う（行方向の flex アイテムの auto は元から内容の幅。列方向で stretch を止める動作は未対応）。
+- flex・grid アイテム、`inline-block`、表の `width` の内在寸法キーワードは、従来どおり auto と同じに扱う（3 つのキーワードとも。flex・grid アイテムの内側の配置へキーワードの印を渡さないので、アイテム自身の幅と次のアイテムの位置が割れない。行方向の flex アイテムの auto は元から内容の幅。列方向で stretch を止める動作は未対応）。
+- 枠線・padding・margin・背景の無いブロックでも、キーワードの印は枠に残る（枠を作る条件と、枠の数の上限の数え方に含める）。
 - `height` が長さのときに `max-height: min-content` で内容の高さへ抑える動作は未対応（比率の最小の高さだけを抑える）。
 - `height` が内容キーワード＋`min-height`／`max-height`＋`aspect-ratio` の組み合わせでは、比率から幅を求めない（ブロックの幅は auto のまま満たす）。この現行の結果を試験で固定した。
 - 幅の内在寸法キーワードを使うコンテナの `@container` の寸法測定は、キーワードを数えず auto として測る。

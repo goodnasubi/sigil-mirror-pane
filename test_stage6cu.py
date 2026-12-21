@@ -66,6 +66,33 @@ class WidthKeywordTests(unittest.TestCase):
                 self.assertEqual(outer(block(style)), plain)
         self.assertEqual(outer(block("width:300px;max-width:max-content"))[2], 304)
 
+    def test_a_plain_block_without_border_padding_or_margin_shrinks(self):
+        # 枠線・padding・margin・背景の無い外側の要素でも、キーワードの印は枠に残る（内側の枠線付きブロックの右端で測る）。
+        wrap = '<div style="width:{}{}"><div style="border:1px solid">{}</div></div><p>x</p>'
+        for extra in ("", ";background:#eee", ";color:#333"):
+            with self.subTest(extra=extra):
+                self.assertEqual(outer(wrap.format("fit-content", extra, TEXT)), [0, 0, 242, 22])
+                self.assertEqual(outer(wrap.format("max-content", extra, TEXT)), [0, 0, 242, 22])
+                self.assertEqual(outer(wrap.format("min-content", extra, TEXT)), [0, 0, 98, 62])
+        self.assertEqual(outer(wrap.format("auto", "", TEXT)), [0, 0, 320, 22])
+
+    def test_other_contexts_treat_the_keyword_as_auto(self):
+        # flex アイテム・grid アイテム・inline-block・表では、キーワードを auto と同じに扱う（3 つのキーワードとも）。
+        # 行方向 flex では、アイテム自身の幅と次のアイテムの位置が割れないこと。
+        contexts = {
+            "flex": '<div style="display:flex"><div style="{};border:1px solid">hello world</div><div style="border:1px solid">b</div></div><p>x</p>',
+            "grid": '<div style="display:grid;grid-template-columns:300px"><div style="{};border:1px solid">hello world</div></div><p>x</p>',
+            "inline-block": '<div style="display:inline-block;{};border:1px solid">hello world</div><p>x</p>',
+            "table": '<table style="{};border:1px solid"><tr><td style="border:1px solid">hello world</td></tr></table><p>x</p>',
+        }
+        for name, html in contexts.items():
+            auto = html.format("width:auto")
+            for kw in ("min-content", "max-content", "fit-content"):
+                with self.subTest(context=name, keyword=kw):
+                    self.assertEqual(outer(html.format("width:" + kw)), outer(auto))
+        flex = contexts["flex"]
+        self.assertEqual(coords(flex.format("width:min-content")), coords(flex.format("width:auto")))
+
     def test_flex_items_and_inline_blocks_keep_their_widths(self):
         # 行方向の flex アイテムの auto は元から内容幅（max-content）。変えない。
         item = '<div style="display:flex;width:300px"><div style="{};border:1px solid">hello world</div><div>b</div></div><p>x</p>'
