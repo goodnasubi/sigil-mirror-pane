@@ -30,6 +30,15 @@ class HeightKeywordTests(unittest.TestCase):
         self.assertEqual(outer(block("height:min-content;height:80px")), [0, 0, 102, 82])
         self.assertEqual(outer(block("height:80px;height:min-content")), [0, 0, 102, 22])
 
+    def test_the_keyword_follows_var_and_calc_winners(self):
+        # height と内容キーワードの印は同じ値に持つので、var()・calc() の後勝ちにも追随する（比率の高さに戻る・内容の高さのまま）。
+        self.assertEqual(outer(block("--h:min-content;height:var(--h)")), [0, 0, 102, 22])
+        self.assertEqual(outer(block("height:80px;--h:min-content;height:var(--h)")), [0, 0, 102, 22])
+        self.assertEqual(outer(block("height:min-content;height:calc(80px)")), [0, 0, 102, 82])
+        self.assertEqual(outer(block("--h:80px;height:min-content;height:var(--h)")), [0, 0, 102, 82])
+        auto = '<div style="aspect-ratio:2;border:1px solid;{}">a</div><p>x</p>'
+        self.assertEqual(outer(auto.format("height:min-content;height:calc(80px)")), outer(auto.format("height:80px")))
+
     def test_min_and_max_height_keywords_change_nothing(self):
         for style in ("min-height:min-content", "min-height:max-content", "max-height:min-content", "max-height:max-content"):
             with self.subTest(style=style):
@@ -82,6 +91,17 @@ class BorderBoxBasisTests(unittest.TestCase):
     def test_column_wrap_uses_the_outer_height_too(self):
         self.assertEqual(coords(flex("box-sizing:border-box;flex-basis:80px", WRAP, 4)),
                          [(2, 2), (2, 82), (22, 2), (22, 82), (0, 200)])
+
+    def test_vertical_margins_are_added_outside_the_outer_height(self):
+        # border-box の flex-basis は外寸（margin は含まない）: 80 + 上下 margin 10 ずつ → 次のアイテムは 12 + 80 + 20 の位置。
+        item = "flex-basis:80px;margin:10px 0"
+        self.assertEqual(coords(flex("box-sizing:border-box;" + item, COLUMN, 2)), [(2, 12), (2, 112), (0, 300)])
+        self.assertEqual(coords(flex(item, COLUMN, 2)), [(2, 12), (2, 116), (0, 300)])
+        self.assertEqual(coords(flex("box-sizing:border-box;" + item, WRAP, 2)), [(2, 12), (2, 112), (0, 200)])
+
+    def test_a_ratio_item_keeps_its_margins_too(self):
+        self.assertEqual(coords(flex("box-sizing:border-box;flex-basis:80px;aspect-ratio:2;margin:10px 0", COLUMN, 2)),
+                         [(2, 12), (2, 112), (0, 300)])
 
     def test_the_ratio_case_is_unchanged(self):
         self.assertEqual(outer(flex("box-sizing:border-box;flex-basis:80px;aspect-ratio:2", COLUMN)), [0, 0, 160, 80])

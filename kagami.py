@@ -1423,6 +1423,7 @@ LENGTH = re.compile(r"([+-]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+))(px|em|rem|%|cq(?:m
 WIDTH_KEYS = ("width", "min-width", "max-width")
 HEIGHT_KEYS = ("height", "min-height", "max-height")
 CONTENT_SIZES = ("min-content", "max-content", "fit-content")
+CONTENT_HEIGHT = "content"   # height: min-content 等の値（指定なしと同じだが、aspect-ratio で高さを決めない）
 SIZE_KEYS = WIDTH_KEYS + HEIGHT_KEYS
 # 段6bc: position:relative のずらし量。負の値と auto を受け付け、継承しない。
 OFFSET_KEYS = ("top", "right", "bottom", "left")
@@ -2421,7 +2422,7 @@ def pixels(length, containing, scale, fallback=0):
 
 
 def height_px(value, basis, cq=None):
-    if value is None:
+    if value is None or value == CONTENT_HEIGHT:
         return None
     if isinstance(value, Relative) or value[1]:
         if basis is None and ((isinstance(value, tuple) and value[1])
@@ -2778,14 +2779,10 @@ def parse_value(name, value):
             result[name] = (0.0, False)
         elif name in LENGTH_KEYS and name not in GAP_KEYS and value == ("none" if name.startswith("max-") else "auto"):
             result[name] = None
-            if name == "height":
-                result["height-content"] = False
         elif name in HEIGHT_KEYS and value in CONTENT_SIZES:
             # 段6ct: 高さの min-content / max-content / fit-content は内容の高さ。高さ auto と同じ（指定なし）だが、
-            # height では aspect-ratio から高さを求めない。
-            result[name] = None
-            if name == "height":
-                result["height-content"] = True
+            # height では aspect-ratio から高さを求めない（値そのものに印を持つので、var()・calc() の後勝ちでも追随する）。
+            result[name] = CONTENT_HEIGHT if name == "height" else None
         elif match := LENGTH.fullmatch(value):
             number, unit = float(match[1]), match[2]
             if ((not unit and number) or (spacing and unit == "%")
@@ -2800,8 +2797,6 @@ def parse_value(name, value):
             # 表示幅の上限 16384px を超える値も有限のまま扱う。
             number = min(1638400, max(-1638400, number))
             result[name] = number if spacing else (number, unit == "%")
-            if name == "height":
-                result["height-content"] = False
     elif name == "float" and value in FLOATS:
         result[name] = value
     elif name == "clear" and value in CLEARS:
@@ -4646,7 +4641,7 @@ class Stylesheet:
                            for v in (props.get(key) for key in WIDTH_KEYS))
             heights = tuple(height_px(props.get(key), parent.definite, cq) for key in HEIGHT_KEYS)
             ratio = props.get("aspect-ratio") or None
-            if props.get("height-content"):
+            if props.get("height") == CONTENT_HEIGHT:
                 ratio = None   # 段6ct: 高さが内容（min-content / max-content）なら、比率で高さを決めない。
             ratio_frame = None
             if ratio and not table_role and not is_table_disp and tag not in TABLE_TAGS and tag not in ("html", "body"):
@@ -6855,6 +6850,13 @@ class Document(PageParser):
             box = Box(frame.edges, width, unit, scale)
             return box.inset[0] + box.inset[2]
 
+        def vertical_margin(frame):
+            # border-box の flex-basis は外寸（枠線・padding を含む）。上下の margin は含まれないので別に足す。
+            if frame is None:
+                return 0
+            box = Box(frame.edges, width, unit, scale)
+            return box.margin[0] + box.margin[2]
+
         row_gap = max(0, pixels(spec.row_gap, width, scale))
         column_gap = max(0, pixels(spec.column_gap, width, scale))
         if isinstance(spec.row_gap, tuple) and spec.row_gap[1] and not isinstance(spec.row_gap, Relative):
@@ -6873,7 +6875,7 @@ class Document(PageParser):
                 neutral = neutral._replace(ratio=None)
             blocks = [self.rebase_entry(e, index + 1, neutral, frame is not None) for e in group]
             items.append(dict(frame=frame, neutral=neutral, blocks=blocks, info=info,
-                              sides=horizontal(frame), vsides=vertical(frame)))
+                              sides=horizontal(frame), vsides=vertical(frame), vmargin=vertical_margin(frame)))
         rest = []
         for frame, group, _ in groups[MAX_FLEX_ITEMS:]:
             neutral = (frame._replace(widths=(None, None, None), float=None, clear=None, item=None)
@@ -6989,7 +6991,7 @@ class Document(PageParser):
                 basis = item["info"].basis
                 frame = item["frame"]
                 if basis is not None:
-                    h = max(h, pixels(basis, fixed_height, scale) + (0 if (frame is not None and frame.ratio and frame.ratio[1]) or item["info"].border_box else item["vsides"]))
+                    h = max(h, pixels(basis, fixed_height, scale) + (item["vmargin"] if (frame is not None and frame.ratio and frame.ratio[1]) or item["info"].border_box else item["vsides"]))
                 return first, bottom, h
 
             # 1 回目: 仮置きで高さを測り、列に振り分ける（置いた行・件数・予算は取り消す）。
@@ -7107,7 +7109,7 @@ class Document(PageParser):
                     h = bottom - iy
                     basis = item["info"].basis
                     if basis is not None:
-                        h = max(h, pixels(basis, fixed_height or 0, scale) + (0 if (frame is not None and frame.ratio and frame.ratio[1]) or item["info"].border_box else item["vsides"]))
+                        h = max(h, pixels(basis, fixed_height or 0, scale) + (item["vmargin"] if (frame is not None and frame.ratio and frame.ratio[1]) or item["info"].border_box else item["vsides"]))
                     placed.append([first, len(out), h, bottom - iy, ix, iw, iy])
                     iy = bottom + row_gap
                 natural_total = sum(p[3] for p in placed) + row_gap * max(0, len(placed) - 1)
