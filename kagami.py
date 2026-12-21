@@ -1754,6 +1754,13 @@ def cq_tracks_valid(text, parse):
     return any(parse(resolve_cq_tracks(text, size)) is not None for size in CQ_PROBES)
 
 
+def deferred_tracks(text, parse):
+    # 段6cz: 省略形も長手ごとに保持し、後続の宣言で片方だけ上書きできるようにする。
+    if has_cq_unit(text):
+        return CqTracks(text) if cq_tracks_valid(text, parse) else None
+    return parse(text)
+
+
 def grid_track(word):
     if word == "auto":
         return ("auto",)
@@ -2199,7 +2206,7 @@ def _template_rows_with_areas(text):
             end += 1
         if not last_string:
             return None            # 高さは文字列のすぐ後ろにだけ置ける
-        track = _grid_track_item(text[pos:end].lower())
+        track = deferred_tracks(text[pos:end].lower(), _grid_track_item)
         if track is None:
             return None
         tracks[-1] = track
@@ -2228,7 +2235,7 @@ def grid_template(value):
     rows_text = parts[0].strip()
     columns = ()
     if len(parts) == 2:
-        columns = grid_tracks(parts[1].strip()) if parts[1].strip() else None
+        columns = deferred_tracks(parts[1].strip(), grid_tracks) if parts[1].strip() else None
         if columns is None or isinstance(columns, Subgrid):
             return {}
     if "\"" in rows_text or "'" in rows_text:
@@ -2239,7 +2246,7 @@ def grid_template(value):
     else:
         if len(parts) != 2:
             return {}
-        rows, areas = grid_tracks(rows_text), ()
+        rows, areas = deferred_tracks(rows_text, grid_tracks), ()
         if rows is None or isinstance(rows, Subgrid):
             return {}
     return {"grid-template-columns": columns, "grid-template-rows": rows, "grid-template-areas": areas}
@@ -2329,7 +2336,7 @@ def grid_shorthand(value):
             dense, rest = True, rest[match.end():].strip()
         auto = ()
         if rest:
-            auto = grid_auto_tracks(rest.lower())
+            auto = deferred_tracks(rest.lower(), grid_auto_tracks)
             if auto is None:
                 return None
         return dense, auto
@@ -2337,14 +2344,14 @@ def grid_shorthand(value):
     if AUTO_FLOW_WORD.match(left):
         if AUTO_FLOW_WORD.match(right):
             return {}
-        columns = grid_tracks(right)
+        columns = deferred_tracks(right, grid_tracks)
         parsed = flow(left)
         if columns is None or isinstance(columns, Subgrid) or parsed is None:
             return {}
         return {"grid-template-columns": columns, "grid-template-rows": (), "grid-template-areas": (),
                 "grid-auto-flow": ("row", parsed[0]), "grid-auto-rows": parsed[1], "grid-auto-columns": ()}
     if AUTO_FLOW_WORD.match(right):
-        rows = grid_tracks(left)
+        rows = deferred_tracks(left, grid_tracks)
         parsed = flow(right)
         if rows is None or isinstance(rows, Subgrid) or parsed is None:
             return {}
@@ -2694,15 +2701,10 @@ def parse_value(name, value):
     if name == "grid-area":
         return grid_area(value)
     if name in ("grid-template-columns", "grid-template-rows"):
-        if has_cq_unit(value):
-            # 段6cy: cq 単位はコンテナの寸法が分かる枠の組み立てで解決する。ここでは cq を 0px にして書き方だけ確かめる。
-            return {name: CqTracks(value)} if cq_tracks_valid(value, grid_tracks) else {}
-        tracks = grid_tracks(value)
+        tracks = deferred_tracks(value, grid_tracks)
         return {name: tracks} if tracks is not None else {}
     if name in ("grid-auto-columns", "grid-auto-rows"):
-        if has_cq_unit(value):
-            return {name: CqTracks(value.lower())} if cq_tracks_valid(value.lower(), grid_auto_tracks) else {}
-        tracks = grid_auto_tracks(value.lower())
+        tracks = deferred_tracks(value.lower(), grid_auto_tracks)
         return {name: tracks} if tracks is not None else {}
     if name in ("grid-column-start", "grid-column-end", "grid-row-start", "grid-row-end"):
         edge = grid_line_edge(value)
@@ -4865,6 +4867,14 @@ class Stylesheet:
                             text = resolve_cq_tracks(spec, cq)
                             parsed = grid_auto_tracks(text) if auto else grid_tracks(text)
                             return () if parsed is None else parsed
+                        # 領域つきの行は高さだけが解決対象。領域文字列と行名はそのまま保つ。
+                        if key == "grid-template-rows" and isinstance(spec, tuple) and any(
+                                isinstance(t, CqTracks) for t in spec):
+                            tracks = [_grid_track_item(resolve_cq_tracks(t, cq)) if isinstance(t, CqTracks) else t
+                                      for t in spec]
+                            if None in tracks:
+                                return ()
+                            return TrackList(tracks, spec.names) if isinstance(spec, TrackList) else tuple(tracks)
                         return spec
 
                     flex = GridBox(grid_spec("grid-template-columns"), grid_spec("grid-template-rows"),
