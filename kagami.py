@@ -6952,7 +6952,7 @@ class Document(PageParser):
             for item, size in zip(items, sizes):
                 mark, counted, saved = len(out), number, list(budget) if budget is not None else None
                 state = (dict(self.anchors), list(self.anchor_order), list(self.headings), self.fixed_count,
-                         self.custom_heights, self.box_count, dict(self.subgrids))
+                         self.custom_heights, self.box_count, dict(self.subgrids), set(self.marked))
                 _, _, h = column_height(item, x, size, y)
                 del out[mark:]
                 number = counted
@@ -6960,7 +6960,7 @@ class Document(PageParser):
                     budget[:] = saved
                 # place が書き換える見出し・アンカー・個数も仮置きの前へ戻す。
                 self.anchors, self.anchor_order, self.headings = state[0], state[1], state[2]
-                self.fixed_count, self.custom_heights, self.box_count, self.subgrids = state[3:]
+                self.fixed_count, self.custom_heights, self.box_count, self.subgrids, self.marked = state[3:]
                 if current and used + h > fixed_height:
                     columns.append(current)
                     current, used = [], 0

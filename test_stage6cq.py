@@ -110,6 +110,17 @@ class ProbeSideEffectTests(unittest.TestCase):
         self.assertEqual(anchors["tgt"], 30)
 
 
+    def test_details_marker_survives_the_probe(self):
+        # 仮置きで self.marked を消費せず、details の ▶ の印が nowrap と同じく出る。
+        html = ('<div style="display:flex;flex-direction:column;{}height:100px;width:300px;align-items:flex-start">'
+                '<div style="width:200px"><details><summary>sum</summary>body</details></div></div><p>x</p>')
+        wrap = layout(html.format("flex-wrap:wrap;").encode(), 320)
+        nowrap = layout(html.format("").encode(), 320)
+        marks = lambda rows: [r.get("decoration") for r in rows if r.get("tag") == "summary"]
+        self.assertEqual(marks(wrap), marks(nowrap))
+        self.assertIn("▶", marks(wrap))
+
+
 class MinmaxFitContentTests(unittest.TestCase):
     def cols(self, style):
         html = (f'<div style="display:grid;{style}"><div style="border:2px solid">{LONG}</div>'
