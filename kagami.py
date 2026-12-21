@@ -1048,6 +1048,17 @@ def box_edges(props, color, parent, opacity, cq=None, block_auto=False, keep_hid
     return None
 
 
+def ratio_height(ratio, box, inner_w):
+    # 段6ck: 配置で決まった内容の幅 inner_w（配置単位）から、aspect-ratio による内容の高さを求める。
+    # ratio は (比率, 外寸に掛けるか)。外寸（border-box）では枠の寸法に掛けて、上下の枠・余白を引く。
+    value, outer = ratio
+    if outer:
+        horizontal = box.inset[1] + box.inset[3] - box.margin[1] - box.margin[3]
+        vertical = box.inset[0] + box.inset[2] - box.margin[0] - box.margin[2]
+        return max(0, round((inner_w + horizontal) / value - vertical))
+    return max(0, round(inner_w / value))
+
+
 def border_box_width(spec, edges):
     # 段6by: box-sizing: border-box の width / min-width / max-width は padding・border を含む外寸。
     # 枠の作成時に内容寸法へ換算し、以降の配置（ブロック・inline-block・表・flex / grid の子など）は
@@ -2572,16 +2583,17 @@ def parse_value(name, value):
                     (x in vertical) != (y in vertical) or "center" in (x, y)) and not (
                     x in horizontal and y in horizontal) and not (x in vertical and y in vertical))
         elif len(words) in (3, 4):
-            groups, i = [], 0
-            while i < len(words):
-                if words[i] not in horizontal + vertical:
+            def axis(group, names):
+                # center、または 名前 + 長さ（任意）。
+                if group == ["center"]:
+                    return True
+                return 1 <= len(group) <= 2 and group[0] in names and (len(group) == 1 or offset(group[1]))
+
+            for cut in (1, 2, 3):
+                first, second = words[:cut], words[cut:]
+                if (axis(first, horizontal) and axis(second, vertical)) or (axis(first, vertical) and axis(second, horizontal)):
+                    ok = True
                     break
-                has = i + 1 < len(words) and words[i + 1] not in keywords
-                groups.append((words[i], words[i + 1] if has else None))
-                i += 2 if has else 1
-            ok = (i == len(words) and len(groups) == 2 and (groups[0][0] in horizontal) != (groups[1][0] in horizontal)
-                  and all(g[1] is None or offset(g[1]) for g in groups)
-                  and sum(g[1] is not None for g in groups) == len(words) - 2)
         if ok:
             result[name] = " ".join(words)
         return result
@@ -4558,9 +4570,9 @@ class Stylesheet:
                     if heights[1] is not None:
                         size = max(size, heights[1])
                     limits = ((min(1638400, size * ratio), False),) + limits[1:]
-                elif heights[0] is None and (wide is None or (isinstance(wide, tuple) and wide[1]) or not fixed_limits) and (
-                        tag in BLOCKS or is_grid_child) and not is_inline_box:
-                    # 幅が auto・% のブロックは、配置で決まる幅から閉じるときに高さを求める（Frame.ratio）。
+                elif heights[0] is None:
+                    # 上の経路に入らなかった（幅が auto・%・calc・cq、または min/max が px でない）高さ auto の箱は、
+                    # 配置で決まった幅から閉じるときに高さを求める（Frame.ratio）。
                     ratio_frame = (ratio, bsizing == "border-box")
             if bsizing == "border-box":
                 # 段6by: 指定寸法は padding・border を含む外寸として、内容寸法へ換算して枠に持つ。
@@ -5709,7 +5721,7 @@ class Document(PageParser):
         if ig_done is not None:
             _, ig_frame, ig_index, ig_blocks, _, ig_style, ig_ids, ig_valign, ig_is_table = ig_done
             sized_box = (isinstance(ig_frame.flex, BlockBox) and ig_frame.edges is not EMPTY_EDGES
-                         or any(v is not None for v in ig_frame.widths[:1] + ig_frame.heights[:1]))
+                         or any(v is not None for v in ig_frame.widths[:1] + ig_frame.heights[:1]) or ig_frame.ratio)
             if (ig_blocks or (isinstance(ig_frame.flex, BlockBox) and sized_box)) and ig_style.displayed:
                 if ig_ids:
                     self.pending_ids.extend((len(self.stack), i) for i in ig_ids)
@@ -6236,15 +6248,7 @@ class Document(PageParser):
                 height = natural if preferred is None else round(preferred * scale)
                 if preferred is None and frame.ratio:
                     # 段6ck: 配置で決まった幅から比率で高さを求める。内容が高ければ内容の高さ（最小の高さとして働く）。
-                    ratio, outer = frame.ratio
-                    inner_w = box.width - box.inset[1] - box.inset[3]
-                    if outer:
-                        horizontal = box.inset[1] + box.inset[3] - box.margin[1] - box.margin[3]
-                        vertical = box.inset[0] + box.inset[2] - box.margin[0] - box.margin[2]
-                        derived = (inner_w + horizontal) / ratio - vertical
-                    else:
-                        derived = inner_w / ratio
-                    height = max(height, round(max(0, derived)))
+                    height = max(height, ratio_height(frame.ratio, box, box.width - box.inset[1] - box.inset[3]))
                 if high is not None:
                     height = min(height, round(high * scale))
                 height = max(height, round((low or 0) * scale))
@@ -8111,6 +8115,8 @@ class Document(PageParser):
         if definite is not None:
             content_h = max(0, round(definite * scale))
         else:
+            if frame.ratio:
+                content_h = max(content_h, ratio_height(frame.ratio, box, inner_w))
             if low_h is not None:
                 content_h = max(content_h, round(low_h * scale))
             if high_h is not None:

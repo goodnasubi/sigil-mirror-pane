@@ -50,11 +50,12 @@ class ParseTests(unittest.TestCase):
     def test_object_position_grammar(self):
         for text in ("left", "top left", "center center", "10px 20px", "10px top", "center 10px", "left 10px top 20%",
                      "top 10px left", "right 5% bottom 3px", "left top 10px", "left 10px top", "-10px 5%",
-                     "left -10px top 5px"):
+                     "left -10px top 5px", "left 10px center", "center top 10px", "center left 10px"):
             self.assertTrue(parse_value("object-position", text), text)
             self.assertTrue(supports_matches(f"(object-position:{text})"), text)
         for text in ("left left", "top bottom", "left right", "center center center", "10px 20px 30px 40px",
-                     "left 10px right 20px", "top 10px", "left 10px 20px", "left 10px top 20px extra"):
+                     "left 10px right 20px", "top 10px", "left 10px 20px", "left 10px top 20px extra",
+                     "center 10px center", "left left 10px"):
             self.assertEqual(parse_value("object-position", text), {}, text)
             self.assertFalse(supports_matches(f"(object-position:{text})"), text)
 
@@ -100,6 +101,16 @@ class RatioTests(unittest.TestCase):
             html = box(style + ";aspect-ratio:2")
             self.assertEqual(outer(html), expect, style)
             self.assertEqual(at(html, "x"), (0, expect[3]), style)
+
+    def test_calc_and_cq_widths_and_inline_block_with_percent_limits(self):
+        for style in ("width:calc(50% + 0px)", "width:50cqw"):
+            html = box(style + ";aspect-ratio:2")
+            self.assertEqual(outer(html), [0, 0, 164, 84], style)
+            self.assertEqual(at(html, "x"), (0, 84), style)
+        for style in ("width:200px;max-width:25%", "width:calc(25% + 0px)", "width:80px"):
+            html = f'<span style="display:inline-block;{style};aspect-ratio:2;{B}">a</span>b'
+            self.assertEqual(outer(html), [0, 0, 84, 44], style)
+            self.assertEqual(at(html, "b"), (84, 0), style)
 
     def test_content_taller_than_the_ratio_grows_the_box(self):
         html = box("width:160px;aspect-ratio:8", "a<br>b<br>c")
