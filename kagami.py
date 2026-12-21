@@ -232,6 +232,8 @@ class Table:
         # 段6bx: 列ごとの min-width / max-width（列要素）と、表自身の width / height 系。
         # 表自身の寸法は作成時に写す（flex / grid の子では配置時に枠の幅が中和されるため）。
         self.col_limits = []
+        # 段6bz: 列ごとの背景・罫線（paint_spec）。
+        self.col_paint = []
         self.own_widths = (None, None, None)
         self.own_heights = (None, None, None)
 
@@ -256,6 +258,9 @@ class Cell:
         # 段6bx: セルの min-width / max-width。
         self.min_width = None
         self.max_width = None
+        # 段6bz: セル自身の背景と、罫線のある辺。
+        self.own_bg = None
+        self.own_sides = frozenset()
         self.hide_empty = False
         self.fixed_height = False
         # 段6bw: height 属性（px）。CSS の height があれば CSS を優先して使わない。
@@ -280,11 +285,28 @@ def legacy_width(text):
     return min(16384.0, float(match[1])), bool(match[2])
 
 
+def paint_spec(background, edges):
+    # 段6bz: 列要素の背景と罫線（辺の番号 0 上・1 右・2 下・3 左、幅、種類、色）。どちらもなければ None。
+    lines = tuple((side, e.width, e.style, e.color) for side, e in enumerate(edges or ())
+                  if e.width and e.style != "none" and e.color != "transparent")
+    return (background, lines) if background or lines else None
+
+
+def own_sides(style):
+    # 段6bz: セル自身に罫線がある辺（列の罫線はその辺には及ぼさない）。
+    frame = own_frame(style)
+    if frame is None or frame.edges is EMPTY_EDGES:
+        return frozenset()
+    return frozenset(side for side, e in enumerate(frame.edges) if e.width and e.style != "none")
+
+
 def add_columns(table, spec, count, collapsed=False, limits=(None, None)):
     # 列要素 1 つ分（span 列）の幅指定を表の列へ追加する。列数は MAX_COLS まで。
+    # 段6bz: limits の 3 つ目は列の背景・罫線（paint_spec）。
     room = MAX_COLS - len(table.cols)
     if room > 0:
         start = len(table.cols)
+        table.col_paint.extend([limits[2] if len(limits) > 2 else None] * min(count, room))
         table.cols.extend([spec] * min(count, room))
         # 段6bx: min-width / max-width も列ごとに並べる。
         table.col_limits.extend([limits] * min(count, room))
@@ -349,6 +371,7 @@ def collapse_columns(table, rows, count):
     view.cols = [spec for column, spec in enumerate(table.cols) if column not in table.collapsed]
     view.col_limits = [limits for column, limits in enumerate(table.col_limits)
                        if column not in table.collapsed]
+    view.col_paint = [paint for column, paint in enumerate(table.col_paint) if column not in table.collapsed]
     return out, len(keep), view
 
 
@@ -637,9 +660,9 @@ def valid_display(value):
 Rule = namedtuple("Rule", "style identifiers")
 Style = namedtuple("Style", "color size background displayed visible reduced script weight italic align decoration leading family boxes inline lang "
                    "indent letter word transform opacity ink paper container definite enlarged flexc valign table_role "
-                   "tlay bcoll bspace cwid cside ecells disp cmin cmax bsizing",
+                   "tlay bcoll bspace cwid cside ecells disp cmin cmax bsizing obg cpaint",
                    defaults=(None, None, 0, 0, "none", 1, "#000000", "#ffffff", 0, None, False, False, None, None,
-                             None, None, None, None, None, None, None, None, None, "content-box"))
+                             None, None, None, None, None, None, None, None, None, "content-box", None, None))
 DEFAULT_STYLE = Style("#000000", None, None, True, True, False, 0, None, None, "left", None, None, None, (), None)
 
 
@@ -4121,6 +4144,10 @@ class Stylesheet:
         if edges and not visible:
             # 子が visible に戻っても、親の枠は幅だけを残す。
             edges = tuple(edge._replace(color="transparent") for edge in edges)
+        # 段6bz: 列要素・列グループ自身の背景と罫線（親から引き継がない）。
+        cpaint = None
+        if table_role in ("col", "colgroup") or tag == "colgroup":
+            cpaint = paint_spec(background, box_edges(props, color, parent, opacity, cq) if visible else None)
         indent, container = parent.indent, parent.container
         definite = parent.definite
         flexc = False
@@ -4283,7 +4310,7 @@ class Stylesheet:
                      props.get("empty-cells", parent.ecells), disp_val,
                      props.get("min-width")._replace(cq=cq) if isinstance(props.get("min-width"), Relative) else props.get("min-width"),
                      props.get("max-width")._replace(cq=cq) if isinstance(props.get("max-width"), Relative) else props.get("max-width"),
-                     bsizing)
+                     bsizing, background, cpaint)
 
 
 class Disclosure:
@@ -4755,6 +4782,7 @@ class Document(PageParser):
                         drop = ct.base_boxes_len if len(self.stack) - 1 == ct.parent_depth else 0
                         trimmed = style._replace(valign=None, boxes=style.boxes[drop:],
                                                  container=max(0, style.container - drop))
+                        cell.own_bg, cell.own_sides = style.obg, own_sides(trimmed)
                         cell.fixed_height = fixed_height(trimmed.boxes)
                         cell.attr_height = frame_height(trimmed.boxes) or None
                         self.stack[-1] = (tag, trimmed, pre)
@@ -4773,7 +4801,8 @@ class Document(PageParser):
                         # 列グループの collapse は、子の列が visible でも優先する（HTML の <col> と同じ）。
                         collapsed = (grouped and self.colgroups[-1][4]) or (
                             style.visible is COLLAPSE and parent.visible is not COLLAPSE)
-                        add_columns(table, style.cwid, 1, collapsed, (style.cmin, style.cmax))
+                        add_columns(table, style.cwid, 1, collapsed, (style.cmin, style.cmax, style.cpaint or (
+                            self.colgroups[-1][5][2] if grouped else None)))
                         self.css_parts.append((len(self.stack) - 1, "col", ct, False))
                     elif role == "colgroup":
                         # 内容は表示しない。子の table-column だけは列の指定として拾う（下の role の判定）。
@@ -4782,7 +4811,7 @@ class Document(PageParser):
                         style = trimmed
                         self.colgroups.append([table, 1, style.cwid, False,
                                                style.visible is COLLAPSE and parent.visible is not COLLAPSE,
-                                               (style.cmin, style.cmax)])
+                                               (style.cmin, style.cmax, style.cpaint)])
                         self.css_parts.append((len(self.stack) - 1, "colgroup", ct, False))
                     elif role == "caption":
                         table.current_row = None
@@ -4895,7 +4924,7 @@ class Document(PageParser):
                 parent_visible = self.stack[-2][1].visible if len(self.stack) > 1 else True
                 self.colgroups.append([self.tables[-1], colspan(attributes.get("span")), spec, False,
                                        style.visible is COLLAPSE and parent_visible is not COLLAPSE,
-                                       (style.cmin, style.cmax)])
+                                       (style.cmin, style.cmax, style.cpaint)])
             elif tag == "caption":
                 self.enter_container(self.tables[-1].caption)
                 self.tables[-1].caption_bottom = style.cside == "bottom"
@@ -4916,6 +4945,7 @@ class Document(PageParser):
                 cell.width = style.cwid if style.cwid is not None else legacy_width(values.get("width"))
                 cell.min_width, cell.max_width = style.cmin, style.cmax
                 cell.hide_empty = style.ecells == "hide"
+                cell.own_bg, cell.own_sides = style.obg, own_sides(style)
                 cell.fixed_height = fixed_height(style.boxes)
                 # 段6bw: 最低限の高さ。CSS の height（空のセルでも行を伸ばす）があればそれを使い、なければ height 属性（td・th と、その行の tr）。
                 wanted = frame_height(style.boxes)
@@ -5035,7 +5065,15 @@ class Document(PageParser):
         grouped = bool(self.colgroups and self.colgroups[-1][0] is self.tables[-1])
         collapsed = (grouped and self.colgroups[-1][4]) or (
             props.get("visibility") is COLLAPSE and self.stack[-1][1].visible is not COLLAPSE)
-        add_columns(self.tables[-1], spec, count, collapsed, (props.get("min-width"), props.get("max-width")))
+        parent_style = self.stack[-1][1]
+        background = props.get("background-color") if props.get("visibility", parent_style.visible) else None
+        if background:
+            background = composite(background, parent_style.paper, parent_style.background, 1)
+        paint = paint_spec(background, box_edges(props, parent_style.color, parent_style, 1)
+                           if props.get("visibility", parent_style.visible) else None)
+        if paint is None and grouped:
+            paint = self.colgroups[-1][5][2]
+        add_columns(self.tables[-1], spec, count, collapsed, (props.get("min-width"), props.get("max-width"), paint))
 
     def ensure_css_table(self, parent, stack_depth):
         cur_depth = len(self.containers)
@@ -7985,6 +8023,7 @@ class Document(PageParser):
     def place_table(self, table, x, width, y, out, bold):
         # 段6bu: caption-side: bottom のキャプションは行の後ろに置く。
         start = y
+        first_run = len(out)
         caption_start = None
         if table.caption_bottom and table.caption:
             y, info = self.place_table_rows(table, x, width, y, out, bold, False)
@@ -7993,7 +8032,7 @@ class Document(PageParser):
         else:
             y, info = self.place_table_rows(table, x, width, y, out, bold, True)
         if info is not None and info[0]:
-            row_tops, row_ys, row_bottoms, spanned = info
+            row_tops, row_ys, row_bottoms, spanned, paints = info
             scale = self.zoom // 100
             height, low, high = table.own_heights
             # 段6bx: height がなければ min-height を目標にし、max-height で抑え、min-height を優先する。
@@ -8025,7 +8064,35 @@ class Document(PageParser):
                 dy = max(0, (area - content) // 2 if cell.valign == "middle" else area - content)
                 if dy:
                     self.move_rows(out, first, 0, dy, stop=last)
+            self.paint_columns(table, out, first_run, start, x, size_scale=scale, rows=(row_ys, row_bottoms),
+                               paints=paints, share=share, extra=extra)
         return y
+
+    def paint_columns(self, table, out, at, y, x, size_scale, rows, paints, share, extra):
+        # 段6bz: 列要素の背景・罫線を、列と行が重なるセルの範囲へ描く。セル自身の背景はセルの指定を優先し（列の背景は載せない）、
+        # セル自身に罫線のある辺には列の罫線を足さない。非表示・詰めた列・行・セル、empty-cells: hide の空セルには載せない
+        # （これらは paints に入らない）。罫線は左右を各セルに、上を最初の行、下を最後の行に描く。
+        row_ys, row_bottoms = rows
+        last = len(row_ys) - 1
+        fills, borders = [], []
+        for index, cell, left, right, (background, lines) in paints:
+            end = min(last, index + cell.rowspan - 1)
+            top = row_ys[index] + (share * index if extra > 0 else 0)
+            bottom = row_bottoms[end] + ((extra if end == last else share * (end + 1)) if extra > 0 else 0)
+            if background and not cell.own_bg:
+                fills.append((left, top, right, bottom, background))
+            kept = [(side, w * size_scale, st, col) for side, w, st, col in lines
+                    if side not in cell.own_sides and (side in (1, 3) or (side == 0 and index == 0)
+                                                       or (side == 2 and end == last))]
+            if kept:
+                borders.append((left, top, right, bottom, kept))
+        if fills or borders:
+            carrier = dict(tag="td", text="", x=x, y=y, size=16 * self.zoom // 100, color=table.style.color)
+            if fills:
+                carrier["fills"] = fills
+            if borders:
+                carrier["borders"] = borders
+            out.insert(at, carrier)
 
     def blocks_empty(self, blocks):
         # 段6bu: empty-cells: hide の「内容のないセル」。空白だけ・子要素だけで文字のないものは空。
@@ -8057,10 +8124,18 @@ class Document(PageParser):
             rows, count, view = collapse_columns(table, *grid)
             grid = (rows, count, view) if count <= limit else None
         if grid is None:
+            # 段6bz: 縦並びに切り替えたセルも、1 つずつを行として数え、表の height / min-height の配分に使う。
+            # rowspan を跨ぐセルの vertical-align は、縦並びでは跨ぐ先の行が重ならないよう揃えない（未対応）。
+            tops, ys, bottoms = [], [], []
             for _, _, cells in ordered:
                 for cell in cells:
+                    begin, before = len(out), y
                     y = self.place(cell.blocks, x, width, y, out, bold or cell.header)
-            return y, None
+                    if y > before:
+                        tops.append(begin)
+                        ys.append(before)
+                        bottoms.append(y)
+            return y, ((tops, ys, bottoms, [], []) if tops else None)
         if table.collapsed:
             rows, count, table = grid
         else:
@@ -8114,6 +8189,8 @@ class Document(PageParser):
         row_ys = []
         row_bottoms = []
         spanned = []
+        paints = []
+        placed = []
         for index, cells in enumerate(rows):
             bottom = y
             first_run = len(out)
@@ -8155,6 +8232,13 @@ class Document(PageParser):
                     if texts:
                         content = min(content, max(r["y"] + r.get("dy", 0) + r["size"] * 5 // 4 for r in texts) - y)
                 cell_info.append((cell, start, len(out), content))
+                if cell.visible and not (cell.hide_empty and not table.collapse and self.blocks_empty(cell.blocks)):
+                    for c in range(column, column + span):
+                        paint = table.col_paint[c] if c < len(table.col_paint) else None
+                        if paint:
+                            paints.append((index, cell, x + starts[c] * size, x + (starts[c] + natural[c]) * size, paint))
+                    placed.append((index, cell, column, span,
+                                   self.cell_border(out, start, x + left * size, x + right * size)))
             # 段6br: 表セル（td/th）の vertical-align（top / middle / bottom / baseline）。
             if any(c.valign is not None for c, _, _, _ in cell_info):
                 has_baseline = any(c.valign is not None and c.valign not in ("top", "middle", "bottom")
@@ -8224,7 +8308,56 @@ class Document(PageParser):
                                     size=size, color=color))
             y = bottom + row_gap
         y = y - row_gap if rows else y
-        return y, (row_tops, row_ys, row_bottoms, spanned)
+        if table.collapse:
+            self.merge_borders(table, placed, rows)
+        return y, (row_tops, row_ys, row_bottoms, spanned, paints)
+
+    @staticmethod
+    def cell_border(out, start, left, right):
+        # 段6bz: 置いた直後のセルの罫線（セルの枠は先頭の行に載る）。位置がセルの幅と合わなければ None。
+        if start >= len(out):
+            return None
+        entries = out[start].get("borders")
+        if entries and entries[-1][0] == left and entries[-1][2] == right:
+            return out[start], len(entries) - 1
+        return None
+
+    def merge_borders(self, table, placed, rows):
+        # 段6bz: border-collapse: collapse の同種（幅・種類・色が同じ）の罫線の統合。
+        # 左のセルの右罫線と右のセルの左罫線、上のセルの下罫線と下のセルの上罫線、表自身の罫線と外縁のセルの罫線が
+        # 重なるときは、後ろ側（右・下・外縁のセルの辺）を省いて 1 本にする。異種・異太さ・異色は両方残す。
+        def lines(ref):
+            run, at = ref
+            return {side: (side, w, st, col) for side, w, st, col in run["borders"][at][4]}
+
+        def drop(ref, side):
+            run, at = ref
+            left, top, right, bottom, kept = run["borders"][at]
+            run["borders"][at] = (left, top, right, bottom, [ln for ln in kept if ln[0] != side])
+
+        frame = own_frame(table.style)
+        outer = {side: (side, e.width, e.style, e.color) for side, e in enumerate(frame.edges)
+                 if e.width and e.style != "none"} if frame is not None else {}
+        cells = {}
+        for index, cell, column, span, ref in placed:
+            if ref is not None:
+                cells[(index, column)] = (cell, span, ref)
+        last_row = len(rows) - 1
+        count = max((column + span for _, _, column, span, _ in placed), default=0)
+        for (index, column), (cell, span, ref) in cells.items():
+            own = lines(ref)
+            left = next((v for (r, c), v in cells.items() if r == index and c + v[1] == column), None)
+            if 3 in own and left is not None and 1 in lines(left[2]) and lines(left[2])[1][1:] == own[3][1:]:
+                drop(ref, 3)
+            above = cells.get((index - 1, column))
+            if 0 in own and above is not None and above[1] == span and above[0].rowspan == 1 \
+                    and 2 in lines(above[2]) and lines(above[2])[2][1:] == own[0][1:]:
+                drop(ref, 0)
+            if cell.rowspan == 1:
+                for side, edge in ((0, index == 0), (2, index == last_row), (3, column == 0),
+                                   (1, column + span == count)):
+                    if edge and side in own and side in outer and outer[side][1:] == own[side][1:]:
+                        drop(ref, side)
 
     def table_gaps(self, table):
         # 段6bt: border-spacing（separate のときだけ）。横は列の間隔（字数。最小 1）、縦は行の間の高さ。
@@ -8312,6 +8445,13 @@ class Document(PageParser):
             if not moved:
                 break
             diff -= moved
+        if diff > 0:
+            # 段6bz: 全ての列が max-width に達して余りが残るときは、max-width を超えても表の幅へ満たす
+            # （表の幅が決まる配置では、表の幅が列の上限より優先）。余りは左の列から 1 字ずつ多く配る。
+            share, extra = divmod(diff, len(natural))
+            for column in range(len(natural)):
+                natural[column] += share + (column < extra)
+            diff = 0
         while diff < 0:
             cand = [c for c in range(len(natural)) if natural[c] > max(1, mins[c] or 1)]
             if not cand:
