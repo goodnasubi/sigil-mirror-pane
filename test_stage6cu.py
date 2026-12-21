@@ -58,14 +58,6 @@ class WidthKeywordTests(unittest.TestCase):
         self.assertEqual(outer(block("width:fit-content;aspect-ratio:2;height:60px")), [0, 0, 244, 64])
         self.assertEqual(outer(block("aspect-ratio:2;height:60px"))[2], 124)
 
-    def test_min_and_max_width_keywords_are_still_ignored(self):
-        # 未対応（現行維持）: min-width / max-width の内在寸法キーワードは宣言を無視する（%・長さの規則はそのまま）。
-        plain = outer(block(""))
-        for style in ("min-width:min-content", "min-width:max-content", "max-width:min-content", "max-width:max-content"):
-            with self.subTest(style=style):
-                self.assertEqual(outer(block(style)), plain)
-        self.assertEqual(outer(block("width:300px;max-width:max-content"))[2], 304)
-
     def test_a_plain_block_without_border_padding_or_margin_shrinks(self):
         # 枠線・padding・margin・背景の無い外側の要素でも、キーワードの印は枠に残る（内側の枠線付きブロックの右端で測る）。
         wrap = '<div style="width:{}{}"><div style="border:1px solid">{}</div></div><p>x</p>'
@@ -210,7 +202,7 @@ class SupportsTests(unittest.TestCase):
         for cond, expected in [("(width: min-content)", True), ("(width: max-content)", True),
                                ("(width: fit-content)", True), ("(max-height: min-content)", True),
                                ("(width: content)", False), ("(width: bogus)", False),
-                               ("(min-width: min-content)", False), ("(max-width: max-content)", False)]:
+                               ("(min-width: bogus)", False), ("(max-width: bogus)", False)]:   # 段6cv: min-/max-width の内在寸法キーワードは真へ（test_stage6cv.py）
             with self.subTest(cond=cond):
                 self.assertIs(supports_matches(cond), expected)
 

@@ -3392,3 +3392,36 @@ CSS 2.1 の優先（セル > 行 > 行グループ > 列 > 列グループ > 表
 ### 実ページの確認（段6cu）
 
 この環境では実ページの取得をしていないため、固定の試験ページ（`test_stage6cu.py`）で確認しました。
+
+## 段6cv　aspect-ratio・内在寸法残り補完8
+
+### 対応範囲
+
+- `min-width` / `max-width` の `min-content` / `max-content` / `fit-content`（ブロック）: `max-width` は幅の上限、`min-width` は下限として内容の幅（`min-content` は最長の語、`max-content` は折り返さない最長行、`fit-content` は min(max-content, max(min-content, 利用できる幅））を使う。`min-width` が `max-width` に勝つ。代表例: `max-width:max-content` のブロックは内容の幅より広がらず、`width:20px; min-width:min-content` は最長の語の幅になる。幅が auto のブロックに `min-width` だけを書いても、利用できる幅を満たす（CSS と同じ）。内容幅が利用できる幅を超えるときは、従来どおり利用できる幅が上限。値そのものにキーワードの印を持たせるため、`var()`・後から書いた長さ・`none`・`0` の勝つ宣言に追随する。`display:flow-root` / ブロックの `flex` / `grid` コンテナも同じ。
+- `fit-content(<長さ>)`（`width`・`min-width`・`max-width`、ブロック）: min(max-content, max(min-content, 長さ)) の幅。長さは `px`・`em`・`rem`・`%`（利用できる幅が基準）の非負の値。`auto`・`fr`・単位なしの数・負の値・`calc()`・引数なし・複数の値は不正で、その宣言だけを無視する。長さは content-box の幅として扱う（`box-sizing: border-box` の換算はしない）。
+
+### 現行維持（試験で固定）
+
+- flex・grid アイテム、`inline-block`、表・表のセル・表の部品、絶対配置（`position:absolute` / `fixed`）のブロックの内在寸法（`width` の3キーワード・`fit-content(<長さ>)`・`min-width` / `max-width`）は、従来どおり auto と同じに扱う（宣言を無視）。アイテム自身の幅と次のアイテムの位置が割れないことを、座標まで試験で固定した。理由: アイテムの幅は flex・grid の配置側（段6ck〜6cu）が決めており、内在寸法を渡すとアイテムの幅の計算と内側の配置が別々になる恐れがあるため。行方向の flex アイテムと `inline-block` の auto は元から内容の幅（max-content）。
+- 段6cu までの未対応のうち、`height:inherit/initial/unset`、`@container style(width: …)` の判定、grid アイテムの `flex-basis` 相当、zoom 時の margin 換算、幅キーワードを使うコンテナの `@container` 寸法測定（auto として測る）は本段でも変えていない。
+
+### `@supports` と `@container style()`
+
+`(min-width: min-content)`・`(min-width: max-content)`・`(min-width: fit-content)`・`(max-width: …)` の同3キーワード・`(width: fit-content(100px))`・`(max-width: fit-content(50%))` は偽から真へ。`(width: fit-content(auto))`・`(width: fit-content(1fr))`・`(width: fit-content())`・`(min-width: content)`・`(min-height: fit-content(10px))` など不正な書き方は偽のまま（不正な宣言だけを無視し、後続の規則は壊さない）。
+
+### 既存試験の期待値の差し替え
+
+- `test_stage6cu.py::test_min_and_max_width_keywords_are_still_ignored` は削除（`test_stage6cv.py` へ移して置き換え）。`SupportsTests.test_supports` の `(min-width: min-content)`・`(max-width: max-content)` の偽を、不正値（`bogus`）の偽に差し替えた。
+
+### 影響するページ・未対応
+
+- 影響するのは、ブロックの `min-width` / `max-width` に内在寸法キーワードを書いたページと、`width` に `fit-content(<長さ>)` を書いたページだけ（従来は宣言を無視していた）。使わないページは変えない。
+- 未対応: 上記「現行維持」の各項目、`calc()` を引数にした `fit-content()`、`box-sizing: border-box` での `fit-content(<長さ>)` の換算、高さの `fit-content(<長さ>)`。
+
+### 上限と信頼境界
+
+上限（`MAX_*` など）と信頼境界は変えていない（画像・動画・サブリソースの取得は始めない）。
+
+### 実ページの確認（段6cv）
+
+この環境では実ページの取得をしていないため、固定の試験ページ（`test_stage6cv.py`）で確認しました。
