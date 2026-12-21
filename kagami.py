@@ -4571,7 +4571,10 @@ class Stylesheet:
                     limits = (limits[0], low_w, high_w)
                 # % や calc の min-width / max-width は配置で幅が決まるまで分からないため、閉じるときの経路へ回す。
                 fixed_limits = all(v is None or plain(v) for v in limits[1:])
-                if heights[0] is None and plain(wide) and fixed_limits:
+                # flex アイテムの flex-basis（auto 以外）があると主軸の大きさは width と別に決まるため、配置後の幅から求める経路へ回す。
+                if heights[0] is None and plain(wide) and fixed_limits and not (
+                        parent.flexc == "flex" and props.get("position") not in ("absolute", "fixed")
+                        and props.get("flex-basis") is not None):
                     size = wide[0]
                     if plain(limits[2]):
                         size = min(size, limits[2][0])
