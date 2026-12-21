@@ -3017,3 +3017,49 @@ CSS 2.1 の優先（セル > 行 > 行グループ > 列 > 列グループ > 表
 ### 実ページの確認（段6ck）
 
 この環境では実ページの取得をしていないため、固定の試験ページ（`test_stage6ck.py`）で確認しました。
+
+## 段6cl　aspect-ratio 残り補完（min-height / max-height の幅への移し・flex / grid アイテム・inline-block の % / calc() 幅）
+
+段6ck の `aspect-ratio` の未対応のうち、構造上可能な範囲を補い、残りは現行の挙動を試験で固定します（`test_stage6cl.py`）。画像・動画・サブリソースは取得しない。
+
+### min-height / max-height の幅への移し（新規対応）
+
+- 幅も高さも `auto` の収縮幅の箱（`inline-block`・`inline-flex`・`inline-grid`。float・絶対配置・flex / grid の子としてブロック化されたものも含む）で、`min-height` / `max-height` を比率で幅の下限・上限へ移す。収縮幅が `min-height × 比率` より狭ければ広げ、`max-height × 比率` より広ければ狭める。広げた幅から高さが比率で決まる（段6ck の閉じるときの経路）。`min-width` / `max-width`（`px`）があればそれとも合わせ、`min` が `max` より優先される（CSS と同じ）。`box-sizing: border-box` では外寸に掛かる。
+- `min-height` が `max-height` より大きいときは min が優先し、幅も高さも min 側に従う（比率が保たれる）。このため `inline-block` の高さの切り詰めの順を、上限で切ってから下限を掛ける順に改めた（比率のない `inline-block` で `min-height` > `max-height` と併記したページだけ高さが変わる。従来は max 優先。ブロックは従来から min 優先）。
+- `min-height` / `max-height` が `%`・`calc()` でも、親の高さが確定していて `px` に解決できれば移しが効く（解決できないとき `min-height` 自体が効かない現行のまま）。
+- ブロックは幅が収縮でなく親いっぱいのため、`min-height` / `max-height` を幅へは移さない（高さは従来どおり、比率で求めた高さに `min-height` / `max-height` が掛かる。試験で固定）。幅または高さが指定されている場合は段6ck の規則のまま。
+- 未対応: 明示した `min-width` / `max-width` が `%`・`calc()` など `px` でないときは移し全体を行わない（現行の挙動を試験で固定。比率が崩れる）。幅が `%` などで決まる箱の幅への移し。
+
+### inline-block の % / calc() 幅
+
+段6ck のレビュー対応で、幅が `%`・`calc()`・`cq` 単位、または `min-width` / `max-width` が `px` でない `inline-block` も、配置で決まった幅から閉じるときに比率の高さを求めるようになっている。本段では空の箱を含めた代表ケースを試験で固定した（実装の変更なし）。
+
+### flex・grid アイテム（現行の確認・固定）
+
+- アイテムの幅（`px`・`calc()`）から高さ、高さから幅は、通常の箱と同じ規則で決まる（行・列の flex、grid のトラック内。試験で固定）。`flex: 1` で伸びたアイテムは、伸びた幅から比率で高さを求める（現行の動作を固定）。
+- 未対応: `align-self: stretch` などで交差軸が引き伸ばされる場合の比率との優先関係、`flex-basis` と比率の相互作用、grid の自動配置での比率による行の高さの再計算。`aspect-ratio` を使わない flex・grid の表示は変えない。
+
+### 置換要素の `auto <比率>`
+
+`img` は行内要素で、取得せず `alt` を文字として表示するだけのため、`aspect-ratio`（`auto <比率>` を含む）・`width` / `height` は効かない（現行維持。試験で固定）。`object-fit` / `object-position` は段6ck のとおり解釈のみ。
+
+### `@supports` と `@container style()`
+
+新しく真になる宣言はない（`aspect-ratio` は段6ck で対応済み）。`@supports` で選ばれた規則が効くこと、不正な比率がその宣言だけを無視することを試験で確認した。
+
+### 既存試験の期待値の差し替え
+
+なし。
+
+### 影響するページ・未対応
+
+- 影響するのは、幅・高さが `auto` の収縮幅の箱（`inline-block`・`inline-flex`・`inline-grid`）に `aspect-ratio` と `min-height` / `max-height` を併用したページ（幅が変わる）と、比率のない `inline-block` に `min-height` > `max-height` を併記したページ（高さが min 優先になる）。使わないページ、`aspect-ratio` を使わない flex・grid、文字の位置（押し下げ・幅の変化を除く）は変えない。
+- 未対応: 上記の各「未対応」。
+
+### 上限と信頼境界
+
+上限（`MAX_*` など）と信頼境界は変えていない（画像・動画・サブリソースの取得は始めない）。
+
+### 実ページの確認（段6cl）
+
+この環境では実ページの取得をしていないため、固定の試験ページ（`test_stage6cl.py`）で確認しました。

@@ -4551,6 +4551,18 @@ class Stylesheet:
                 # box-sizing: border-box では比率は外寸（枠の寸法）に掛かるため、換算前の指定にそのまま掛ける。
                 plain = lambda v: isinstance(v, tuple) and not v[1]
                 wide = limits[0]
+                if heights[0] is None and wide is None and is_inline_box and (heights[1] or heights[2] is not None) and all(
+                        v is None or plain(v) for v in limits[1:]):
+                    # 段6cl: 幅が auto の inline-block（収縮幅）は、min-height / max-height を比率で幅の下限・上限へ移す。
+                    # 幅が収縮幅のまま、下限（最小の高さ × 比率）より狭ければ広げ、上限（最大の高さ × 比率）より広ければ狭める。
+                    low_w = limits[1][0] if limits[1] else None
+                    high_w = limits[2][0] if limits[2] else None
+                    if heights[1]:
+                        low_w = max(low_w or 0, heights[1] * ratio)
+                    if heights[2] is not None:
+                        high_w = heights[2] * ratio if high_w is None else min(high_w, heights[2] * ratio)
+                    limits = (limits[0], (min(1638400, low_w), False) if low_w is not None else None,
+                              (min(1638400, high_w), False) if high_w is not None else None)
                 # % や calc の min-width / max-width は配置で幅が決まるまで分からないため、閉じるときの経路へ回す。
                 fixed_limits = all(v is None or plain(v) for v in limits[1:])
                 if heights[0] is None and plain(wide) and fixed_limits:
@@ -8117,10 +8129,11 @@ class Document(PageParser):
         else:
             if frame.ratio:
                 content_h = max(content_h, ratio_height(frame.ratio, box, inner_w))
-            if low_h is not None:
-                content_h = max(content_h, round(low_h * scale))
+            # 段6cl: 上限で切ってから下限を掛ける（min-height が max-height に優先する。CSS と同じ）。
             if high_h is not None:
                 content_h = min(content_h, round(high_h * scale))
+            if low_h is not None:
+                content_h = max(content_h, round(low_h * scale))
         gh = max(1, box.inset[0] + content_h + box.inset[2])
         has_bg = frame.background is not None
         if (has_bg or box.lines) and not tmp_out:
