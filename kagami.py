@@ -8455,7 +8455,7 @@ class Document(PageParser):
             self.headings.append((tag, "".join(row["text"] for row in rows), rows[0]["y"]))
         return y
 
-    def measure(self, blocks):
+    def measure(self, blocks, nested=False):
         # セルの内容の自然な幅（折り返さない最長行の幅を標準セル単位に切り上げる）。
         best = 0
         for depth, _, figures, _, block in blocks:
@@ -8474,7 +8474,7 @@ class Document(PageParser):
                 spanning = []
                 for cells in rows:
                     for cell, column, span in cells:
-                        need = self.measure(cell.blocks)
+                        need = self.measure(cell.blocks, True)
                         if span == 1:
                             natural[column] = max(natural[column], need)
                         else:
@@ -8490,7 +8490,14 @@ class Document(PageParser):
                 width = sum(natural) + (count - 1) * gap if count else 0
                 if block.caption:
                     # 段6bv: キャプションの幅も収縮幅（自然な幅）に数える。
-                    width = max(width, self.measure(block.caption))
+                    width = max(width, self.measure(block.caption, True))
+                # 段6cg: 入れ子の表の自身の枠（左右の罫線・余白）も収縮幅に数える（数えないと、狭いセルの中で左右の罫線が潰れる）。
+                frame = own_frame(block.style) if nested else None
+                if frame is not None:
+                    unit = 16 * (self.zoom // 100)
+                    sideways = sum(box_px(e.margin, 0) + box_px(e.padding, 0) + e.width
+                                   for e in (frame.edges[1], frame.edges[3])) * (self.zoom // 100)
+                    width += (sideways + unit - 1) // unit
             elif isinstance(block, Disclosure):
                 width = 0 if block.summary else 3
             else:
@@ -8609,7 +8616,7 @@ class Document(PageParser):
                 return (line[1], weight0.get(line[2], 0)) > (mine[0], weight0.get(mine[1], 0))
 
             kept = [(side, w * size_scale, st, col) for side, w, st, col in lines
-                    if (side not in own or (side in (0, 2) and links is not None and not stacked
+                    if (side not in own or (links is not None and not stacked
                                             and stronger((side, w, st, col), side)))
                     and side not in hidden and (side in (1, 3) or (side == 0 and first_row)
                                                        or (side == 2 and last_row))]
@@ -8695,14 +8702,12 @@ class Document(PageParser):
                     y = self.place(cell.blocks, x, width, y, out, bold or cell.header)
                     if y > before:
                         stack_column, stack_span = where.get(id(cell), (None, 0))
-                        if table.collapse and stack_span == 1 and stack_column is not None:
-                            # 段6cf: 縦並びの表の列要素・列グループの hidden（1 つの列だけを占めるセル）。
-                            pending.setdefault(stack_column, []).append(
-                                [cell, self.cell_border(out, begin, x, x + width, cell), set()])
-                        elif table.collapse and stack_span > 1 and stack_column is not None:
-                            # 跨ぐセルは対象外だが、その列の最初・最後のセルの判定には数える。
-                            for spanned in range(stack_column, stack_column + stack_span):
-                                pending.setdefault(spanned, []).append(None)
+                        if table.collapse and stack_span >= 1 and stack_column is not None:
+                            # 段6cf・6cg: 縦並びの表の列要素・列グループの hidden。複数の列を跨ぐセルは、跨ぐ範囲の左端の列の左・
+                            # 右端の列の右の境界と、覆う列のうち上（下）が hidden の列の最初（最後）のセルとして扱う。
+                            entry = [cell, self.cell_border(out, begin, x, x + width, cell), set(), stack_column, stack_span]
+                            for covered in range(stack_column, stack_column + stack_span):
+                                pending.setdefault(covered, []).append(entry)
                         tops.append(begin)
                         ys.append(before)
                         bottoms.append(y)
@@ -8720,22 +8725,27 @@ class Document(PageParser):
             for entries in seen.values():
                 entries[0][6][1] = True
                 entries[-1][6][2] = True
+            done = set()
             for column, items in pending.items():
-                # 左右の辺は、その列の左右、または左隣の列の右・右隣の列の左の hidden。上は列の最初のセル、下は最後のセル。
-                shut = set()
-                if column_hidden(table, column, 3) or column_hidden(table, column - 1, 1):
-                    shut.add(3)
-                if column_hidden(table, column, 1) or column_hidden(table, column + 1, 3):
-                    shut.add(1)
-                for item in items:
-                    if item is not None:
-                        item[2].update(shut)
-                if column_hidden(table, column, 0) and items[0] is not None:
+                for entry in items:
+                    if id(entry) in done:
+                        continue
+                    done.add(id(entry))
+                    first, last = entry[3], entry[3] + entry[4] - 1
+                    # 左右の辺は、左端の列の左（または左隣の列の右）・右端の列の右（または右隣の列の左）の hidden。
+                    if column_hidden(table, first, 3) or column_hidden(table, first - 1, 1):
+                        entry[2].add(3)
+                    if column_hidden(table, last, 1) or column_hidden(table, last + 1, 3):
+                        entry[2].add(1)
+                if column_hidden(table, column, 0):
                     items[0][2].add(0)
-                if column_hidden(table, column, 2) and items[-1] is not None:
+                if column_hidden(table, column, 2):
                     items[-1][2].add(2)
-                for cell, ref, shut_sides in (item for item in items if item is not None):
-                    if shut_sides:
+            applied = set()
+            for column, items in pending.items():
+                for cell, ref, shut_sides, *_ in items:
+                    if id(cell) not in applied and shut_sides:
+                        applied.add(id(cell))
                         table.derived[id(cell)] = set(shut_sides)
                         if ref is not None:
                             run, at = ref
@@ -8757,7 +8767,7 @@ class Document(PageParser):
         spanning = []
         for cells in rows:
             for cell, column, span in cells:
-                need = min(self.measure(cell.blocks), available)
+                need = min(self.measure(cell.blocks, True), available)
                 if span == 1:
                     natural[column] = max(natural[column], need)
                 else:
@@ -9075,6 +9085,17 @@ class Document(PageParser):
         def cell_sides(item):
             return item["cell"].own_sides or ()
 
+        def column_self(item, side):
+            # 段6cg: セル自身の左右の辺（左辺はその列の左、右辺はその列の右）より列の罫線が強い（太い、または同じ太さで線種が上）とき、
+            # セルの辺を列の罫線に置き換える（セルの辺を省き、列の罫線を paint_columns が描く）。同順位ではセルが勝つ。
+            line = item["lines"].get(side)
+            if line is None or item["ref"] is None:
+                return
+            column = item["cols"][1] if side == 1 else item["cols"][0]
+            mine = column_line(column, side)
+            if mine is not None and rank(mine) > rank(line) and side not in item["hidden"]:
+                item["segments"][side] = []
+
         def column_over(item, side):
             # 段6cb: 隣の列（列要素・列グループ）の罫線が、このセルの辺より強い（太い、または同じ太さで線種が上）とき、
             # 列の罫線が実際に描かれる行（隣のセルがあり、そのセル自身にその辺の罫線がない）の区間だけを省く。
@@ -9090,7 +9111,10 @@ class Document(PageParser):
                 if other is None or other is item or not (
                         other["cols"][1] == column if side == 3 else other["cols"][0] == column):
                     continue
-                if other["ref"] is not None and (1 if side == 3 else 3) in other["cell"].own_sides:
+                theirs = other["lines"].get(1 if side == 3 else 3)
+                if other["ref"] is not None and (1 if side == 3 else 3) in other["cell"].own_sides and not (
+                        theirs is not None and rank(mine) > rank(theirs)):
+                    # 段6cg: 隣のセル自身の辺があっても、列の罫線のほうが強ければ、列の罫線に置き換わる（隣の辺も省かれる）。
                     continue
                 item["segments"][side] = subtract(item["segments"][side], row_ys[r], row_bottoms[r])
 
@@ -9124,6 +9148,8 @@ class Document(PageParser):
                     hide(item, 0, above, 2)
             column_over(item, 3)
             column_over(item, 1)
+            column_self(item, 3)
+            column_self(item, 1)
             # 段6ce: 上下の辺は、列要素・列グループの罫線がセル自身の罫線より強い（太い、または同じ太さで線種が上）とき、
             # 列の罫線が描かれる区間だけセルの辺を描かない（描くのは place_table_rows）。
             for side, edge in ((0, row0 == 0), (2, row1 == last_row)):
@@ -9168,7 +9194,7 @@ class Document(PageParser):
                             if c in col_x:
                                 low, high = col_x[c]
                                 omit.append((side, -(1 << 30) if c == 0 else low, (1 << 30) if c + 1 == count else high))
-                        elif side not in cell_sides(item):
+                        elif line is None or rank(mine) > rank(line):
                             omit.append(widen(*item["extent"][side]))
         for item in items:
             if item["ref"] is None:
