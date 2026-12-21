@@ -2537,4 +2537,4 @@ Tk を模擬に置き換えた状態でだけ通過を確認し、実際の Tk �
 
 ### 実ページの確認（段6bz）
 
-この環境では実ページの取得をしていないため、固定の試験ページ（`test_stage6bz.py` 30 件）で確認しました。縦並び切替の高さ配分（`height`・`min-height`・`max-height`・キャプション・`border-box`・未指定で従来どおり・`rowspan`）、余り再配分（全列が上限・3 列・`min-width` 優先・自動配置で従来どおり）、列要素の背景・罫線（セルの背景・罫線に負けること、`colgroup`・CSS の列、高さ配分と `rowspan`、非表示・詰めた列・行・セル・`empty-cells: hide`、指定なしで従来どおり）、`collapse` の統合（同種・`separate`・未指定・異種・表自身の罫線・文字位置）、`@supports`・`@container style()` の真偽を扱います。
+この環境では実ページの取得をしていないため、固定の試験ページ（`test_stage6bz.py` 34 件）で確認しました。縦並び切替の高さ配分（`height`・`min-height`・`max-height`・キャプション・`border-box`・未指定で従来どおり・`rowspan`）、余り再配分（全列が上限・3 列・`min-width` 優先・自動配置で従来どおり）、列要素の背景・罫線（セルの背景・罫線に負けること、`colgroup`・CSS の列、高さ配分と `rowspan`、非表示・詰めた列・行・セル・`empty-cells: hide`、指定なしで従来どおり）、`collapse` の統合（同種・`separate`・未指定・異種・表自身の罫線・文字位置）、`@supports`・`@container style()` の真偽を扱います。

@@ -264,3 +264,29 @@ class ReviewFixTests(unittest.TestCase):
                 '<col style="border:1px solid #000"></colgroup>'
                 '<tr><td style="visibility:hidden">a</td><td>b</td></tr></table>')
         self.assertEqual(sides(html), [[0, 1, 2, 3]])
+
+    def test_cell_own_right_border_is_the_boundary(self):
+        # セル自身の右辺が境界に描かれるときは、右の列の同種の左辺を省いて 1 本にする。
+        col = '<colgroup><col style="border:1px solid #000"><col style="border:1px solid #000"></colgroup>'
+        one = f'<table style="border-collapse:collapse">{col}<tr><td style="border-right:1px solid #000">a</td><td>b</td></tr></table>'
+        left = sum(1 for s in sides(one) for side in s if side == 3)
+        right = sum(1 for s in sides(one) for side in s if side == 1)
+        self.assertEqual(left, 1)  # 左列の左辺だけ（右列の左辺は省く）
+        self.assertEqual(right, 2)  # 左のセル自身の右辺と右列の右辺
+
+    def test_colspan_cell_inner_boundary_keeps_one_line(self):
+        # セル自身の右辺が代替になるのはセルの右端の列の境界だけ。colspan の内側の境界は右列の左辺で 1 本残す。
+        col = '<colgroup><col style="border:1px solid #000"><col style="border:1px solid #000"></colgroup>'
+        html = (f'<table style="border-collapse:collapse">{col}<tr><td colspan="2" style="border-right:1px solid #000">a</td></tr>'
+                '<tr><td>b</td><td>c</td></tr></table>')
+        first = [lines for left, top, right, bottom, lines in borders(html) if top == 0]
+        lefts = sum(1 for lines in first for side, *_ in lines if side == 3)
+        self.assertEqual(lefts, 2)  # 左列の左辺と、内側の境界の右列の左辺
+
+    def test_rowspan_cell_right_border_covers_only_its_first_row(self):
+        col = '<colgroup><col style="border:1px solid #000"><col style="border:1px solid #000"></colgroup>'
+        html = (f'<table style="border-collapse:collapse">{col}<tr><td rowspan="2" style="border-right:1px solid #000">a</td>'
+                '<td>b</td></tr><tr><td>c</td></tr></table>')
+        lefts = [(top, [s for s, *_ in lines].count(3)) for left, top, right, bottom, lines in borders(html)
+                 if left > 0 and any(s == 3 for s, *_ in lines)]
+        self.assertEqual([top for top, _ in lefts], [20])  # 1 行目は右辺と統合、2 行目は右列の左辺が残る

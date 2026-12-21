@@ -260,7 +260,7 @@ class Cell:
         self.max_width = None
         # 段6bz: セル自身の背景と、罫線のある辺。
         self.own_bg = None
-        self.own_sides = frozenset()
+        self.own_sides = {}
         self.hide_empty = False
         self.fixed_height = False
         # 段6bw: height 属性（px）。CSS の height があれば CSS を優先して使わない。
@@ -300,11 +300,11 @@ def merge_paint(own, group):
 
 
 def own_sides(style):
-    # 段6bz: セル自身に罫線がある辺（列の罫線はその辺には及ぼさない）。
+    # 段6bz: セル自身に罫線がある辺（辺の番号 → 幅・線種・色。列の罫線はその辺には及ぼさない）。
     frame = own_frame(style)
     if frame is None or frame.edges is EMPTY_EDGES:
-        return frozenset()
-    return frozenset(side for side, e in enumerate(frame.edges) if e.width and e.style != "none")
+        return {}
+    return {side: (e.width, e.style, e.color) for side, e in enumerate(frame.edges) if e.width and e.style != "none"}
 
 
 def add_columns(table, spec, count, collapsed=False, limits=(None, None)):
@@ -8084,13 +8084,12 @@ class Document(PageParser):
         row_ys, row_bottoms = rows
         last = len(row_ys) - 1
         fills, borders = [], []
-        for index, cell, left, right, (background, lines), before in paints:
+        for index, cell, left, right, (background, lines), shared in paints:
             end = min(last, index + cell.rowspan - 1)
             top = row_ys[index] + (share * index if extra > 0 else 0)
             bottom = row_bottoms[end] + ((extra if end == last else share * (end + 1)) if extra > 0 else 0)
             if background and not cell.own_bg:
                 fills.append((left, top, right, bottom, background))
-            shared = {ln[1:] for ln in before[1] if ln[0] == 1} if before else set()
             kept = [(side, w * size_scale, st, col) for side, w, st, col in lines
                     if not (side == 3 and (w, st, col) in shared)
                     and side not in cell.own_sides and (side in (1, 3) or (side == 0 and index == 0)
@@ -8201,7 +8200,7 @@ class Document(PageParser):
         row_bottoms = []
         spanned = []
         paints = []
-        drawn = set()
+        boundary = {}
         placed = []
         for index, cells in enumerate(rows):
             bottom = y
@@ -8248,12 +8247,17 @@ class Document(PageParser):
                     for c in range(column, column + span):
                         paint = table.col_paint[c] if c < len(table.col_paint) else None
                         if paint:
-                            # 左の列の右辺が実際に描かれる行（左のセルが描かれ、右辺をセル自身が持たない）だけ、同種の左辺を統合する。
+                            # 左の列との境界に実際に描かれる同種の線（左の列の右辺、またはセル自身の右端の右辺）がある行だけ、
+                            # 右の列の同種の左辺を統合する。
                             paints.append((index, cell, x + starts[c] * size, x + (starts[c] + natural[c]) * size, paint,
-                                           table.col_paint[c - 1] if c and table.collapse and (index, c - 1) in drawn
-                                           else None))
+                                           boundary.get((index, c - 1), ()) if table.collapse else ()))
+                            edge = next((line[1:] for line in paint[1] if line[0] == 1), None)
                             if 1 not in cell.own_sides:
-                                drawn.update((r, c) for r in range(index, index + cell.rowspan))
+                                if edge:
+                                    for r in range(index, index + cell.rowspan):
+                                        boundary.setdefault((r, c), set()).add(edge)
+                            elif c == column + span - 1:
+                                boundary.setdefault((index, c), set()).add(cell.own_sides[1])
                     placed.append((index, cell, column, span,
                                    self.cell_border(out, start, x + left * size, x + right * size, cell)))
             # 段6br: 表セル（td/th）の vertical-align（top / middle / bottom / baseline）。
