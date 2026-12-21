@@ -2586,3 +2586,52 @@ Tk を模擬に置き換えた状態でだけ通過を確認し、実際の Tk �
 ### 実ページの確認（段6cb）
 
 この環境では実ページの取得をしていないため、固定の試験ページ（`test_stage6cb.py` 35 件）で確認しました。`hidden`（`collapse`・`separate`・`none` との違い・`rowspan`・縦の辺・表自身・列の線・拡大率・通常の箱・使わないページ）、縦並びで複数列を跨ぐ列要素（背景・罫線・詰めた列・セル自身の指定・空のセル）、列要素が強いときの隣のセルの辺の省略（太さ・線種・同順位・弱いとき・`rowspan`・列グループ・`separate`）、表罫線の優先（強い・同じ・細い・色違い）、`@supports`・`@container style()` の真偽を扱います。
+
+## 段6cc　リスト・テキスト残り補完（`white-space`・`overflow-wrap` / `word-break`・`text-overflow: ellipsis`・`list-style` 系）
+
+どれも限定的な対応です（`test_stage6cc.py`）。指定を使わないページの表示は変えません。
+
+### `white-space`
+
+- 対応値: `normal`（空白を圧縮し、行の幅で折り返す。従来どおり）、`nowrap`（空白は圧縮し、折り返さない）、`pre`（空白と改行を保持し、折り返さない）、`pre-wrap`（空白と改行を保持し、折り返す）、`pre-line`（改行は保持し、空白は圧縮して折り返す）。未対応値（`break-spaces` など）・不正な値は、その宣言だけを無視する。
+- 継承する（子要素へ伝わる）。子要素で別の値に上書きできる。`<br>` は `nowrap`・`pre` でも改行する。
+- `<pre>`・`<textarea>` は、`white-space` の指定がなければ従来どおり（空白と改行を保持し、行の幅で折り返す。`pre-wrap` と同じ）。`white-space` を指定すると、その値を使う（例: `pre` は折り返さない、`normal` は空白を圧縮する）。
+- 折り返さない行は箱の幅を超えて並べる（はみ出す）。表のセルでは、折り返さない最長行の幅が列の自然な幅になる。
+
+### `overflow-wrap`・`word-break`
+
+- 対応値: `overflow-wrap`: `normal`・`break-word`・`anywhere`。`word-break`: `normal`・`break-all`・`keep-all`。不正な値は、その宣言だけを無視する。どちらも継承する。
+- 本ビューアは、これらの指定がないとき、行の幅に達した文字で折り返す（長い英単語・URL・日本語の連続も箱の中で折り返す）。この従来の動作は変えない。
+- `break-word`・`anywhere`・`break-all` は、この従来の文字単位の折り返しを明示する指定で、表示は従来と変わらない。
+- `overflow-wrap: normal`・`word-break: normal` を明示したときは、空白の後と、日本語（U+2E80 以降）の文字の間で折り返し、1 行に収まらない長い語ははみ出す。`word-break: keep-all` は日本語の文字の間でも折り返さず、空白の後だけで折り返す。
+- 優先: `white-space: nowrap` / `pre` が最優先（折り返さない）。次に `break-all`・`break-word`・`anywhere`（文字単位）が `normal`・`keep-all` に優先する。
+- 未対応: ハイフンの後での折り返し、禁則処理、インラインの箱・インラインのグリッドを含む行（その行は従来どおり文字単位）、`word-break: break-word`（廃止された値）。
+
+### `text-overflow: ellipsis`
+
+- 条件: その要素（またはその行内の文字）が `overflow: hidden`（または `clip`）で、`white-space: nowrap`（または `pre`）で折り返さず、1 行がボックスの幅を超えるとき、はみ出す文字を「…」にする。幅に収まる行、`overflow` が `visible` などのとき、`text-overflow: clip`、折り返す箱では従来どおり（省略しない）。
+- 行ごとに省略する（`<br>` や `pre` の改行で別の行になる）。行内の `<b>` などの子要素の文字にも作用する。入れ子のブロックには継承しない（そのブロックが自分で `overflow` と `text-overflow` を指定したときだけ）。
+- 省略した文字は表示せず、検索・コピー・見出し一覧・リンク一覧にも残らない（表示と同じ文字だけを持つ）。省略した範囲にあったリンクは一覧に含まれない。
+- 未対応: ブロックの高さによる省略、`text-overflow` の 2 値指定・文字列、`overflow` が `auto`・`scroll` の箱、インラインの箱を含む行、省略位置でのリンク・装飾の分割の細かい調整。
+
+### `list-style-type`・`list-style-position`・`list-style`
+
+- `list-style-type`: `none`（マーカーなし）・`disc`（「・」）・`circle`（「◦ 」）・`square`（「▪ 」）・`decimal`（「1. 」）・`decimal-leading-zero`（「01. 」）・`lower-alpha`・`upper-alpha`・`lower-latin`・`upper-latin`（「a. 」「A. 」。27 番目以降は aa、ab…）・`lower-roman`・`upper-roman`（「i. 」「I. 」。1〜3999）。範囲外（0 以下の英字・ローマ数字、4000 以上のローマ数字）は decimal。継承し、`ul`・`ol`・`li` のどれに指定してもよい（入れ子のリストにも伝わる）。
+- 指定がなければ従来どおり（`ul`・`menu` は「・」、`ol` は「1. 」の連番）。`ul` に `decimal` などを指定すると、`ul` の項目も 1 から数える。`ol` に `disc` などを指定すると、数えたまま記号で表示する。
+- `list-style-position`（`inside` / `outside`）と `list-style` 省略形（種類と位置。順不同）は値を解釈するが、見た目は変えない（マーカーは常に項目の先頭に続けて置く近似で、`inside` と同じ）。`list-style` 省略形は、省略した種類を `disc`・位置を `outside` に戻す（CSS の初期値と同じ。`ol` に `list-style: inside` を指定すると、記号になる）。`url()` などの画像を含む宣言、3 語以上・不正な語を含む宣言は、全体を無視する。
+- `ol` の `start`（整数。負の値も可）、`reversed`（逆順。`start` がなければ項目数から数え始める。終了タグで確定する）、`li` の `value`（以降の項目はその値から続く）に対応する。不正な値は指定なしとして扱う。
+- 番号は表示される項目だけを数える（`display: none` の項目は数えない）。入れ子のリストは別に数える。`li` の `value` は `ol` の中の項目で使う（`ul` では無視する）。
+- 未対応: `type` 属性、`list-style-image`、`counter-style`・`@counter-style`、`::marker`、`list-style-position: outside` の見た目（ぶら下げ）、`display: list-item` の個別指定、`ol` の `reversed` で項目の追加・削除を行う変更。
+
+### `@supports` と `@container style()`
+
+- `white-space`・`overflow-wrap`・`word-break`・`text-overflow`・`list-style-type`・`list-style-position`・`list-style` は、上記の対応した書き方が真、未対応・不正な値（`white-space: break-spaces`・`word-break: break-word`・`list-style: url(…)` など）は偽。不正な値はその宣言だけを無視し、後続の規則を壊さない。`@container style(white-space: …)` は、継承された `white-space`（指定がなければ `normal`）と比較する。
+- 従来、これらを未対応の代表値として検証していた既存試験はないため、期待値の差し替えはない。
+
+### 上限と信頼境界
+
+上限（`MAX_TABLE_DEPTH = 8`・`MAX_SPAN = 1000`・`MAX_COLS = 64` など。全体 10 秒・転送 5 回・本文 64 KiB・配置 2 秒・メモリ 128 MiB）と信頼境界（HTTPS のみ・サブリソースなし・Cookie なし・JS 既定無効・WebMCP 読み取り専用）は変えていない。
+
+### 実ページの確認（段6cc）
+
+この環境では実ページの取得をしていないため、固定の試験ページ（`test_stage6cc.py` 40 件）で確認しました。`white-space`（5 値・継承・`pre` 要素・`br`・拡大率）、折り返し（`break-*`・`normal`・`keep-all`・日本語・優先）、`text-overflow`（条件・行ごと・子要素・入れ子・拡大率）、リスト（`none`・記号・番号の種類・`start`・`reversed`・`value`・入れ子・非表示・継承・`inside`）、`@supports`・`@container style()` の真偽を扱います。
