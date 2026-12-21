@@ -4672,15 +4672,14 @@ class Stylesheet:
             spec = props.get(key)
             while isinstance(spec, IntrinsicLimit):
                 limit = spec.limit
-                if isinstance(limit, Relative):
+                relative = isinstance(limit, Relative)
+                percent = "%" in limit.source if relative else limit[1]
+                valid = not percent or parent.definite is not None
+                if valid and relative:
                     parsed = calculate(limit.source, parent.definite or 0, cq)
                     if not parsed or parsed[0] is None or parsed[0] < 0:
                         spec = props[key] = spec.previous
                         continue
-                    percent = "%" in limit.source
-                else:
-                    percent = limit[1]
-                valid = not percent or parent.definite is not None
                 props[key] = CONTENT_HEIGHT if valid else None
                 if valid and key != "height":
                     content_bounds.add(key)

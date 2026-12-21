@@ -44,6 +44,15 @@ class FitContentTests(unittest.TestCase):
             self.assertEqual(outer(html)[3], 54)
             self.assertEqual(outer('<div style="height:200px">' + html + '</div>')[3], 24)
 
+    def test_height_percentage_with_previous(self):
+        for key, previous in (("height", 90), ("min-height", 90), ("max-height", 30)):
+            with self.subTest(key=key):
+                html = block(f"width:100px;aspect-ratio:2;{key}:{previous}px;"
+                             f"{key}:fit-content(calc(50% - 10px))", "x")
+                self.assertEqual(outer(html)[3], 54)
+                # 包含高さが確定し、計算結果が負なら直前の指定が残る。
+                self.assertEqual(outer('<div style="height:10px">' + html + '</div>')[3], previous + 4)
+
     def test_invalid_declaration(self):
         for expr in ("1px - 2px", "10% - 100px", "1px + "):
             html = block(f"width:127px;width:fit-content(calc({expr}));height:90px")
