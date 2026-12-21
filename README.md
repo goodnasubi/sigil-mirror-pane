@@ -3173,7 +3173,7 @@ CSS 2.1 の優先（セル > 行 > 行グループ > 列 > 列グループ > 表
 ### 対応範囲
 
 - 列方向 flex の `flex-basis`（高さ）: 内容の高さとして扱い、`box-sizing: content-box` の枠線・padding は外側に足す（従来は枠線・padding を含めた外寸として数えていた）。`%` の基準は確定した `height`。内容が大きければ内容の高さが残る（`min-height: auto` と同じ）。枠線・padding のないアイテムの表示は変わらない。
-- 列方向 flex で `flex-basis` と `aspect-ratio` があり、幅が `auto`（`stretch` でない揃え）のアイテムは、幅を `flex-basis × 比率` から決める（`box-sizing: border-box` では外寸の比率）。`width` が指定されていればその幅のまま。段6co の列折り返しでも、列の幅の決定に同じ規則を使う。収縮幅のコンテナ（`inline-flex`・float・絶対配置の列 flex）でも同じ幅になる。
+- 列方向 flex で `flex-basis` と `aspect-ratio` があり、幅が `auto`（`stretch` でない揃え）のアイテムは、幅を `flex-basis × 比率` から決める（`box-sizing: border-box` では外寸の比率）。`width` が指定されていればその幅のまま。段6co の列折り返しでも、列の幅の決定に同じ規則を使う。収縮幅のコンテナ（`inline-flex`・float・絶対配置の列 flex）でも、`flex-basis × 比率` の幅は同じになる（ただし収縮幅の計算は `min-width` / `max-width` の clamp と下限（最小 1px）を数えない。既存の `height` 経路と同じで、未対応。ブロックの flex では clamp が効く。試験で固定）。
 
 ### 現行維持（試験で固定）
 

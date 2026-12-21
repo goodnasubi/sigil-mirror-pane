@@ -60,6 +60,15 @@ class ShrinkToFitAndLimitsTests(unittest.TestCase):
         self.assertEqual(outer(flex("box-sizing:border-box;flex-basis:80px;aspect-ratio:2", st)), [0, 0, 160, 80])
         self.assertEqual(outer(flex("flex-basis:25%;aspect-ratio:2", st)), [0, 0, 154, 79])
 
+    def test_shrink_to_fit_widths_do_not_count_min_and_max_width(self):
+        # 収縮幅コンテナの幅の計算は min-width / max-width の clamp を数えない（既存の height 経路と同じ。未対応・現行維持）。
+        inline = "display:inline-flex;flex-direction:column;height:300px;align-items:flex-start"
+        block = inline.replace("display:inline-flex", "display:flex")
+        self.assertEqual(outer(flex("flex-basis:80px;aspect-ratio:2;min-width:200px", block, 1)), [0, 0, 204, 104])
+        self.assertEqual(outer(flex("flex-basis:80px;aspect-ratio:2;min-width:200px", inline, 1)), [0, 0, 164, 84])
+        self.assertEqual(outer(flex("flex-basis:0px;aspect-ratio:2", block, 1)), [0, 0, 5, 24])
+        self.assertEqual(outer(flex("flex-basis:0px;aspect-ratio:2", inline, 1)), [0, 0, 1, 24])
+
     def test_border_box_without_a_ratio_is_treated_as_content_box(self):
         # 比率のない列方向 flex-basis は box-sizing によらず内容の高さ（枠線は外側）。未対応・現行維持。
         html = flex("box-sizing:border-box;flex-basis:80px", COLUMN)
