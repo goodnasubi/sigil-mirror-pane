@@ -4899,7 +4899,8 @@ class Stylesheet:
                      props.get("text-transform", parent.transform), opacity, ink, paper, container, definite, enlarged,
                      flexc, valign, table_role, props.get("table-layout"),
                      props.get("border-collapse", parent.bcoll), props.get("border-spacing", parent.bspace),
-                     props.get("width"), props.get("caption-side", parent.cside),
+                     props.get("width")._replace(cq=cq) if isinstance(props.get("width"), Relative) else props.get("width"),
+                     props.get("caption-side", parent.cside),
                      props.get("empty-cells", parent.ecells), disp_val,
                      column_limit(props.get("min-width"), cq),
                      column_limit(props.get("max-width"), cq),
@@ -5682,7 +5683,7 @@ class Document(PageParser):
         background = props.get("background-color") if shown else None
         if background:
             background = composite(background, parent_style.paper, parent_style.background, opacity)
-        paint = paint_spec(background, box_edges(props, ink, parent_style, opacity, keep_hidden=True) if shown else None)
+        paint = paint_spec(background, box_edges(props, ink, parent_style, opacity, cq, keep_hidden=True) if shown else None)
         if grouped:
             paint = merge_paint(paint, group_background(self.colgroups[-1][5][2]))
         add_columns(self.tables[-1], spec, count, collapsed, (column_limit(props.get("min-width"), cq), column_limit(props.get("max-width"), cq), paint))
