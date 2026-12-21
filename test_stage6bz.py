@@ -154,8 +154,8 @@ class ColumnPaintTests(unittest.TestCase):
         self.assertEqual(borders('<table><tr><td>a</td><td>b</td></tr></table>'), [])
 
 
-def sides(html):
-    return [sorted(side for side, *_ in lines) for _, _, _, _, lines in borders(html)]
+def sides(html, **kw):
+    return [sorted(side for side, *_ in lines) for _, _, _, _, lines in borders(html, **kw)]
 
 
 CELLS = '<td style="border:1px solid #000">%s</td>'
@@ -217,3 +217,44 @@ class SupportsTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReviewFixTests(unittest.TestCase):
+    def test_no_redistribution_without_table_width(self):
+        # 表の width がない固定配置は、全列が max-width に達しても従来どおり（広げない）。
+        html = ('<table style="table-layout:fixed"><colgroup><col style="width:16px"><col></colgroup>'
+                '<tr><td style="max-width:16px">a</td><td style="max-width:16px">b</td></tr></table>')
+        self.assertEqual(at(spots(html), "b")[0], 32)
+
+    def test_rowspan_left_border_is_kept(self):
+        html = ('<table style="border-collapse:collapse"><tr><td style="border-right:1px solid #000">a</td>'
+                '<td rowspan="2" style="border-left:1px solid #000">b</td></tr><tr><td>c</td></tr></table>')
+        self.assertIn([3], [[s for s in side if s == 3] for side in sides(html)])
+
+    def test_child_border_is_not_a_cell_border(self):
+        html = ('<table style="border-collapse:collapse"><tr><td style="border-right:1px solid #000">a</td>'
+                '<td><div style="border:1px solid #000">b</div></td></tr></table>')
+        self.assertTrue(any(3 in side for side in sides(html)))
+
+    def test_table_border_merge_at_200_percent(self):
+        html = ('<table style="border-collapse:collapse;border:1px solid #000"><tr>'
+                f'{CELLS % "a"}</tr></table>')
+        got = sorted(sides(html, zoom=200), key=len)
+        self.assertEqual(got, [[], [0, 1, 2, 3]])
+
+    def test_group_and_column_paint_are_combined(self):
+        html = ('<table><colgroup style="background-color:#ff0000"><col style="border:1px solid #0000ff"></colgroup>'
+                '<tr><td>a</td></tr></table>')
+        self.assertEqual([f[4] for f in fills(html)], ["#ff0000"])
+        self.assertTrue(borders(html))
+
+    def test_col_color_and_opacity(self):
+        html = '<table><colgroup><col style="color:#0000ff;border:1px solid"></colgroup><tr><td>a</td></tr></table>'
+        colors = {c for _, _, _, _, lines in borders(html) for _, _, _, c in lines}
+        self.assertEqual(colors, {"#0000ff"})
+
+    def test_adjacent_column_borders_are_merged_in_collapse(self):
+        html = ('<table style="border-collapse:collapse"><colgroup><col style="border:1px solid #000">'
+                '<col style="border:1px solid #000"></colgroup><tr><td>a</td><td>b</td></tr></table>')
+        got = sorted(sides(html), key=len)
+        self.assertEqual(got, [[0, 1, 2], [0, 1, 2, 3]])

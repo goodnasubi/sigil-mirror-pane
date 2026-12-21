@@ -292,6 +292,13 @@ def paint_spec(background, edges):
     return (background, lines) if background or lines else None
 
 
+def merge_paint(own, group):
+    # 段6bz: 列の指定を優先し、背景・罫線のないほうだけを列グループの指定で補う。
+    if own is None or group is None:
+        return own or group
+    return (own[0] or group[0], own[1] or group[1])
+
+
 def own_sides(style):
     # 段6bz: セル自身に罫線がある辺（列の罫線はその辺には及ぼさない）。
     frame = own_frame(style)
@@ -4801,8 +4808,8 @@ class Document(PageParser):
                         # 列グループの collapse は、子の列が visible でも優先する（HTML の <col> と同じ）。
                         collapsed = (grouped and self.colgroups[-1][4]) or (
                             style.visible is COLLAPSE and parent.visible is not COLLAPSE)
-                        add_columns(table, style.cwid, 1, collapsed, (style.cmin, style.cmax, style.cpaint or (
-                            self.colgroups[-1][5][2] if grouped else None)))
+                        add_columns(table, style.cwid, 1, collapsed, (style.cmin, style.cmax, merge_paint(
+                            style.cpaint, self.colgroups[-1][5][2] if grouped else None)))
                         self.css_parts.append((len(self.stack) - 1, "col", ct, False))
                     elif role == "colgroup":
                         # 内容は表示しない。子の table-column だけは列の指定として拾う（下の role の判定）。
@@ -5066,13 +5073,15 @@ class Document(PageParser):
         collapsed = (grouped and self.colgroups[-1][4]) or (
             props.get("visibility") is COLLAPSE and self.stack[-1][1].visible is not COLLAPSE)
         parent_style = self.stack[-1][1]
-        background = props.get("background-color") if props.get("visibility", parent_style.visible) else None
+        shown = props.get("visibility", parent_style.visible)
+        opacity = parent_style.opacity * props.get("opacity", 1)
+        ink = composite(props.get("color", parent_style.ink), parent_style.paper, parent_style.background, opacity)
+        background = props.get("background-color") if shown else None
         if background:
-            background = composite(background, parent_style.paper, parent_style.background, 1)
-        paint = paint_spec(background, box_edges(props, parent_style.color, parent_style, 1)
-                           if props.get("visibility", parent_style.visible) else None)
-        if paint is None and grouped:
-            paint = self.colgroups[-1][5][2]
+            background = composite(background, parent_style.paper, parent_style.background, opacity)
+        paint = paint_spec(background, box_edges(props, ink, parent_style, opacity) if shown else None)
+        if grouped:
+            paint = merge_paint(paint, self.colgroups[-1][5][2])
         add_columns(self.tables[-1], spec, count, collapsed, (props.get("min-width"), props.get("max-width"), paint))
 
     def ensure_css_table(self, parent, stack_depth):
@@ -8075,14 +8084,16 @@ class Document(PageParser):
         row_ys, row_bottoms = rows
         last = len(row_ys) - 1
         fills, borders = [], []
-        for index, cell, left, right, (background, lines) in paints:
+        for index, cell, left, right, (background, lines), before in paints:
             end = min(last, index + cell.rowspan - 1)
             top = row_ys[index] + (share * index if extra > 0 else 0)
             bottom = row_bottoms[end] + ((extra if end == last else share * (end + 1)) if extra > 0 else 0)
             if background and not cell.own_bg:
                 fills.append((left, top, right, bottom, background))
+            shared = {ln[1:] for ln in before[1] if ln[0] == 1} if before else set()
             kept = [(side, w * size_scale, st, col) for side, w, st, col in lines
-                    if side not in cell.own_sides and (side in (1, 3) or (side == 0 and index == 0)
+                    if not (side == 3 and (w, st, col) in shared)
+                    and side not in cell.own_sides and (side in (1, 3) or (side == 0 and index == 0)
                                                        or (side == 2 and end == last))]
             if kept:
                 borders.append((left, top, right, bottom, kept))
@@ -8236,9 +8247,10 @@ class Document(PageParser):
                     for c in range(column, column + span):
                         paint = table.col_paint[c] if c < len(table.col_paint) else None
                         if paint:
-                            paints.append((index, cell, x + starts[c] * size, x + (starts[c] + natural[c]) * size, paint))
+                            paints.append((index, cell, x + starts[c] * size, x + (starts[c] + natural[c]) * size, paint,
+                                           table.col_paint[c - 1] if c and table.collapse and c - 1 < len(table.col_paint) else None))
                     placed.append((index, cell, column, span,
-                                   self.cell_border(out, start, x + left * size, x + right * size)))
+                                   self.cell_border(out, start, x + left * size, x + right * size, cell)))
             # 段6br: 表セル（td/th）の vertical-align（top / middle / bottom / baseline）。
             if any(c.valign is not None for c, _, _, _ in cell_info):
                 has_baseline = any(c.valign is not None and c.valign not in ("top", "middle", "bottom")
@@ -8313,9 +8325,9 @@ class Document(PageParser):
         return y, (row_tops, row_ys, row_bottoms, spanned, paints)
 
     @staticmethod
-    def cell_border(out, start, left, right):
+    def cell_border(out, start, left, right, cell):
         # 段6bz: 置いた直後のセルの罫線（セルの枠は先頭の行に載る）。位置がセルの幅と合わなければ None。
-        if start >= len(out):
+        if start >= len(out) or not cell.own_sides:
             return None
         entries = out[start].get("borders")
         if entries and entries[-1][0] == left and entries[-1][2] == right:
@@ -8336,7 +8348,8 @@ class Document(PageParser):
             run["borders"][at] = (left, top, right, bottom, [ln for ln in kept if ln[0] != side])
 
         frame = own_frame(table.style)
-        outer = {side: (side, e.width, e.style, e.color) for side, e in enumerate(frame.edges)
+        zoom = self.zoom // 100
+        outer = {side: (side, e.width * zoom, e.style, e.color) for side, e in enumerate(frame.edges)
                  if e.width and e.style != "none"} if frame is not None else {}
         cells = {}
         for index, cell, column, span, ref in placed:
@@ -8347,7 +8360,7 @@ class Document(PageParser):
         for (index, column), (cell, span, ref) in cells.items():
             own = lines(ref)
             left = next((v for (r, c), v in cells.items() if r == index and c + v[1] == column), None)
-            if 3 in own and left is not None and 1 in lines(left[2]) and lines(left[2])[1][1:] == own[3][1:]:
+            if 3 in own and left is not None and left[0].rowspan == cell.rowspan == 1 and 1 in lines(left[2]) and lines(left[2])[1][1:] == own[3][1:]:
                 drop(ref, 3)
             above = cells.get((index - 1, column))
             if 0 in own and above is not None and above[1] == span and above[0].rowspan == 1 \
@@ -8413,7 +8426,7 @@ class Document(PageParser):
                     merge(column, cell.min_width, cell.max_width)
         return mins, maxs
 
-    def apply_column_limits(self, table, rows, natural, room, size, scale, target=None):
+    def apply_column_limits(self, table, rows, natural, room, size, scale, target=None, fill=False):
         # 段6bx: 列幅を min-width / max-width の範囲へ寄せる（min-width が優先）。
         # target があるときは、寄せた分を上限・下限に達していない列で均して合計を target に近づける。
         mins, maxs = self.column_limits(table, rows, room, size, scale)
@@ -8445,7 +8458,7 @@ class Document(PageParser):
             if not moved:
                 break
             diff -= moved
-        if diff > 0:
+        if diff > 0 and fill:
             # 段6bz: 全ての列が max-width に達して余りが残るときは、max-width を超えても表の幅へ満たす
             # （表の幅が決まる配置では、表の幅が列の上限より優先）。余りは左の列から 1 字ずつ多く配る。
             share, extra = divmod(diff, len(natural))
@@ -8503,8 +8516,9 @@ class Document(PageParser):
                     natural[column] = max(1, share + (extra > 0))
                     extra -= 1
             # 段6bx: 表の幅（または指定のない列の等分）で合計が決まる場合は、寄せた分を他の列で均す。
+            # 段6bz: 全列が max-width に達した余りの再配分は、表自身の width で合計が決まる場合だけ。
             self.apply_column_limits(table, rows, natural, room, size, scale,
-                                     room if own or blank else None)
+                                     room if own or blank else None, fill=bool(own))
             return True
         else:
             for column, w in enumerate(wanted):
