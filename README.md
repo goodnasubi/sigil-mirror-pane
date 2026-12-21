@@ -3354,3 +3354,41 @@ CSS 2.1 の優先（セル > 行 > 行グループ > 列 > 列グループ > 表
 ### 実ページの確認（段6ct）
 
 この環境では実ページの取得をしていないため、固定の試験ページ（`test_stage6ct.py`）で確認しました。
+
+## 段6cu　aspect-ratio・内在寸法残り補完7
+
+### 対応範囲
+
+- `width: min-content` / `max-content` / `fit-content`（ブロック）: 内容の幅に縮む。`max-content`・`fit-content` は折り返さない最長行の幅（利用できる幅が上限）、`min-content` は最長の語（全角文字の間も折り返せる）の幅。左右の `margin: auto` は縮んだ幅の余りに効く（`width:fit-content; margin:0 auto` は中央寄せ）。幅の値そのものにキーワードの印を持たせるため、`var()`・`calc()`・後から書いた長さ・`auto` の勝つ宣言に追随する（`width:100px; width:fit-content` は内容の幅、`width:fit-content; width:100px` は 100px）。幅が内容で決まるときは、`aspect-ratio` で高さ（px）から幅を求めない。ブロックの `display:flex` / `grid` / `flow-root` コンテナも内容の幅に縮む。
+- `box-sizing: border-box` の行方向 `flex-basis`: 外寸（枠線・padding を含む幅。左右の margin は含まない）として扱う（段6ct までは content-box と同じ扱いで、枠線・padding の分だけ広かった）。`%` の基準・折り返し・`inline-flex` の内容幅の計算も同じ。列方向（段6ct）・content-box は変わらない。基準が枠線・padding より小さいときは、枠線・padding の幅が残る。
+- `max-height: min-content` / `max-content` / `fit-content`（`aspect-ratio` 併用）: 高さが auto のとき、比率から決まる最小の高さは max-height に抑えられるため、内容の高さになる（`min-height` を長さで書いたときは `min-height` が勝つ）。後から書いた長さ・`var()` の勝つ宣言に追随する。
+
+### 現行維持（試験で固定）
+
+- `min-width` / `max-width` の `min-content` / `max-content` / `fit-content` は解釈せず、宣言を無視する（`@supports (min-width: min-content)` は偽のまま）。
+- flex・grid アイテム、`inline-block`、表・表のセル（`td`/`th`）・表の部品の `width` の内在寸法キーワードは、従来どおり auto と同じに扱う（3 つのキーワードとも。flex・grid アイテムの内側の配置へキーワードの印を渡さないので、アイテム自身の幅と次のアイテムの位置が割れない。行方向の flex アイテムの auto は元から内容の幅。列方向で stretch を止める動作は未対応）。
+- 枠線・padding・margin・背景の無いブロックでも、キーワードの印は枠に残る（枠を作る条件と、枠の数の上限の数え方に含める）。
+- `height` が長さのときに `max-height: min-content` で内容の高さへ抑える動作は未対応（比率の最小の高さだけを抑える）。
+- `height` が内容キーワード＋`min-height`／`max-height`＋`aspect-ratio` の組み合わせでは、比率から幅を求めない（ブロックの幅は auto のまま満たす）。この現行の結果を試験で固定した。
+- 幅の内在寸法キーワードを使うコンテナの `@container` の寸法測定は、キーワードを数えず auto として測る。
+
+### `@supports` と `@container style()`
+
+`(width: min-content)`・`(width: max-content)`・`(width: fit-content)` は偽から真へ。`(max-height: min-content)` は段6ct から真のまま。`(width: content)` など不正なキーワードと `(min-width: min-content)` は偽のまま（不正な宣言だけを無視し、後続の規則は壊さない）。
+
+### 既存試験の期待値の差し替え
+
+- `test_stage6ct.py::test_width_keywords_are_still_not_interpreted` は削除（`test_stage6cu.py` へ移して置き換え）。`test_row_direction_is_unchanged` → `test_row_direction_is_now_the_outer_width`（幅 84 → 80）。`test_min_and_max_height_keywords_change_nothing` から `max-height` の組を除いた（段6cu で比率の最小の高さを抑える）。
+
+### 影響するページ・未対応
+
+- 影響するのは、ブロックの `width` に `min-content` / `max-content` / `fit-content` を書いたページ、`box-sizing: border-box` で行方向 `flex-basis` を使うページ（枠線・padding の分だけ狭くなる）、`aspect-ratio` と `max-height: min-content` 等を併用したページだけ。使わないページは変えない。
+- 未対応: 上記「現行維持」の各項目、`fit-content(<長さ>)`、`height:inherit/initial/unset`、`@container style(width: …)` の判定、grid アイテムの `flex-basis` 相当、zoom 時の margin 換算。
+
+### 上限と信頼境界
+
+上限（`MAX_*` など）と信頼境界は変えていない（画像・動画・サブリソースの取得は始めない）。
+
+### 実ページの確認（段6cu）
+
+この環境では実ページの取得をしていないため、固定の試験ページ（`test_stage6cu.py`）で確認しました。
