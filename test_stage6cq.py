@@ -3,7 +3,7 @@
 
 import unittest
 
-from kagami import supports_matches
+from kagami import layout, supports_matches
 from test_stage6bj import at
 from test_stage6co import coords, grid
 
@@ -75,10 +75,39 @@ class ColumnPlacementTests(unittest.TestCase):
         got = coords(column("", items, "height:100px;width:300px;align-items:flex-start"))
         self.assertEqual(got, [(0, 0), (60, 30), (30, 60), (0, 100)])
 
+    def test_margin_auto_beats_the_default_stretch(self):
+        # 既定の align-items: stretch でも、margin:auto の幅 auto アイテムは内容幅で中央に置く（nowrap と同じ）。
+        html = ('<div style="display:flex;flex-direction:column;flex-wrap:wrap;height:100px;width:80px">'
+                '<div style="width:80px;height:30px">a</div><div style="height:30px;margin:0 auto">bb</div></div><p>x</p>')
+        nowrap = html.replace("flex-wrap:wrap;", "")
+        self.assertEqual(coords(html)[1], coords(nowrap)[1])
+        self.assertGreater(coords(html)[1][0], 0)
+
+    def test_space_between_does_not_accumulate_rounding(self):
+        # 幅 41px・幅 10px の列 3 つ: 最後の列の右端がコンテナ幅を超えない。
+        cells = "".join(f'<div style="width:10px;height:30px;background:red">{i}</div>' for i in range(3))
+        html = (f'<div style="display:flex;flex-direction:column;flex-wrap:wrap;height:30px;width:41px;'
+                f'align-items:flex-start;align-content:space-between">{cells}</div><p>x</p>')
+        xs = [x for x, _ in coords(html)[:3]]
+        self.assertEqual(xs[0], 0)
+        self.assertLessEqual(xs[2] + 10, 41)
+
     def test_column_widths_do_not_change_nowrap_columns(self):
         html = ('<div style="display:flex;flex-direction:column;height:100px;align-items:flex-start">'
                 '<div style="width:40px;height:30px">a</div><div style="width:80px;height:30px">b</div></div><p>x</p>')
         self.assertEqual(coords(html), [(0, 0), (0, 30), (0, 100)])
+
+
+class ProbeSideEffectTests(unittest.TestCase):
+    def test_headings_and_anchors_are_registered_once_at_the_real_position(self):
+        # 列の振り分けのための仮置きで、見出しを二重登録せず、アンカーを仮置きの位置に残さない。
+        html = ('<div style="display:flex;flex-direction:column;flex-wrap:wrap;height:100px;width:300px;align-items:flex-start">'
+                '<div style="width:80px;height:30px">a</div>'
+                '<div style="width:80px;height:30px"><a id="tgt" href="#tgt">L</a><h2>H</h2></div></div><p>x</p>')
+        anchors, headings = {}, []
+        layout(html.encode(), 320, anchors=anchors, headings=headings)
+        self.assertEqual(headings, [["h2", "H", 50]])
+        self.assertEqual(anchors["tgt"], 30)
 
 
 class MinmaxFitContentTests(unittest.TestCase):

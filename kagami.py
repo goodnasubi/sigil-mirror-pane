@@ -6951,11 +6951,16 @@ class Document(PageParser):
             columns, current, used = [], [], 0
             for item, size in zip(items, sizes):
                 mark, counted, saved = len(out), number, list(budget) if budget is not None else None
+                state = (dict(self.anchors), list(self.anchor_order), list(self.headings), self.fixed_count,
+                         self.custom_heights, self.box_count, dict(self.subgrids))
                 _, _, h = column_height(item, x, size, y)
                 del out[mark:]
                 number = counted
                 if saved is not None:
                     budget[:] = saved
+                # place が書き換える見出し・アンカー・個数も仮置きの前へ戻す。
+                self.anchors, self.anchor_order, self.headings = state[0], state[1], state[2]
+                self.fixed_count, self.custom_heights, self.box_count, self.subgrids = state[3:]
                 if current and used + h > fixed_height:
                     columns.append(current)
                     current, used = [], 0
@@ -6983,19 +6988,21 @@ class Document(PageParser):
                     between = free / (count + 1)
                     lead = round(between)
             offset = lead
-            for column_items, col_w in zip(columns, widths_of):
-                left = x + (width - offset - col_w if flip else offset)
+            for number_, (column_items, col_w) in enumerate(zip(columns, widths_of)):
+                shift = int(round(between * number_))   # 累積の実数から丸める（誤差を蓄積しない）
+                left = x + (width - offset - shift - col_w if flip else offset + shift)
                 iy = y
                 for item, size, _ in column_items:
                     frame = item["frame"]
                     align = cross(item["info"].align or spec.align)
                     a = autos(item)
-                    if align == "stretch" and (frame is None or frame.widths[0] is None):
+                    if (align == "stretch" and (frame is None or frame.widths[0] is None)
+                            and not (a[1] or a[3])):
                         iw = col_w
                     else:
                         iw = min(col_w, content_size(item, False) + item["sides"])
                     if a[1] or a[3]:
-                        # 段6cq: 列の中の横方向の margin:auto は列の余りを吸収する。
+                        # 段6cq: 列の中の横方向の margin:auto は列の余りを吸収する（stretch より優先）。
                         ix = left + ((col_w - iw) // 2 if a[1] and a[3] else col_w - iw if a[3] else 0)
                     else:
                         ix = left + {"start": 0, "center": (col_w - iw) // 2, "end": col_w - iw, "stretch": 0}[align]
@@ -7004,7 +7011,7 @@ class Document(PageParser):
                     if basis is not None and h > bottom - iy and frame is not None and frame.heights[0] is None:
                         self.stretch_paint(out, first, len(out), frame, ix, iw, iy, bottom - iy, h - (bottom - iy), scale, unit)
                     iy += h + row_gap
-                offset += col_w + column_gap + int(round(between))
+                offset += col_w + column_gap
             y = y + fixed_height
         elif column:
             # 列方向: 主軸は縦。flex-basis は高さの下限として、flex-grow は height が確定しているときの
