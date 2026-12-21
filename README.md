@@ -3038,7 +3038,7 @@ CSS 2.1 の優先（セル > 行 > 行グループ > 列 > 列グループ > 表
 ### flex・grid アイテム（現行の確認・固定）
 
 - アイテムの幅（`px`・`calc()`）から高さ、高さから幅は、通常の箱と同じ規則で決まる（行・列の flex、grid のトラック内。試験で固定）。`flex: 1` で伸びたアイテムは、伸びた幅から比率で高さを求める（現行の動作を固定）。
-- 未対応: `align-self: stretch` などで交差軸が引き伸ばされる場合の比率との優先関係、`flex-basis` と比率の相互作用、grid の自動配置での比率による行の高さの再計算。`aspect-ratio` を使わない flex・grid の表示は変えない。
+- 未対応: `align-self: stretch` などで交差軸が引き伸ばされる場合の比率との優先関係、`flex-basis` と比率の相互作用（`flex-basis: <px>` は `width` と同じ配置になることだけ固定）、grid の自動配置での比率による行の高さの再計算。`aspect-ratio` を使わない flex・grid の表示は変えない。
 
 ### 置換要素の `auto <比率>`
 
@@ -3070,11 +3070,11 @@ CSS 2.1 の優先（セル > 行 > 行グループ > 列 > 列グループ > 表
 ### 対応範囲
 
 - 段6cl の `min-height` / `max-height` → 幅の移しで、明示した `min-width` / `max-width` が `%`・`calc()` のときも合わせる（`max(<px>, <式>)` / `min(<px>, <式>)`）。`min` が `max` より優先される（CSS と同じ）。
-- `inline-block` の指定高さ（`height`）に、より小さい `max-height`（と `min-height`）を掛ける（比率なし・比率あり。`min-height` > `max-height` なら min 優先）。比率ありのときの幅は切り詰め前の高さから決まる。ブロックは従来どおり。
+- `inline-block` の指定高さ（`height`）に、より小さい `max-height`（と `min-height`）を掛ける（比率なし・比率あり。`min-height` > `max-height` なら min 優先）。比率ありのときの幅は切り詰め後の高さから決まる（`height:50px; max-height:30px; aspect-ratio:2` は内容幅 60）。ブロックは従来どおり。
 
 ### 現行維持（試験で固定。未対応）
 
-- flex で交差軸が引き伸ばされる場合は stretch が比率の高さに優先する（`align-items: flex-start` では比率の高さ）。`flex-basis` と比率の相互作用、grid の行高の比率による再計算は行わない。
+- flex で交差軸が引き伸ばされる場合は stretch が比率の高さに優先する（`align-items: flex-start` では比率の高さ）。`flex-basis` と比率の相互作用（`flex-basis: <px>` は `width` と同じ配置になることだけ固定）、grid の行高の比率による再計算は行わない。
 
 ### `@supports` と `@container style()`
 

@@ -31,7 +31,7 @@ class MaxHeightClampTests(unittest.TestCase):
     def test_inline_block_height_is_clamped_by_max_height(self):
         self.assertEqual(outer(inline("height:50px;max-height:30px")), [0, 0, 20, 34])
 
-    def test_with_a_ratio_the_width_follows_the_unclamped_height(self):
+    def test_with_a_ratio_the_width_follows_the_clamped_height(self):
         self.assertEqual(outer(inline("height:50px;aspect-ratio:2;max-height:30px")), [0, 0, 64, 34])
 
     def test_min_height_wins_over_max_height(self):
@@ -54,6 +54,13 @@ class PinnedCurrentBehaviourTests(unittest.TestCase):
     def test_flex_start_keeps_the_ratio_height(self):
         html = f'<div style="{FLEX};align-items:flex-start"><div style="width:80px;aspect-ratio:2;{B}">a</div><div style="height:80px">b</div></div><p>x</p>'
         self.assertEqual(at(html, "b")[0], 86)
+
+    def test_flex_basis_behaves_like_width_for_a_ratio_item(self):
+        a = f'<div style="{FLEX};align-items:flex-start"><div style="flex-basis:80px;aspect-ratio:2;{B}">a</div><div>b</div></div><p>x</p>'
+        b = a.replace("flex-basis:80px", "width:80px")
+        self.assertEqual(at(a, "b")[0], 86)
+        self.assertEqual(at(a, "x")[1], 48)
+        self.assertEqual((at(a, "b"), at(a, "x")), (at(b, "b"), at(b, "x")))
 
     def test_grid_auto_rows_follow_the_ratio(self):
         html = f'<div style="{GRID}"><div style="aspect-ratio:1;{B}">a</div><div>b</div></div><p>x</p>'
