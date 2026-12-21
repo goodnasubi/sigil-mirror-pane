@@ -1411,7 +1411,14 @@ def declarations(source):
                 else:
                     result[name] = pending
             else:
-                result.update(parse_value(name, value))
+                parsed = parse_value(name, value)
+                spec = parsed.get(name)
+                # 段6da: 配置時に負になる式に備えて直前の指定を残す。
+                if isinstance(spec, (IntrinsicWidth, IntrinsicLimit)) and isinstance(spec.limit, Relative):
+                    previous = result.get(name, normal.get(name))
+                    if not isinstance(previous, Pending):
+                        spec.previous = previous
+                result.update(parsed)
         except ValueError:
             continue
     normal.update(important)
@@ -1427,9 +1434,11 @@ class IntrinsicWidth(str):
     # 段6cu: width: min-content / max-content / fit-content。width の値そのものに持たせ、var()・calc() の後勝ちにも追随する。
     # 様式の組み立ての先頭で取り出し、props の width は未指定（auto）に戻す（表・列など他の消費者には渡らない）。
     # 段6cv: fit-content(<長さ>) は limit に（数, %か）を持つ。min-width / max-width の内在寸法は lo / hi（IntrinsicLimit）に載せ替える。
-    limit = None
+    limit = previous = None
     lo = None
     hi = None
+    border_box = False
+    cq = None
 
     def __bool__(self):
         return True
@@ -1441,7 +1450,7 @@ class IntrinsicWidth(str):
 
 class IntrinsicLimit(str):
     # 段6cv: min-width / max-width の min-content / max-content / fit-content / fit-content(<長さ>)。値そのものに持たせる。
-    limit = None
+    limit = previous = None
 
 
 def column_limit(value, cq=None):
@@ -1451,14 +1460,23 @@ def column_limit(value, cq=None):
     return value._replace(cq=cq) if isinstance(value, Relative) else value
 
 
-FIT_CONTENT_LENGTH = re.compile(r"fit-content\(\s*([^()]*?)\s*\)")
-
-
 def content_size(value):
-    # 段6cv: 内在寸法キーワード（fit-content(<長さ>) を含む）なら (種類, 上限) を返す。上限は (数, %か)。長さは px・em・rem・% の非負だけ。
+    # 段6cv: 内在寸法キーワード（fit-content(<長さ>) を含む）なら (種類, 上限) を返す。上限は (数, %か) または配置時に解決する Relative。
     if value in CONTENT_SIZES:
         return value, None
-    if (inner := FIT_CONTENT_LENGTH.fullmatch(value)) and (match := LENGTH.fullmatch(inner[1])):
+    if not (value.startswith("fit-content(") and value.endswith(")")):
+        return None
+    arg = value[len("fit-content("):-1].strip()
+    if arg.startswith("calc("):
+        parsed = calculate(arg)
+        if not parsed or parsed[1] is False:
+            return None
+        if "%" in arg or parsed[0] is None:
+            return "fit-content", Relative(arg)
+        if parsed[0] < 0:
+            return None
+        return "fit-content", (min(1638400, parsed[0]), False)
+    if match := LENGTH.fullmatch(arg):
         number, unit = float(match[1]), match[2]
         if number < 0 or not math.isfinite(number) or (unit and unit.startswith("cq")) or (not unit and number):
             return None
@@ -2486,8 +2504,8 @@ StickyEntry = namedtuple("StickyEntry", "rows top bottom top_px bottom_px xspec 
 # float は "left"・"right"、clear は "left"・"right"・"both"、offset は position の
 # (top, right, bottom, left)、position は "relative"・"absolute"・"fixed"・"sticky"、
 # z_index は配置済み要素の整数値。いずれも継承しない。
-Frame = namedtuple("Frame", "edges widths heights clip background float clear offset position z_index flex item ratio intrinsic",
-                   defaults=(None, None, None, None, None, None, None, None, None))
+Frame = namedtuple("Frame", "edges widths heights clip background float clear offset position z_index flex item ratio intrinsic content_bounds",
+                   defaults=(None,) * 10)
 EMPTY_EDGES = (Edge(0, 0, 0, "none", "transparent"),) * 4
 
 
@@ -2874,6 +2892,9 @@ def parse_value(name, value):
             result[name].limit = spec[1]
         elif name in ("min-width", "max-width") and (spec := content_size(value)):
             # 段6cv: min-width / max-width の内在寸法キーワード（ブロックだけが解釈する）。
+            result[name] = IntrinsicLimit(spec[0])
+            result[name].limit = spec[1]
+        elif name in HEIGHT_KEYS and (spec := content_size(value)) and spec[1] is not None:
             result[name] = IntrinsicLimit(spec[0])
             result[name].limit = spec[1]
         elif name in HEIGHT_KEYS and value in CONTENT_SIZES:
@@ -4639,12 +4660,30 @@ class Stylesheet:
             if found:
                 props[key] = None   # 段6cv: min-width / max-width の内在寸法キーワードも枠だけが持つ。
         intrinsic = None
-        if lo_kw or hi_kw:
+        if width_kw or lo_kw or hi_kw:
             intrinsic = IntrinsicWidth(width_kw or "")
             intrinsic.limit = width_kw.limit if width_kw else None
             intrinsic.lo, intrinsic.hi = lo_kw, hi_kw
-        elif width_kw:
-            intrinsic = width_kw
+            intrinsic.previous = width_kw.previous if width_kw else None
+            intrinsic.cq = cq
+        # 段6da: 高さの両内在寸法は一致する。引数は有効性だけを判定し、上下限は枠を閉じるときに適用する。
+        content_bounds = set()
+        for key in HEIGHT_KEYS:
+            spec = props.get(key)
+            while isinstance(spec, IntrinsicLimit):
+                limit = spec.limit
+                relative = isinstance(limit, Relative)
+                percent = "%" in limit.source if relative else limit[1]
+                valid = not percent or parent.definite is not None
+                if valid and relative:
+                    parsed = calculate(limit.source, parent.definite or 0, cq)
+                    if not parsed or parsed[0] is None or parsed[0] < 0:
+                        spec = props[key] = spec.previous
+                        continue
+                props[key] = CONTENT_HEIGHT if valid else None
+                if valid and key != "height":
+                    content_bounds.add(key)
+                break
         if tag == "mark":
             props.setdefault("background-color", "#ffff00")
         elif tag in ("code", "pre", "kbd", "samp", "var", "tt"):
@@ -4699,6 +4738,8 @@ class Stylesheet:
         bsizing = props.get("box-sizing")
         bsizing = parent.bsizing if bsizing == "inherit" else bsizing if bsizing in (
             "content-box", "border-box") else "content-box"
+        if intrinsic:
+            intrinsic.border_box = bsizing == "border-box"
         # 段6bx: 非ブロック要素の display: table / inline-table も表自身の枠を持つ。
         is_table_disp = (disp_val in ("table", "block table", "inline-table", "inline table")
                          and tag not in ("html", "body") and tag not in TABLE_TAGS)
@@ -4817,7 +4858,7 @@ class Stylesheet:
             definite, low, high = heights
             if definite is not None:
                 definite = max(low or 0, min(definite, high if high is not None else definite))
-            sized = any(v is not None for v in heights) or ratio_frame is not None
+            sized = any(v is not None for v in heights) or ratio_frame is not None or bool(content_bounds)
             floating = clear = offset = position = z_index = flex = item = None
             if ((tag in BLOCKS and tag not in TABLE_TAGS) or is_table_disp) and table_role is None:
                 # 段6bc/6bd/6be: 表の内部・html・body・行内要素の指定は無視する。非表示の要素は浮動・絶対・固定・粘着・重なり順の対象にしない。
@@ -4926,12 +4967,13 @@ class Stylesheet:
                              if f.edges is not EMPTY_EDGES or any(f.widths)
                              or any(v is not None for v in f.heights)
                              or f.float or f.clear or f.offset or f.flex or f.item
-                             or f.position in ("absolute", "fixed") or f.z_index is not None or f.ratio or f.intrinsic)
+                             or f.position in ("absolute", "fixed") or f.z_index is not None or f.ratio or f.intrinsic or f.content_bounds)
             if (real_frame and real_count < 8) or (not is_table_struct and position in ("relative", "sticky") and not real_frame and len(boxes) < 64):
                 clip = (sized or out_of_flow) and props.get("overflow") in ("hidden", "clip")
                 frame_bg = background if (sized or out_of_flow or is_inline_box) else None
                 boxes += (Frame(edges or EMPTY_EDGES, limits, heights, clip, frame_bg,
-                                floating, clear, offset, position, z_index, flex, item, ratio_frame, intrinsic),)
+                                floating, clear, offset, position, z_index, flex, item, ratio_frame, intrinsic,
+                                frozenset(content_bounds) or None),)
                 flexc = (False if flex is None or isinstance(flex, BlockBox)
                          else "grid" if isinstance(flex, GridBox) else "flex")
         elif edges:
@@ -6508,6 +6550,11 @@ class Document(PageParser):
                     height = max(height, ratio_height(frame.ratio, box, box.width - box.inset[1] - box.inset[3]))
                 if high is not None:
                     height = min(height, round(high * scale))
+                if frame.content_bounds:
+                    if "max-height" in frame.content_bounds:
+                        height = min(height, natural)
+                    if "min-height" in frame.content_bounds:
+                        height = max(height, natural)
                 height = max(height, round((low or 0) * scale))
                 if box.absolute or box.fixed:
                     if height < natural and frame.clip:
@@ -6778,31 +6825,50 @@ class Document(PageParser):
                         natural = width
                         shrink = isinstance(frame.flex, BlockBox) and frame.flex.kind == "table"
                         keyword = frame.intrinsic if frame.intrinsic and not (isinstance(frame.flex, BlockBox) and frame.flex.kind != "flow-root") else None
-                        if (floating or shrink or (keyword and keyword.kind)) and preferred is None:
-                            # 段6cu: width: min-content / max-content / fit-content のブロックは内容の幅（min-content は最小幅）に縮む。
-                            # 段6cv: fit-content(<長さ>) は min(max-content, max(min-content, 長さ))。
-                            natural = self.natural_width(blocks, position, index, frame, keyword is not None and keyword.kind == "min-content")
-                            if keyword is not None and keyword.kind == "fit-content" and keyword.limit is not None:
-                                natural = min(self.natural_width(blocks, position, index, frame),
-                                              max(self.natural_width(blocks, position, index, frame, True),
-                                                  pixels(keyword.limit, width, scale)))
+                        if keyword:
+                            # 段6da: 外寸から margin を除く枠線と padding だけを引いてから内在幅と比較する。
+                            trim = sides - box.margin[1] - box.margin[3] if keyword.border_box else 0
+
+                            def content_px(spec):
+                                while isinstance(spec.limit, Relative):
+                                    parsed = calculate(spec.limit.source, width / scale, keyword.cq)
+                                    if parsed and parsed[0] is not None and parsed[0] >= 0:
+                                        limit = (min(parsed[0], 1638400), False)
+                                        break
+                                    spec = spec.previous
+                                    if spec is None:
+                                        return None
+                                    if isinstance(spec, Relative):
+                                        spec = spec._replace(cq=keyword.cq)
+                                    if not isinstance(spec, (IntrinsicWidth, IntrinsicLimit)):
+                                        return max(0, pixels(spec, width, scale) - trim)
+                                else:
+                                    limit = spec.limit
+                                if spec == "min-content":
+                                    return self.natural_width(blocks, position, index, frame, True)
+                                most = self.natural_width(blocks, position, index, frame)
+                                if spec != "fit-content" or (isinstance(spec, IntrinsicWidth) and limit is None):
+                                    return most
+                                least = self.natural_width(blocks, position, index, frame, True)
+                                available = pixels(limit, width, scale) - trim if limit else max(1, width - sides)
+                                return min(most, max(least, available))
+
+                        if preferred is None:
+                            resolved = content_px(keyword) if keyword and keyword.kind else None
+                            if resolved is not None:
+                                natural = resolved
+                            elif floating or shrink:
+                                natural = self.natural_width(blocks, position, index, frame)
                         target = min(pixels(preferred, width, scale, natural),
                                      pixels(maximum, width, scale, width))
-                        content = max(1, pixels(minimum, width, scale), target)
-                        if keyword is not None and (keyword.lo or keyword.hi):
-                            # 段6cv: min-width / max-width の内在寸法キーワード。max は上限、min は下限（min が勝つ）。
-                            def content_px(spec):
-                                most = self.natural_width(blocks, position, index, frame)
-                                least = self.natural_width(blocks, position, index, frame, True)
-                                if spec == "min-content":
-                                    return least
-                                if spec == "fit-content":
-                                    return min(most, max(least, pixels(spec.limit, width, scale) if spec.limit else max(1, width - sides)))
-                                return most
-                            if keyword.hi:
-                                content = max(1, min(content, content_px(keyword.hi)))
-                            if keyword.lo:
-                                content = max(content, content_px(keyword.lo))
+                        # 空の内容で上限が枠線・padding 以下なら、外寸にはその合計だけが残る。
+                        floor = 0 if keyword and trim and keyword.limit else 1
+                        content = max(floor, pixels(minimum, width, scale), target)
+                        if keyword:
+                            if keyword.hi and (high := content_px(keyword.hi)) is not None:
+                                content = max(0 if trim and keyword.hi.limit else 1, min(content, high))
+                            if keyword.lo and (low := content_px(keyword.lo)) is not None:
+                                content = max(content, low)
                         box.width = min(width, content + sides)
                         if not floating and (frame.edges[1].auto or frame.edges[3].auto):
                             # 段6bo: 左右の margin:auto が余り（外寸の幅との差）を吸収する。両側は半分ずつ（中央寄せ）、
@@ -6825,7 +6891,7 @@ class Document(PageParser):
                 else:
                     box, x = active[index][1:3]
                 x += box.inset[3]
-                width = box.width - box.inset[1] - box.inset[3]
+                width = max(1, box.width - box.inset[1] - box.inset[3])
                 if index < style.container:
                     containing = width
             if flex_index is not None:

@@ -3482,3 +3482,20 @@ CSS 2.1 の優先（セル > 行 > 行グループ > 列 > 列グループ > 表
 ### 未対応
 
 省略形の `subgrid` など従来対象外の構文は引き続き扱わない。段6cy の 9 通りの仮寸法でどれも成立しない式は、実寸で正になり得ても構文検査を通らない。
+
+## 段6da　aspect-ratio・内在寸法残り補完9
+
+### 対応範囲
+
+- ブロックの `width`・`min-width`・`max-width` で `fit-content(calc(...))` を解釈する。% は包含幅、em・rem は既存の calc と同じ 16px 基準。例えば `fit-content(calc(50px + 50px))` は `fit-content(100px)` と同じ幅になる。
+- `box-sizing: border-box` では引数の外寸から左右の枠線と padding を引き、内容幅を min-content 以上、max-content 以下に収める。margin は引かない。内容幅が 0 でも枠線と padding は残る。
+- `height`・`min-height`・`max-height` の `fit-content(<長さ>)`（calc を含む）は、ブロック方向の最小・最大内容寸法が一致するため、内容の高さをそれぞれ高さ・下限・上限に使う。`height` では aspect-ratio による高さを使わない。高さの % は包含高さが確定した場合だけ解決する。
+- `@supports` も同じ構文を受け付ける。段6cv の試験では不正例の `calc(10px + 5px)` を `calc(10px + )` に差し替え、`(min-height: fit-content(10px))` の期待値を偽から真に変更した。
+
+### 現行維持
+
+負の長さと解決後に負になる calc は、CSS のように 0 にクランプせず、その宣言だけを無効にする。既存の内在寸法キーワード、content-box の長さ指定、cq 単位の解決経路、上限（MAX_*）と信頼境界は変更しない。画像・動画・サブリソースの取得は始めない。
+
+### 未対応
+
+flex・grid アイテム、inline-block、表の内在幅は段6cv と同じく対象外。calc を介さない cq 単位の長さ引数は扱わない。配置時に負と判明した式について、別規則にさかのぼってカスケードを再計算する処理はない。

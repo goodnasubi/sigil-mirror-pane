@@ -81,7 +81,7 @@ class FitContentLengthTests(unittest.TestCase):
     def test_invalid_arguments_are_ignored(self):
         plain = outer(block(""))
         for bad in ("fit-content(auto)", "fit-content()", "fit-content(1fr)", "fit-content(-5px)", "fit-content(10)",
-                    "fit-content(10px 20px)", "fit-content(calc(10px + 5px))"):
+                    "fit-content(10px 20px)", "fit-content(calc(10px + ))"):
             with self.subTest(bad=bad):
                 self.assertEqual(outer(block("width:" + bad)), plain)
         # 不正な宣言だけを無視し、後続の規則は効く。
@@ -136,7 +136,7 @@ class SupportsTests(unittest.TestCase):
                 ("(max-width: min-content)", True), ("(max-width: max-content)", True), ("(max-width: fit-content)", True),
                 ("(width: fit-content(100px))", True), ("(max-width: fit-content(50%))", True),
                 ("(width: fit-content(auto))", False), ("(width: fit-content(1fr))", False), ("(width: fit-content())", False),
-                ("(min-width: content)", False), ("(max-width: bogus)", False), ("(min-height: fit-content(10px))", False),
+                ("(min-width: content)", False), ("(max-width: bogus)", False), ("(min-height: fit-content(10px))", True),
                 ("(width: min-content)", True), ("(max-height: min-content)", True)]:
             with self.subTest(cond=cond):
                 self.assertIs(supports_matches(cond), expected)
