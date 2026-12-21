@@ -8084,16 +8084,29 @@ class Document(PageParser):
         row_ys, row_bottoms = rows
         last = len(row_ys) - 1
         fills, borders = [], []
-        for index, cell, left, right, (background, lines), shared in paints:
+        for index, cell, left, right, (background, lines), column, boundary in paints:
             end = min(last, index + cell.rowspan - 1)
-            top = row_ys[index] + (share * index if extra > 0 else 0)
-            bottom = row_bottoms[end] + ((extra if end == last else share * (end + 1)) if extra > 0 else 0)
+
+            def span_of(first, stop):
+                return (row_ys[first] + (share * first if extra > 0 else 0),
+                        row_bottoms[stop] + ((extra if stop == last else share * (stop + 1)) if extra > 0 else 0))
+
+            top, bottom = span_of(index, end)
             if background and not cell.own_bg:
                 fills.append((left, top, right, bottom, background))
             kept = [(side, w * size_scale, st, col) for side, w, st, col in lines
-                    if not (side == 3 and (w, st, col) in shared)
-                    and side not in cell.own_sides and (side in (1, 3) or (side == 0 and index == 0)
+                    if side not in cell.own_sides and (side in (1, 3) or (side == 0 and index == 0)
                                                        or (side == 2 and end == last))]
+            if boundary is not None and column:
+                # collapse では、左辺は行ごとに「境界に同種の線が実際に描かれる行」だけ省く（跨ぐ行で表示が混ざっても 1 本）。
+                segments = [line for line in kept if line[0] == 3]
+                kept = [line for line in kept if line[0] != 3]
+                for row in range(index, end + 1):
+                    row_top, row_bottom = span_of(row, row)
+                    shown = [line for line in segments if (line[1] // size_scale, line[2], line[3])
+                             not in boundary.get((row, column - 1), ())]
+                    if shown:
+                        borders.append((left, row_top, right, row_bottom, shown))
             if kept:
                 borders.append((left, top, right, bottom, kept))
         if fills or borders:
@@ -8246,18 +8259,18 @@ class Document(PageParser):
                 if cell.visible and not (cell.hide_empty and not table.collapse and self.blocks_empty(cell.blocks)):
                     for c in range(column, column + span):
                         paint = table.col_paint[c] if c < len(table.col_paint) else None
+                        # 境界（列 c の右）に実際に描かれる同種の線を行ごとに記録する。左の列の右辺（その列に指定があるとき）、
+                        # またはセル自身の右端の右辺。列の指定の有無にかかわらず記録する。
+                        edge = next((line[1:] for line in paint[1] if line[0] == 1), None) if paint else None
+                        if 1 not in cell.own_sides:
+                            if edge:
+                                for r in range(index, index + cell.rowspan):
+                                    boundary.setdefault((r, c), set()).add(edge)
+                        elif c == column + span - 1:
+                            boundary.setdefault((index, c), set()).add(cell.own_sides[1])
                         if paint:
-                            # 左の列との境界に実際に描かれる同種の線（左の列の右辺、またはセル自身の右端の右辺）がある行だけ、
-                            # 右の列の同種の左辺を統合する。
                             paints.append((index, cell, x + starts[c] * size, x + (starts[c] + natural[c]) * size, paint,
-                                           boundary.get((index, c - 1), ()) if table.collapse else ()))
-                            edge = next((line[1:] for line in paint[1] if line[0] == 1), None)
-                            if 1 not in cell.own_sides:
-                                if edge:
-                                    for r in range(index, index + cell.rowspan):
-                                        boundary.setdefault((r, c), set()).add(edge)
-                            elif c == column + span - 1:
-                                boundary.setdefault((index, c), set()).add(cell.own_sides[1])
+                                           c, boundary if table.collapse else None))
                     placed.append((index, cell, column, span,
                                    self.cell_border(out, start, x + left * size, x + right * size, cell)))
             # 段6br: 表セル（td/th）の vertical-align（top / middle / bottom / baseline）。

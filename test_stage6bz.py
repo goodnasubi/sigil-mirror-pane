@@ -263,7 +263,7 @@ class ReviewFixTests(unittest.TestCase):
         html = ('<table style="border-collapse:collapse"><colgroup><col style="border:1px solid #000">'
                 '<col style="border:1px solid #000"></colgroup>'
                 '<tr><td style="visibility:hidden">a</td><td>b</td></tr></table>')
-        self.assertEqual(sides(html), [[0, 1, 2, 3]])
+        self.assertEqual(sorted(side for lines in sides(html) for side in lines), [0, 1, 2, 3])
 
     def test_cell_own_right_border_is_the_boundary(self):
         # セル自身の右辺が境界に描かれるときは、右の列の同種の左辺を省いて 1 本にする。
@@ -290,3 +290,27 @@ class ReviewFixTests(unittest.TestCase):
         lefts = [(top, [s for s, *_ in lines].count(3)) for left, top, right, bottom, lines in borders(html)
                  if left > 0 and any(s == 3 for s, *_ in lines)]
         self.assertEqual([top for top, _ in lefts], [20])  # 1 行目は右辺と統合、2 行目は右列の左辺が残る
+
+    def boundary_lefts(self, html):
+        # 右列の左辺（side 3）の区間を (上, 下) で返す。
+        return sorted((top, bottom) for left, top, right, bottom, lines in borders(html)
+                      if left > 0 and any(side == 3 for side, *_ in lines))
+
+    def test_rowspan_right_cell_boundary_is_decided_per_row(self):
+        col = '<colgroup><col style="border:1px solid #000"><col style="border:1px solid #000"></colgroup>'
+        head = f'<table style="border-collapse:collapse">{col}'
+        # 表示 → 非表示: 2 行目は左の区間が描かれないので右列の左辺を残す。
+        shown_hidden = head + '<tr><td>a</td><td rowspan="2">b</td></tr><tr><td style="visibility:hidden">c</td></tr></table>'
+        self.assertEqual(self.boundary_lefts(shown_hidden), [(20, 40)])
+        # 非表示 → 表示: 1 行目だけ残す。
+        hidden_shown = head + '<tr><td style="visibility:hidden">a</td><td rowspan="2">b</td></tr><tr><td>c</td></tr></table>'
+        self.assertEqual(self.boundary_lefts(hidden_shown), [(0, 20)])
+        # 左セル自身の右辺がある行も同じ。
+        own = head + ('<tr><td style="border-right:1px solid #000">a</td><td rowspan="2">b</td></tr>'
+                      '<tr><td style="visibility:hidden">c</td></tr></table>')
+        self.assertEqual(self.boundary_lefts(own), [(20, 40)])
+
+    def test_cell_right_border_merges_even_without_left_column_paint(self):
+        html = ('<table style="border-collapse:collapse"><colgroup><col><col style="border:1px solid #000"></colgroup>'
+                '<tr><td style="border-right:1px solid #000">a</td><td>b</td></tr></table>')
+        self.assertFalse(self.boundary_lefts(html))
