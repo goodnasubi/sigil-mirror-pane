@@ -1426,7 +1426,39 @@ CONTENT_SIZES = ("min-content", "max-content", "fit-content")
 class IntrinsicWidth(str):
     # 段6cu: width: min-content / max-content / fit-content。width の値そのものに持たせ、var()・calc() の後勝ちにも追随する。
     # 様式の組み立ての先頭で取り出し、props の width は未指定（auto）に戻す（表・列など他の消費者には渡らない）。
-    pass
+    # 段6cv: fit-content(<長さ>) は limit に（数, %か）を持つ。min-width / max-width の内在寸法は lo / hi（IntrinsicLimit）に載せ替える。
+    limit = None
+    lo = None
+    hi = None
+
+    def __bool__(self):
+        return True
+
+    @property
+    def kind(self):
+        return str(self) or None
+
+
+class IntrinsicLimit(str):
+    # 段6cv: min-width / max-width の min-content / max-content / fit-content / fit-content(<長さ>)。値そのものに持たせる。
+    limit = None
+
+
+FIT_CONTENT_LENGTH = re.compile(r"fit-content\(\s*([^()]*?)\s*\)")
+
+
+def content_size(value):
+    # 段6cv: 内在寸法キーワード（fit-content(<長さ>) を含む）なら (種類, 上限) を返す。上限は (数, %か)。長さは px・em・rem・% の非負だけ。
+    if value in CONTENT_SIZES:
+        return value, None
+    if (inner := FIT_CONTENT_LENGTH.fullmatch(value)) and (match := LENGTH.fullmatch(inner[1])):
+        number, unit = float(match[1]), match[2]
+        if number < 0 or not math.isfinite(number) or (unit and unit.startswith("cq")) or (not unit and number):
+            return None
+        if unit in ("em", "rem"):
+            number *= 16
+        return "fit-content", (min(1638400, number), unit == "%")
+    return None
 
 
 CONTENT_HEIGHT = "content"   # height: min-content 等の値（指定なしと同じだが、aspect-ratio で高さを決めない）
@@ -2790,8 +2822,13 @@ def parse_value(name, value):
             result[name] = (0.0, False)
         elif name in LENGTH_KEYS and name not in GAP_KEYS and value == ("none" if name.startswith("max-") else "auto"):
             result[name] = None
-        elif name == "width" and value in CONTENT_SIZES:
-            result[name] = IntrinsicWidth(value)
+        elif name == "width" and (spec := content_size(value)):
+            result[name] = IntrinsicWidth(spec[0])
+            result[name].limit = spec[1]
+        elif name in ("min-width", "max-width") and (spec := content_size(value)):
+            # 段6cv: min-width / max-width の内在寸法キーワード（ブロックだけが解釈する）。
+            result[name] = IntrinsicLimit(spec[0])
+            result[name].limit = spec[1]
         elif name in HEIGHT_KEYS and value in CONTENT_SIZES:
             # 段6ct: 高さの min-content / max-content / fit-content は内容の高さ。高さ auto と同じ（指定なし）だが、
             # height では aspect-ratio から高さを求めない（値そのものに印を持つので、var()・calc() の後勝ちでも追随する）。
@@ -4550,6 +4587,17 @@ class Stylesheet:
         width_kw = props.get("width") if isinstance(props.get("width"), IntrinsicWidth) else None
         if width_kw:
             props["width"] = None   # 段6cu: 幅の内在寸法キーワードは枠だけが持つ（他の消費者には auto に見せる）。
+        lo_kw, hi_kw = (props.get(key) if isinstance(props.get(key), IntrinsicLimit) else None for key in ("min-width", "max-width"))
+        for key, found in (("min-width", lo_kw), ("max-width", hi_kw)):
+            if found:
+                props[key] = None   # 段6cv: min-width / max-width の内在寸法キーワードも枠だけが持つ。
+        intrinsic = None
+        if lo_kw or hi_kw:
+            intrinsic = IntrinsicWidth(width_kw or "")
+            intrinsic.limit = width_kw.limit if width_kw else None
+            intrinsic.lo, intrinsic.hi = lo_kw, hi_kw
+        elif width_kw:
+            intrinsic = width_kw
         if tag == "mark":
             props.setdefault("background-color", "#ffff00")
         elif tag in ("code", "pre", "kbd", "samp", "var", "tt"):
@@ -4803,13 +4851,13 @@ class Stylesheet:
                 # 段6bp: 左右 margin:auto の表は、表の幅（収縮幅）に合わせて中央に寄せる。
                 flex = BlockBox(False, "table")
             if tag in TABLE_TAGS or is_table_disp or is_table_struct or table_role is not None:
-                width_kw = None   # 段6cu: 表の width の内在寸法キーワードは従来どおり auto と同じ（未対応）。
+                width_kw = intrinsic = None   # 段6cu: 表の width の内在寸法キーワードは従来どおり auto と同じ（未対応。段6cv の min-width / max-width も同じ）。
             out_of_flow = position in ("absolute", "fixed")
             # 段6bv: display: table-row / 行グループの height は、中のセルへ引き継ぐ高さだけの枠にする。
             real_frame = (is_table_struct and heights[0] is not None) or (
                 not is_table_struct
                 and bool(edges or any(limits) or sized or floating or clear or offset
-                         or out_of_flow or z_index is not None or flex or item or width_kw))
+                         or out_of_flow or z_index is not None or flex or item or intrinsic))
             real_count = sum(1 for f in boxes
                              if f.edges is not EMPTY_EDGES or any(f.widths)
                              or any(v is not None for v in f.heights)
@@ -4819,7 +4867,7 @@ class Stylesheet:
                 clip = (sized or out_of_flow) and props.get("overflow") in ("hidden", "clip")
                 frame_bg = background if (sized or out_of_flow or is_inline_box) else None
                 boxes += (Frame(edges or EMPTY_EDGES, limits, heights, clip, frame_bg,
-                                floating, clear, offset, position, z_index, flex, item, ratio_frame, width_kw),)
+                                floating, clear, offset, position, z_index, flex, item, ratio_frame, intrinsic),)
                 flexc = (False if flex is None or isinstance(flex, BlockBox)
                          else "grid" if isinstance(flex, GridBox) else "flex")
         elif edges:
@@ -6662,12 +6710,32 @@ class Document(PageParser):
                         sides = box.inset[1] + box.inset[3]
                         natural = width
                         shrink = isinstance(frame.flex, BlockBox) and frame.flex.kind == "table"
-                        if (floating or shrink or (frame.intrinsic and not (isinstance(frame.flex, BlockBox) and frame.flex.kind != "flow-root"))) and preferred is None:
+                        keyword = frame.intrinsic if frame.intrinsic and not (isinstance(frame.flex, BlockBox) and frame.flex.kind != "flow-root") else None
+                        if (floating or shrink or (keyword and keyword.kind)) and preferred is None:
                             # 段6cu: width: min-content / max-content / fit-content のブロックは内容の幅（min-content は最小幅）に縮む。
-                            natural = self.natural_width(blocks, position, index, frame, frame.intrinsic == "min-content")
+                            # 段6cv: fit-content(<長さ>) は min(max-content, max(min-content, 長さ))。
+                            natural = self.natural_width(blocks, position, index, frame, keyword is not None and keyword.kind == "min-content")
+                            if keyword is not None and keyword.kind == "fit-content" and keyword.limit is not None:
+                                natural = min(self.natural_width(blocks, position, index, frame),
+                                              max(self.natural_width(blocks, position, index, frame, True),
+                                                  pixels(keyword.limit, width, scale)))
                         target = min(pixels(preferred, width, scale, natural),
                                      pixels(maximum, width, scale, width))
                         content = max(1, pixels(minimum, width, scale), target)
+                        if keyword is not None and (keyword.lo or keyword.hi):
+                            # 段6cv: min-width / max-width の内在寸法キーワード。max は上限、min は下限（min が勝つ）。
+                            def content_px(spec):
+                                most = self.natural_width(blocks, position, index, frame)
+                                least = self.natural_width(blocks, position, index, frame, True)
+                                if spec == "min-content":
+                                    return least
+                                if spec == "fit-content":
+                                    return min(most, max(least, pixels(spec.limit, width, scale) if spec.limit else max(1, width - sides)))
+                                return most
+                            if keyword.hi:
+                                content = max(1, min(content, content_px(keyword.hi)))
+                            if keyword.lo:
+                                content = max(content, content_px(keyword.lo))
                         box.width = min(width, content + sides)
                         if not floating and (frame.edges[1].auto or frame.edges[3].auto):
                             # 段6bo: 左右の margin:auto が余り（外寸の幅との差）を吸収する。両側は半分ずつ（中央寄せ）、
