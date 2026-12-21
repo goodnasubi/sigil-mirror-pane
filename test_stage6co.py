@@ -45,6 +45,24 @@ class GridShorthandTests(unittest.TestCase):
         self.assertEqual(coords(grid("grid:100px 100px / 50px 50px")),
                          coords(grid("grid-template:100px 100px / 50px 50px")))
 
+    def test_template_and_none_forms_reset_the_implicit_tracks(self):
+        # 短縮形は暗黙トラックの長手も初期値に戻す（先行する grid-auto-* を残さない）。
+        reset = "display:grid;grid-auto-flow:column;grid-auto-columns:50px;"
+        plain = coords(grid("grid:100px 100px / 100px 100px", 5))
+        self.assertEqual(coords(grid(reset + "grid:100px 100px / 100px 100px", 5)), plain)
+        self.assertEqual(plain, [(2, 2), (102, 2), (2, 102), (102, 102), (2, 202), (0, 224)])
+        self.assertEqual(coords(grid("grid-auto-flow:column;grid:none", 5)), coords(grid("grid:none", 5)))
+        self.assertEqual(coords(grid("grid-auto-rows:80px;grid:auto-flow / 100px 100px")), TWO_COLUMNS)
+
+    def test_any_whitespace_and_case_separate_the_words(self):
+        expected = [(2, 2), (102, 2), (2, 32), (102, 32), (0, 60)]
+        for value in ("grid:auto-flow\t30px / 100px 100px", "grid:auto-flow\n30px / 100px 100px",
+                      "grid:AUTO-FLOW DENSE 30PX / 100px 100px", "grid:auto-flow\tdense\t30px / 100px 100px"):
+            with self.subTest(value=value):
+                self.assertEqual(coords(grid(value)), expected)
+        self.assertEqual(coords(grid("grid:100px 100px / auto-flow\t50px")),
+                         [(2, 2), (52, 2), (2, 102), (52, 102), (0, 200)])
+
     def test_unsupported_forms_are_ignored(self):
         # auto-flow が両側にある形・不正な値は宣言ごと無視する（grid なしと同じ並び）。
         for bad in ("grid:auto-flow 30px / auto-flow 50px", "grid:bogus", "grid:auto-flow bogus / 100px"):
@@ -106,6 +124,27 @@ class ColumnWrapTests(unittest.TestCase):
     def test_a_tall_container_keeps_more_items_in_a_column(self):
         self.assertEqual(coords(flex("flex-direction:column;flex-wrap:wrap;height:300px")),
                          [(2, 2), (2, 56), (2, 110), (2, 164), (2, 218), (66, 2), (0, 300)])
+
+    def test_flex_basis_is_a_height_lower_bound_like_nowrap(self):
+        wrap = "flex-direction:column;flex-wrap:wrap;height:120px"
+        item = "height:20px;width:60px;flex-basis:80px"
+        self.assertEqual(coords(flex(wrap, 4, item)), [(2, 2), (66, 2), (130, 2), (194, 2), (0, 120)])
+        self.assertEqual(coords(flex("flex-direction:column;height:320px", 4, item))[:4], [(2, 2), (2, 82), (2, 162), (2, 242)])
+        self.assertEqual(coords(flex(wrap, 4, "height:20px;width:60px;flex-basis:50%")),
+                         [(2, 2), (2, 62), (66, 2), (66, 62), (0, 120)])
+
+    def test_align_items_places_items_inside_the_column(self):
+        def page(align):
+            cells = ('<div style="width:100px;height:20px;border:2px solid">a</div>'
+                     '<div style="width:20px;height:20px;border:2px solid">b</div>'
+                     '<div style="height:20px;border:2px solid">c</div>')
+            return (f'<div style="display:flex;flex-direction:column;flex-wrap:wrap;height:300px;'
+                    f'align-items:{align}">{cells}</div><p>x</p>')
+        xs = lambda align: [x for _, x, _ in at(page(align))][:3]
+        self.assertEqual(xs("flex-start"), [2, 2, 2])
+        self.assertEqual(xs("center"), [2, 42, 44])
+        self.assertEqual(xs("flex-end"), [2, 82, 86])
+        self.assertEqual(xs("stretch"), [2, 2, 2])
 
     def test_wrap_reverse_is_the_same_as_wrap(self):
         self.assertEqual(coords(flex("flex-direction:column;flex-wrap:wrap-reverse;height:120px")),

@@ -2206,24 +2206,29 @@ def content_alignment(value):
     return value
 
 
+GRID_AUTO_RESET = {"grid-auto-flow": ("row", False), "grid-auto-columns": (), "grid-auto-rows": ()}
+AUTO_FLOW_WORD = re.compile(r"auto-flow(?=\s|$)", re.I)
+DENSE_WORD = re.compile(r"dense(?=\s|$)", re.I)
+
+
 def grid_shorthand(value):
     # 段6co: grid 短縮形。grid-template の形に加えて、
     #   auto-flow [dense] [<自動行>] / <列>      （grid-auto-flow: row）
     #   <行> / auto-flow [dense] [<自動列>]      （grid-auto-flow: column）
-    # 対応外の書き方は宣言を無視する。
+    # 対応外の書き方は宣言を無視する。どの形でも、短縮形が設定する暗黙トラックの長手は（書かなければ）初期値に戻す。
     text = value.strip()
     parts = _split_top_slash(text)
     if parts is None or len(parts) != 2:
-        return grid_template(value)
+        template = grid_template(value)
+        return {**GRID_AUTO_RESET, **template} if template else {}
     left, right = parts[0].strip(), parts[1].strip()
-    lower_left, lower_right = left.lower(), right.lower()
 
-    def flow(words, kind):
-        # words: auto-flow [dense] の後ろを含む文字列。 (dense, 残りの文字列) を返す。
-        rest = words[len("auto-flow"):].strip()
+    def flow(words):
+        # words: auto-flow [dense] [<自動トラック>]。 (dense, 自動トラック) を返す。
+        rest = AUTO_FLOW_WORD.sub("", words, count=1).strip()
         dense = False
-        if rest.lower() == "dense" or rest.lower().startswith("dense "):
-            dense, rest = True, rest[5:].strip()
+        if match := DENSE_WORD.match(rest):
+            dense, rest = True, rest[match.end():].strip()
         auto = ()
         if rest:
             auto = grid_auto_tracks(rest.lower())
@@ -2231,23 +2236,24 @@ def grid_shorthand(value):
                 return None
         return dense, auto
 
-    if lower_left == "auto-flow" or lower_left.startswith("auto-flow "):
-        if lower_right.startswith("auto-flow"):
+    if AUTO_FLOW_WORD.match(left):
+        if AUTO_FLOW_WORD.match(right):
             return {}
         columns = grid_tracks(right)
-        parsed = flow(left, "row")
+        parsed = flow(left)
         if columns is None or isinstance(columns, Subgrid) or parsed is None:
             return {}
         return {"grid-template-columns": columns, "grid-template-rows": (), "grid-template-areas": (),
                 "grid-auto-flow": ("row", parsed[0]), "grid-auto-rows": parsed[1], "grid-auto-columns": ()}
-    if lower_right == "auto-flow" or lower_right.startswith("auto-flow "):
+    if AUTO_FLOW_WORD.match(right):
         rows = grid_tracks(left)
-        parsed = flow(right, "column")
+        parsed = flow(right)
         if rows is None or isinstance(rows, Subgrid) or parsed is None:
             return {}
         return {"grid-template-rows": rows, "grid-template-columns": (), "grid-template-areas": (),
                 "grid-auto-flow": ("column", parsed[0]), "grid-auto-columns": parsed[1], "grid-auto-rows": ()}
-    return grid_template(value)
+    template = grid_template(value)
+    return {**GRID_AUTO_RESET, **template} if template else {}
 
 
 def grid_auto_flow(value):
@@ -6910,19 +6916,26 @@ class Document(PageParser):
             cx, iy, used = x, y, 0
             for item in items:
                 frame = item["frame"]
-                if frame is None or frame.widths[0] is None:
+                align = cross(item["info"].align or spec.align)
+                if align == "stretch" and (frame is None or frame.widths[0] is None):
                     iw = col_w
                 else:
                     iw = min(col_w, content_size(item, False) + item["sides"])
-                first, bottom = put(item, cx, iw, iy)
+                ix = cx + {"start": 0, "center": (col_w - iw) // 2, "end": col_w - iw, "stretch": 0}[align]
+                first, bottom = put(item, ix, iw, iy)
                 h = bottom - iy
+                basis = item["info"].basis
+                if basis is not None:
+                    # 列方向の flex-basis は高さの下限（nowrap と同じ。% の基準は確定した height）。
+                    h = max(h, pixels(basis, fixed_height, scale))
+                    if h > bottom - iy and frame is not None and frame.heights[0] is None:
+                        self.stretch_paint(out, first, len(out), frame, ix, iw, iy, bottom - iy, h - (bottom - iy), scale, unit)
                 if used and used + h > fixed_height:
                     # この列に収まらない: 次の列の先頭へ動かす（描画位置だけ）。
                     self.move_rows(out, first, col_w + column_gap, y - iy, len(out))
                     cx += col_w + column_gap
                     iy, used = y, 0
-                    bottom = y + h
-                iy = bottom + row_gap
+                iy += h + row_gap
                 used += h + row_gap
             y = y + fixed_height
         elif column:

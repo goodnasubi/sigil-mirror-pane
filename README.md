@@ -3134,10 +3134,10 @@ CSS 2.1 の優先（セル > 行 > 行グループ > 列 > 列グループ > 表
 
 ### 対応範囲
 
-- `grid` 短縮形の `auto-flow`: `grid: auto-flow [dense] [<自動行>] / <列>`（`grid-auto-flow: row`、列は `grid-template-columns`）と `grid: <行> / auto-flow [dense] [<自動列>]`（`grid-auto-flow: column`）。短縮形が設定する他の長手（テンプレートの行・領域、自動の列・行）は初期値に戻る。それ以外の形（`grid-template` と同じ形）は従来どおり `grid-template` として解釈する。
+- `grid` 短縮形の `auto-flow`: `grid: auto-flow [dense] [<自動行>] / <列>`（`grid-auto-flow: row`、列は `grid-template-columns`）と `grid: <行> / auto-flow [dense] [<自動列>]`（`grid-auto-flow: column`）。短縮形が設定する他の長手（テンプレートの行・領域、自動の列・行・フロー）は初期値に戻る。それ以外の形（`grid-template` と同じ形・`none`）は `grid-template` として解釈し、暗黙トラック（`grid-auto-flow`・`grid-auto-columns`・`grid-auto-rows`）も初期値に戻す。語はタブ・改行を含む任意の空白で区切れ、大文字小文字を区別しない。
 - `minmax(auto, fit-content(<長さ|%|calc>))` は `fit-content(<…>)` と同じ。
 - `align-content` の `safe <値>` / `unsafe <値>`（`center`・`start`・`end`・`flex-start`・`flex-end`）は修飾なしの値と同じ（余りがあるときだけ配るため、`safe` と `unsafe` に差は出ない）。`baseline` / `first baseline` は `start`、`last baseline` は `end` に倒す（CSS の fallback alignment と同じ）。grid・flex 共通。
-- 列方向の flex 折り返し（`flex-direction: column` ＋ `flex-wrap: wrap`。`height` が確定しているときだけ）: アイテムを上から積み、`height` を超える手前で右隣の列へ送る。`gap` は列の高さに数える。列の幅は全列で共通（最も広いアイテムの幅）。`wrap-reverse` は `wrap` と同じ。コンテナの高さは `height`。
+- 列方向の flex 折り返し（`flex-direction: column` ＋ `flex-wrap: wrap`。`height` が確定しているときだけ）: アイテムを上から積み、`height` を超える手前で右隣の列へ送る。`gap` は列の高さに数える。列の幅は全列で共通（最も広いアイテムの幅）。`flex-basis` は列方向の折り返しなしと同じく高さの下限（`%` の基準は `height`）として列送りの判定に数え、`align-items` / `align-self` は列の中での横位置（`stretch` は幅 auto のアイテムを列幅いっぱいに広げる）に効く。`wrap-reverse` は `wrap` と同じ。コンテナの高さは `height`。
 
 ### 未対応（現行維持。試験で固定）
 
@@ -3145,7 +3145,7 @@ CSS 2.1 の優先（セル > 行 > 行グループ > 列 > 列グループ > 表
 - `minmax(<auto 以外>, fit-content())`・`minmax(auto, fit-content(<fr>))`（宣言を無視）。
 - `subgrid` の行の高さの共有: `grid-template-rows: subgrid` を指定しても親の行はアイテムの中身の高さで決まり、行ごとの共有は行わない。
 - `align-content` の `safe` / `unsafe` 単独・`baseline` と他の値の併記など不完全な値（宣言を無視）。
-- 列方向の折り返し: `height` が未確定のとき（従来どおり折り返さない）、列ごとの幅の違い、列ごとの `justify-content`・`flex-grow` の配分、`align-content` による列の配置、`wrap-reverse` の逆順。
+- 列方向の折り返し: `height` が未確定のとき（従来どおり折り返さない）、列ごとの幅の違い、`margin: auto` による横位置、列ごとの `justify-content`・`flex-grow` の配分、`align-content` による列の配置、`wrap-reverse` の逆順。
 
 ### `@supports` と `@container style()`
 
