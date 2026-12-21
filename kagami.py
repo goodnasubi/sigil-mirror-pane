@@ -5609,6 +5609,8 @@ class Document(PageParser):
         if props.get("display", "none" if "hidden" in attributes else None) == "none":
             return
         spec = props.get("width")
+        if isinstance(spec, IntrinsicWidth):
+            spec = None   # 段6cu: <col> は様式の組み立てを通らないので、ここで auto に戻す。
         if spec is None:
             spec = legacy_width(attributes.get("width"))
         count = colspan(attributes.get("span"))

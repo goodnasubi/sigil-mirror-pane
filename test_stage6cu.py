@@ -102,6 +102,18 @@ class WidthKeywordTests(unittest.TestCase):
                     self.assertEqual(rows(html.format("width:" + kw))[0]["borders"][0][:4],
                                      rows(html.format("width:auto"))[0]["borders"][0][:4])
 
+    def test_col_and_colgroup_treat_the_keyword_as_auto(self):
+        html = '<table><colgroup><col style="{}"></colgroup><tr><td style="border:1px solid">hello world</td></tr></table><p>x</p>'
+        bare = '<table><col style="{}"><tr><td style="border:1px solid">hello world</td></tr></table><p>x</p>'
+        auto = rows(html.format("width:auto"))[0]["borders"][0][:4]
+        for kw in ("min-content", "max-content", "fit-content"):
+            for template in (html, bare):
+                with self.subTest(keyword=kw, template=template[:20]):
+                    self.assertEqual(rows(template.format("width:" + kw))[0]["borders"][0][:4], auto)
+        self.assertEqual(rows(html.format("--w:fit-content;width:var(--w)"))[0]["borders"][0][:4], auto)
+        self.assertEqual(rows(html.format("width:50px;width:fit-content"))[0]["borders"][0][:4],
+                         rows(html.format("width:auto"))[0]["borders"][0][:4])
+
     def test_a_flow_root_block_shrinks_like_flex_and_grid(self):
         html = '<div style="display:{};width:{};border:2px solid">' + TEXT + "</div><p>x</p>"
         self.assertEqual(outer(html.format("flow-root", "fit-content")), outer(html.format("flow-root", "max-content")))
