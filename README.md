@@ -3499,3 +3499,19 @@ CSS 2.1 の優先（セル > 行 > 行グループ > 列 > 列グループ > 表
 ### 未対応
 
 flex・grid アイテム、inline-block、表の内在幅は段6cv と同じく対象外。calc を介さない cq 単位の長さ引数は扱わない。配置時に負と判明した式について、別規則にさかのぼってカスケードを再計算する処理はない。
+
+## 段6db　aspect-ratio・内在寸法残り補完10
+
+### 対応範囲
+
+- inline-block と絶対配置（absolute・fixed）のブロックで、width・min-width・max-width に min-content（最長の語）、max-content（折り返さない最長行）、fit-content（利用できる幅を両者の間に収める）を使える。fit-content(<長さ>) は calc を含め、引数を同じ範囲に収める。上下限が競合すると min-width が優先される。
+- 通常のブロックを含む上記の幅指定で、fit-content() に cqw・cqi・cqh・cqb・cqmin・cqmax を直接書ける。例えば幅 300px のコンテナで fit-content(50cqw) は fit-content(150px) と同じになる。@supports も同じ構文を判定する。
+- 段6cu・6cv の試験で inline-block を auto と同じとする期待を段6cu・6db の実寸比較に置き換えた。段6cv の絶対配置の max-width:min-content も auto との比較から、試験文の最長語に対応する 96px 指定との比較に変更した。
+
+### 現行維持
+
+border-box の長さは外寸として枠線と padding を引く。負の長さや解決後に負になる calc はその宣言だけを無効にする。配置位置、包含ブロック、既存の cq 基準（コンテナがなければ表示幅と高さ 0）、描画幅の上限、MAX_* と信頼境界は変更しない。画像・動画・サブリソースの取得は始めない。
+
+### 未対応
+
+flex・grid アイテム、表・セル・表の部品の内在幅は対象外。高さの fit-content() への cq 単位の直接指定と、配置時に無効になった式について別規則まで遡る再計算には対応しない。

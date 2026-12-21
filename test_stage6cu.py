@@ -69,12 +69,11 @@ class WidthKeywordTests(unittest.TestCase):
         self.assertEqual(outer(wrap.format("auto", "", TEXT)), [0, 0, 320, 22])
 
     def test_other_contexts_treat_the_keyword_as_auto(self):
-        # flex アイテム・grid アイテム・inline-block・表では、キーワードを auto と同じに扱う（3 つのキーワードとも）。
+        # flex アイテム・grid アイテム・表では、キーワードを auto と同じに扱う（3 つのキーワードとも）。
         # 行方向 flex では、アイテム自身の幅と次のアイテムの位置が割れないこと。
         contexts = {
             "flex": '<div style="display:flex"><div style="{};border:1px solid">hello world</div><div style="border:1px solid">b</div></div><p>x</p>',
             "grid": '<div style="display:grid;grid-template-columns:300px"><div style="{};border:1px solid">hello world</div></div><p>x</p>',
-            "inline-block": '<div style="display:inline-block;{};border:1px solid">hello world</div><p>x</p>',
             "table": '<table style="{};border:1px solid"><tr><td style="border:1px solid">hello world</td></tr></table><p>x</p>',
         }
         for name, html in contexts.items():
@@ -119,6 +118,7 @@ class WidthKeywordTests(unittest.TestCase):
         self.assertEqual(outer(item.format("width:fit-content")), outer(item.format("")))
         inline = '<div style="display:inline-block;{};border:1px solid">hello world</div><p>x</p>'
         self.assertEqual(outer(inline.format("width:fit-content")), outer(inline.format("")))
+        self.assertEqual(outer(inline.format("width:min-content")), outer(inline.format("width:96px")))
 
     def test_pages_without_the_keyword_are_unchanged(self):
         self.assertEqual(outer(block("width:200px")), [0, 0, 204, 44])
