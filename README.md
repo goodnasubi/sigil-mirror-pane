@@ -3173,13 +3173,15 @@ CSS 2.1 の優先（セル > 行 > 行グループ > 列 > 列グループ > 表
 ### 対応範囲
 
 - 列方向 flex の `flex-basis`（高さ）: 内容の高さとして扱い、`box-sizing: content-box` の枠線・padding は外側に足す（従来は枠線・padding を含めた外寸として数えていた）。`%` の基準は確定した `height`。内容が大きければ内容の高さが残る（`min-height: auto` と同じ）。枠線・padding のないアイテムの表示は変わらない。
-- 列方向 flex で `flex-basis` と `aspect-ratio` があり、幅が `auto`（`stretch` でない揃え）のアイテムは、幅を `flex-basis × 比率` から決める（`box-sizing: border-box` では外寸の比率）。`width` が指定されていればその幅のまま。段6co の列折り返しでも、列の幅の決定に同じ規則を使う。
+- 列方向 flex で `flex-basis` と `aspect-ratio` があり、幅が `auto`（`stretch` でない揃え）のアイテムは、幅を `flex-basis × 比率` から決める（`box-sizing: border-box` では外寸の比率）。`width` が指定されていればその幅のまま。段6co の列折り返しでも、列の幅の決定に同じ規則を使う。収縮幅のコンテナ（`inline-flex`・float・絶対配置の列 flex）でも同じ幅になる。
 
 ### 現行維持（試験で固定）
 
 - 行方向の折り返しでは、`flex-basis` は `width` と同じ配置になり、`flex-grow` で伸びた幅から比率の高さを求める（段6cn のとおり）。
 - 列方向で幅が `stretch` で確定する `aspect-ratio` アイテムは、`flex-basis` による高さの確定を行わず、比率の高さを使う（未対応）。`flex-basis` と `height` を併記したアイテムは、`flex-basis` を主軸の大きさとして数えるが描画の高さは `height`（既存の挙動）。
 - `min-height: min-content` / `max-content`・`height: min-content` などの内在寸法のキーワードは解釈せず（宣言を無視）、ブロックでは内容の高さと同じ結果になる。flex・grid アイテムの交差軸の `min-content` 扱い（`min-height: auto` による縮小の下限）は未対応。
+- `box-sizing: border-box` で比率のない列方向 `flex-basis` は、content-box と同じく内容の高さ（枠線は外側）として扱う（比率があるときだけ外寸の比率）。
+- 列方向で `flex-grow` により伸びた高さには、比率の幅は追随しない（幅は `flex-basis × 比率` のまま。行方向は伸びた幅から高さを求める）。
 - 列方向のコンテナの高さが `flex-basis` の合計より小さいとき、コンテナの高さは内容に合わせて伸びる（従来どおり。CSS ではあふれるだけ）。
 
 ### `@supports` と `@container style()`

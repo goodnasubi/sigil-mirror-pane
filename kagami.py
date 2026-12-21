@@ -8021,6 +8021,16 @@ class Document(PageParser):
                 elif child.position not in ("absolute", "fixed"):
                     info = child.item
                     size = None
+                    column_h = container.heights[0]
+                    if (isinstance(info, FlexItem) and info.basis is not None and isinstance(spec, FlexBox)
+                            and spec.direction.startswith("column") and child.ratio and child.widths[0] is None
+                            and (column_h is not None or not (info.basis[1] if isinstance(info.basis, tuple) else True))):
+                        # 段6cp: 列方向の flex-basis（高さ）× 比率が幅。
+                        outer = round(pixels(info.basis, round(column_h * scale) if column_h is not None else 0, scale)
+                                      * child.ratio[0])
+                        widths.append(outer if child.ratio[1] else outer + sides(child.edges))
+                        cursor = stop
+                        continue
                     if (isinstance(info, FlexItem) and info.basis is not None and isinstance(spec, FlexBox)
                             and not spec.direction.startswith("column")):
                         size = info.basis
@@ -8217,6 +8227,15 @@ class Document(PageParser):
             sides = box.inset[1] + box.inset[3] if box is not None else 0
             info = child.item if child is not None and isinstance(child.item, FlexItem) else None
             size = None
+            column_h = ig.frame.heights[0]
+            if (info is not None and info.basis is not None and spec.direction.startswith("column") and child.ratio
+                    and child.widths[0] is None
+                    and (column_h is not None or not (info.basis[1] if isinstance(info.basis, tuple) else True))):
+                # 段6cp: 列方向の flex-basis（高さ）× 比率が幅（place_flex の content_size と同じ規則）。
+                outer = round(pixels(info.basis, round(column_h * scale) if column_h is not None else 0, scale)
+                              * child.ratio[0])
+                widths.append(outer if child.ratio[1] else outer + sides)
+                continue
             if info is not None and info.basis is not None and not spec.direction.startswith("column"):
                 size = info.basis
             elif child is not None and child.widths[0] is not None:

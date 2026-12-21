@@ -49,6 +49,30 @@ class ColumnFlexBasisTests(unittest.TestCase):
         self.assertEqual(coords(html), [(2, 2), (2, 56), (0, 300)])
 
 
+class ShrinkToFitAndLimitsTests(unittest.TestCase):
+    def test_shrink_to_fit_column_flex_uses_basis_times_ratio(self):
+        # inline-flex・float・絶対配置の列 flex でも、ブロックの flex と同じ幅になる。
+        for host in ("display:inline-flex", "display:flex;float:left", "display:flex;position:absolute"):
+            with self.subTest(host=host):
+                st = host + ";flex-direction:column;height:300px;align-items:flex-start"
+                self.assertEqual(outer(flex("flex-basis:80px;aspect-ratio:2", st)), [0, 0, 164, 84])
+        st = "display:inline-flex;flex-direction:column;height:300px;align-items:flex-start"
+        self.assertEqual(outer(flex("box-sizing:border-box;flex-basis:80px;aspect-ratio:2", st)), [0, 0, 160, 80])
+        self.assertEqual(outer(flex("flex-basis:25%;aspect-ratio:2", st)), [0, 0, 154, 79])
+
+    def test_border_box_without_a_ratio_is_treated_as_content_box(self):
+        # 比率のない列方向 flex-basis は box-sizing によらず内容の高さ（枠線は外側）。未対応・現行維持。
+        html = flex("box-sizing:border-box;flex-basis:80px", COLUMN)
+        self.assertEqual(outer(html), [0, 0, 20, 84])
+        self.assertEqual(coords(html), [(2, 2), (2, 86), (0, 300)])
+
+    def test_grow_does_not_follow_the_ratio_in_a_column(self):
+        # 列方向で flex-grow により伸びた高さに、比率の幅は追随しない（未対応・現行維持。行方向は幅に追随する）。
+        html = flex("flex-basis:80px;aspect-ratio:2;flex-grow:1", COLUMN)
+        self.assertEqual(outer(html), [0, 0, 164, 150])
+        self.assertEqual(coords(html), [(2, 2), (2, 152), (0, 300)])
+
+
 class WrapCombinationTests(unittest.TestCase):
     def test_column_wrap_with_basis_and_ratio(self):
         html = flex("flex-basis:80px;aspect-ratio:2", WRAP, 4)
