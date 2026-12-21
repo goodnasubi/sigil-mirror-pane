@@ -5389,7 +5389,8 @@ class Document(PageParser):
                 set_own_size(table, ancestor)
                 table.implicit = False
                 break
-            if ancestor.table_role is None or ancestor.table_role == "td":
+            if ancestor.table_role is None or ancestor.table_role in ("td", "caption"):
+                # 段6cj: キャプションも外側の表との境界（キャプションの罫線は暗黙の表の枠ではない）。
                 # 段6ch: セル（table-cell）は外側の表との境界。その内側の表に外側の表の寸法・枠は及ばない。
                 break
         self.add_block(table)
