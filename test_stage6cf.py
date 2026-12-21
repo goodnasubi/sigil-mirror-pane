@@ -162,10 +162,10 @@ class ColumnBeatsTableTests(unittest.TestCase):
         self.assertEqual(self.table('<col style="border-top:4px solid #00f"><col>', zoom=200),
                          [(0, 0, 320, 48, [1, 2, 3]), (36, 0, 320, 48, [0])])
 
-    def test_a_thin_cell_edge_left_of_a_strong_column_stays(self):
-        # 列の太い右罫線は、左のセル自身に右辺があるときは描かれない（未対応）。右のセルの左辺だけが省かれる。
+    def test_a_strong_column_replaces_the_thin_cell_edge_since_6cg(self):
+        # 段6cg: 列の太い右罫線は、左のセル自身の右辺も置き換える（セルの辺を省き、列の罫線を別に描く）。
         html = table(f'<col style="border-right:4px solid #f00"><col><tr>{CELLS}</tr>')
-        self.assertEqual(sides(html), [[0, 1, 2, 3], [0, 1, 2]])
+        self.assertEqual(sides(html), [[1], [0, 2, 3], [0, 1, 2]])
 
 
 def stacked(col, mode="collapse", rows=2):
@@ -222,13 +222,14 @@ class StackedColumnHiddenTests(unittest.TestCase):
                 f'<tr><td colspan="2" style="{SOLID}">s</td>{cells}</tr></table>')
         self.assertEqual(sides(html), [[0, 1, 2, 3]] * 12)
 
-    def test_a_spanning_first_cell_keeps_the_top_of_the_next_cell(self):
-        # 先頭が複数列を跨ぐセルのとき、列の上 hidden は次のセルに及ばない（下 hidden は列の最後のセルに当たる）。
+    def test_a_spanning_first_cell_is_the_first_of_its_columns(self):
+        # 先頭が複数列を跨ぐセルのとき、列の上 hidden は跨ぐセル自身に当たり、次のセルには及ばない（下 hidden は列の最後のセルに当たる）。
         cells = "".join(f'<td style="{SOLID}">c{i}</td>' for i in range(10))
         html = ('<table style="border-collapse:collapse"><col style="border-top:2px hidden #f00;border-bottom:2px hidden #f00">'
                 + "<col>" * 11 + f'<tr><td colspan="2" style="{SOLID}">s</td>{cells}</tr><tr><td style="{SOLID}">n</td></tr></table>')
         got = sides(html)
-        self.assertEqual(got[0], [0, 1, 2, 3])
+        # 段6cg: 跨ぐセル自身も、その列の最初のセルなら上 hidden が当たる（次の行のセルの上辺は残る）。
+        self.assertEqual(got[0], [1, 2, 3])
         self.assertEqual(got[-1], [0, 1, 3])
 
     def test_no_hidden_columns_leave_the_page_unchanged(self):
