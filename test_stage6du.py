@@ -1,0 +1,108 @@
+"""段6du　表要素自体の width: min-content / max-content / fit-content が自動レイアウトの列幅合計へ反映される。"""
+
+import unittest
+
+from test_stage6ck import spots
+
+
+def rows(html):
+    return [(text, x, y) for text, x, y in spots(html) if text != "│"]
+
+
+def table(width="", first="aaaa bbbb", second="dd ee", extra=""):
+    return (f'<table style="{width}{extra}"><tr><td style="border:2px solid">{first}</td>'
+            f'<td style="border:2px solid">{second}</td></tr></table>')
+
+
+def second_x(html, text="dd ee"):
+    return next(x for t, x, _ in rows(html) if t.startswith(text[:2]))
+
+
+class KeywordTests(unittest.TestCase):
+    def test_min_content_shrinks_the_columns_to_the_longest_words(self):
+        auto = rows(table(""))
+        mini = rows(table("width:min-content"))
+        self.assertEqual(auto[0][0], "aaaa bbbb")            # 無指定は 1 行
+        self.assertEqual(mini[0][0], "aaaa")                  # 最長語の幅まで縮めて折り返す
+        self.assertLess(second_x(table("width:min-content")), second_x(table("")))
+        # 列幅の合計は、各列の最小内容幅（空白を含む）の合計と一致する。等価な長さ指定と同じ配置になる。
+        self.assertEqual(mini, rows(table("width:176px")))
+
+    def test_issue_example(self):
+        html = lambda w: ('<table style="%s"><tr><td style="border:2px solid">aaaa bbbb cccc</td>'
+                          '<td style="border:2px solid">dd ee</td></tr></table>' % w)
+        first = {w: rows(html(w)) for w in ("", "width:min-content", "width:max-content", "width:fit-content")}
+        self.assertEqual(first[""], first["width:max-content"])      # 収まらない max-content は div と同じく幅で抑える
+        self.assertEqual(first[""], first["width:fit-content"])
+        self.assertEqual(second_x(html("width:min-content")), 98)
+        self.assertLess(98, second_x(html("")))
+
+    def test_max_content_keeps_single_lines_when_it_fits(self):
+        html = table("width:max-content")
+        self.assertEqual([t for t, _, _ in rows(html)], ["aaaa bbbb", "dd ee"])
+        self.assertEqual(second_x(table("width:max-content")), 178)
+        self.assertGreater(second_x(table("width:max-content")), second_x(table("width:min-content")))
+        # 幅 300px の中でも折り返さず、列幅の合計は各列の最大内容幅の合計になる。
+        wide = f'<div style="width:300px">{html}</div>'
+        self.assertEqual([t for t, _, _ in rows(wide)], ["aaaa bbbb", "dd ee"])
+
+    def test_fit_content_is_min_of_max_content_and_available(self):
+        wide = '<div style="width:300px">%s</div>'
+        self.assertEqual(rows(wide % table("width:fit-content")), rows(wide % table("width:max-content")))
+        narrow = '<div style="width:160px">%s</div>'
+        # 狭い利用可能幅では抑えられるが、最小内容幅（min-content）より狭くならない。
+        self.assertEqual(rows(narrow % table("width:fit-content")), rows(narrow % table("width:min-content")))
+        self.assertEqual(second_x(narrow % table("width:fit-content")), 98)
+
+    def test_div_and_table_agree_on_the_keyword_family(self):
+        div = lambda w: rows(f'<div style="width:{w};border:2px solid">aaaa bbbb cccc</div>')
+        self.assertEqual([t for t, _, _ in div("min-content")], ["aaaa ", "bbbb ", "cccc"])
+        self.assertEqual([t for t, _, _ in div("max-content")], ["aaaa bbbb cccc"])
+
+
+class StructureTests(unittest.TestCase):
+    def test_colspan(self):
+        html = lambda w: (f'<table style="{w}"><tr><td colspan="2" style="border:2px solid">aaaa bbbb cccc</td></tr>'
+                          '<tr><td>x</td><td>yy zz</td></tr></table>')
+        self.assertEqual([t for t, _, _ in rows(html("width:max-content"))], ["aaaa bbbb cccc", "x", "yy zz"])
+        self.assertEqual(rows(html("width:max-content")), rows(html("")))
+        self.assertEqual([t for t, _, _ in rows(html("width:min-content"))][:3], ["aaaa ", "bbbb ", "cccc"])
+
+    def test_cell_width_and_nested_table(self):
+        cell = lambda w: (f'<table style="{w}"><tr><td style="border:2px solid;width:100px">aaaa bbbb</td>'
+                          '<td>dd ee</td></tr></table>')
+        self.assertEqual(rows(cell("width:max-content")), rows(cell("")))   # セルの指定幅（段6dr）と矛盾しない
+        nest = lambda w: f'<table style="{w}"><tr><td>{table(w)}</td><td>zz</td></tr></table>'
+        got = rows(nest("width:max-content"))
+        self.assertEqual([t for t, _, _ in got], ["aaaa bbbb", "dd ee", "zz"])
+        self.assertLess(rows(nest("width:min-content"))[-1][1], got[-1][1])      # 入れ子でも最小内容幅で縮む
+
+    def test_display_table(self):
+        html = ('<div style="display:table;width:max-content"><div style="display:table-row">'
+                '<div style="display:table-cell">aaaa bbbb</div><div style="display:table-cell">dd ee</div></div></div>')
+        self.assertEqual([t for t, _, _ in rows(html)], ["aaaa bbbb", "dd ee"])
+
+
+class UnchangedTests(unittest.TestCase):
+    def test_other_widths_and_layouts(self):
+        base = rows(table(""))
+        self.assertEqual(rows(table("width:auto")), base)
+        self.assertEqual(rows(table("table-layout:fixed;width:max-content")), rows(table("table-layout:fixed")))
+        self.assertEqual(rows(table("width:fit-content(100px)")), base)       # fit-content(<長さ>) は従来どおり
+        self.assertEqual(rows(table("width:176px")), rows(table("width:min-content")))
+
+    def test_cell_keywords_caption_and_min_max_keywords_are_unchanged(self):
+        cell = ('<table><tr><td style="border:2px solid;width:min-content">aaaa bbbb</td><td>dd ee</td></tr></table>')
+        self.assertEqual(rows(cell), rows(cell.replace("width:min-content", "")))
+        caption = '<table style="width:max-content"><caption>caption text long</caption><tr><td>a</td><td>b</td></tr></table>'
+        self.assertEqual(rows(caption)[0], ("caption text long", 0, 0))
+        limit = table("min-width:min-content;max-width:max-content")
+        self.assertEqual(rows(limit), rows(table("")))
+
+    def test_invalid_declaration_keeps_the_next_rule(self):
+        self.assertEqual(rows(table("width:bogus;width:min-content")), rows(table("width:min-content")))
+        self.assertEqual(rows(table("width:min-content;width:bogus")), rows(table("width:min-content")))
+
+
+if __name__ == "__main__":
+    unittest.main()

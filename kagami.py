@@ -5221,7 +5221,14 @@ class Stylesheet:
                 # 段6bp: 左右 margin:auto の表は、表の幅（収縮幅）に合わせて中央に寄せる。
                 flex = BlockBox(False, "table")
             if tag in TABLE_TAGS or is_table_disp or is_table_struct or table_role is not None:
-                width_kw = intrinsic = None   # 段6cu: 表の width の内在寸法キーワードは従来どおり auto と同じ（未対応。段6cv の min-width / max-width も同じ）。
+                # 段6du: 表要素自体の width: min-content / max-content / fit-content（引数なし）は枠が持つ（div と同じく収縮幅へ変換する）。
+                # セル・caption・表の部品、fit-content(<長さ>)、min-width / max-width の内在寸法キーワードは従来どおり auto と同じ。
+                table_self = tag == "table" or (is_table_disp and tag not in TABLE_TAGS)
+                if table_self and width_kw and width_kw.limit is None and width_kw.kind:
+                    intrinsic.lo = intrinsic.hi = None
+                else:
+                    intrinsic = None
+                width_kw = None
             out_of_flow = position in ("absolute", "fixed")
             # 段6bv: display: table-row / 行グループの height は、中のセルへ引き継ぐ高さだけの枠にする。
             real_frame = (is_table_struct and heights[0] is not None) or (
@@ -8749,7 +8756,7 @@ class Document(PageParser):
 
         def plain(depth, figures, block):
             if isinstance(block, Table):
-                return self.measure([(depth, None, figures, None, block)]) * unit
+                return self.measure([(depth, None, figures, None, block)], False, minimum) * unit
             if isinstance(block, (Rule, BoxStart)):
                 return 0
             if isinstance(block, Disclosure):
@@ -9576,8 +9583,9 @@ class Document(PageParser):
             self.headings.append((tag, "".join(row["text"] for row in rows), rows[0]["y"]))
         return y
 
-    def measure(self, blocks, nested=False):
+    def measure(self, blocks, nested=False, least=False):
         # セルの内容の自然な幅（折り返さない最長行の幅を標準セル単位に切り上げる）。
+        # 段6du: least のときは最小内容幅（空白と全角文字で折り返せる最長の語の幅。表は列ごとの最小内容幅の合計）。
         best = 0
         for depth, _, figures, _, block in blocks:
             if isinstance(block, (Rule, BoxStart)):
@@ -9595,7 +9603,7 @@ class Document(PageParser):
                 spanning = []
                 for cells in rows:
                     for cell, column, span in cells:
-                        need = self.measure(cell.blocks, True)
+                        need = self.measure(cell.blocks, True, least)
                         if span == 1:
                             natural[column] = max(natural[column], need)
                         else:
@@ -9625,7 +9633,7 @@ class Document(PageParser):
                 width = sum(natural) + (count - 1) * gap if count else 0
                 if block.caption:
                     # 段6bv: キャプションの幅も収縮幅（自然な幅）に数える。
-                    width = max(width, self.measure(block.caption, True))
+                    width = max(width, self.measure(block.caption, True, least))
                 # 段6cg: 入れ子の表の自身の枠（左右の罫線・余白）も収縮幅に数える（数えないと、狭いセルの中で左右の罫線が潰れる）。
                 if nested:
                     unit = 16 * (self.zoom // 100)
@@ -9645,6 +9653,9 @@ class Document(PageParser):
                     else:
                         count = 0 if cell[0] == "\n" else count + advance(cell, self.zoom // 100)
                     width = max(width, (count + unit - 1) // unit)
+                    if least and (cell[0] == "\n" or isinstance(cell[0], InlineGrid) or cell[0].isspace()
+                                  or ord(cell[0][-1]) > 0x2E80):
+                        count = 0   # 段6du: 空白と全角文字で折り返せる（natural_width の最小幅と同じ規則）
             if not isinstance(block, (Rule, Table, Disclosure, BoxStart)):
                 boxes = block[1][0][3].boxes
                 padding = sum(box_px(e.margin, 0) + box_px(e.padding, 0) + e.width for frame in boxes
