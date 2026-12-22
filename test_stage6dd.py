@@ -100,7 +100,8 @@ class UnchangedPathTests(unittest.TestCase):
     def test_blocks_and_rows_are_unchanged(self):
         self.assertEqual(outer(block("max-width:100px")), [0, 0, 104, 64])
         self.assertEqual(outer(block("min-width:400px")), [0, 0, 320, 24])
-        self.assertEqual(outer(item("display:flex", "min-width:400px")), [0, 0, 300, 24])
+        # 段6dg: 行方向 flex の min-width は shrink の下限になり、コンテナ幅を超えてもはみ出す（期待値の差し替え。300 → 404）。
+        self.assertEqual(outer(item("display:flex", "min-width:400px")), [0, 0, 404, 24])
 
     def test_grid_tracks_and_table_parts_stay_out_of_scope(self):
         # grid のトラック寸法（auto・fr）へは内在幅を反映しない（px の width と同じく内容の自然な幅で決まる）。

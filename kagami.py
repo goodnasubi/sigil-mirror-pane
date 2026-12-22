@@ -8102,7 +8102,14 @@ class Document(PageParser):
                         size = natural(item)
                     size = max(min(size, high), low)
                     word = frame.intrinsic if frame is not None else None
-                    if frame is not None and frame.widths[0] is not None and not (
+                    if word and word.kind == "fit-content" and word.limit is None and frame.widths[0] is not None:
+                        # 段6dg: 引数なしの fit-content は利用できる幅（セル幅）で抑えるが、min-content より狭くはならない。
+                        # セルが min-content より狭いときは min-content 幅ではみ出す。min-width / max-width は先に適用済み。
+                        least = self.natural_width(item["blocks"], 0, 0, item["neutral"], True) + item["sides"]
+                        iw = max(1, min(size, max(cell_w, 0)), low)
+                        if size > cell_w:
+                            iw = max(iw, min(size, least))
+                    elif frame is not None and frame.widths[0] is not None and not (
                             word and word.kind == "fit-content" and word.limit is None):
                         # 段6df: 指定幅（max-content・fit-content(<長さ>) を含む）は、セル幅を超えても上下限適用後の幅のまま
                         # CSS と同じくはみ出す。引数なしの fit-content だけは利用できる幅（セル幅）で抑える（段6dc）。
@@ -8273,7 +8280,9 @@ class Document(PageParser):
 
     def flex_sizes(self, line, width, gap, unit, content_size, limits):
         # 行の各アイテムの外寸（余白・枠線を含む幅）。空きは flex-grow、不足は flex-shrink で配分する。
-        sizes = [float(min(content_size(item) + item["sides"], width)) for item in line]
+        # 段6dg: 基準の大きさはコンテナ幅で抑えるが、min-width がコンテナ幅を超えるアイテムは下限まで（縮んでもはみ出す）。
+        sizes = [float(min(content_size(item) + item["sides"],
+                           max(width, limits(item)[0] + item["sides"] if limits(item)[0] > 0 else 0))) for item in line]
         free = width - sum(sizes) - gap * (len(line) - 1)
         grows = [item["info"].grow for item in line]
         if free > 0 and sum(grows) > 0:

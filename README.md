@@ -3589,3 +3589,20 @@ grid の stretch（段6dd）、grid 非 stretch の上下限（段6de）、grow 
 ### 未対応
 
 - 負の位置（center・end でセルの左へはみ出す箱）にある文字行は、描画範囲が左端（0）で切られるため、折り返しの位置が正の位置の箱と異なる。箱の外形（配置幅）は指定どおりに決まる。これは段6de の `min-width` のはみ出しからの既存の挙動で、本段では扱わない。
+
+## 段6dg　aspect-ratio・内在寸法残り補完15
+
+### 対応範囲
+
+- 行方向 flex で、`flex-shrink` により縮む場合でも、配置後の幅は `min-width`（通常の長さ・%・em・rem・calc・cq、内在寸法指定を含む）を下回らない。基準の大きさがコンテナ幅を超えていても、`min-width` がコンテナ幅を超えるアイテムは下限までしか縮まず、はみ出す（`width:400px; min-width:350px`、コンテナ 300px は外寸 354px）。`flex-basis` 指定、複数アイテム（下限に当たったアイテムを固定して残りへ再配分）、`border-box` の外寸、`min-width` が `max-width` に勝つ規則も同じ。下限がなければ従来どおりコンテナ幅まで縮む。
+- 列方向 flex は主軸（縦）を `flex-shrink` で縮めない（高さは内容か `height`）ので、`min-height` は従来どおり下限として働き、結果は変わらない。そのため列方向には新しい規則を足していない（試験で現行を固定）。
+- grid の引数なし `width:fit-content` は、利用できる幅（セル幅）で抑えつつ min-content を下回らない。セル幅が min-content より狭いときは min-content 幅ではみ出し、min-content 以上 max-content 以下ならセル幅、max-content 以上なら max-content 幅になる。`min-width` / `max-width`（min が勝つ）、`border-box`、揃え位置（上下限適用後の幅で決まる）も同じ。
+- `@supports` は追随する（対応する書き方は真、不正な書き方は偽）。不正な宣言はその宣言だけを無視し、前の指定が残る。
+
+### 現行維持
+
+grid の指定幅のはみ出し（段6df）、非 stretch の上下限（段6de）、stretch（段6dd）、grow / shrink 時の aspect-ratio の高さ（段6df）、`fit-content(<長さ>)`・`max-content`・`min-content` 指定の結果、交差軸の `margin:auto`（grid では 0 と同じ）は変えない。負の位置の折り返し、safe 揃え、grid のトラック寸法（auto・fr）の算出、表・セル・表の部品の内在幅、配置時に無効になった式について別規則まで遡るカスケードの再計算は対象外のまま（試験で固定）。上限（MAX_*）と信頼境界は変更しない。画像・動画・サブリソースの取得は始めない。既存試験の期待値の差し替え: 段6dd の `test_blocks_and_rows_are_unchanged` のうち、コンテナ幅 300px の行方向 flex に置いた `min-width:400px` のアイテムをコンテナ幅（300px）に抑える期待を、下限どおりの 404px（枠線込み）ではみ出す期待へ変更した（本段の「shrink で min-width を下回らない」による）。
+
+### 未対応
+
+- 行方向 flex で `flex-shrink:0` のアイテムは、基準の大きさがコンテナ幅を超えても従来どおりコンテナ幅で抑える（基準の大きさの切り詰めは段6bm 以来の挙動で、本段は `min-width` が超える場合だけを扱う）。
