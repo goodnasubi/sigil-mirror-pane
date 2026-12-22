@@ -4906,9 +4906,9 @@ class Stylesheet:
                 fixed_limits = all(v is None or plain(v) for v in limits[1:])
                 # flex アイテムの flex-basis（auto 以外）があると主軸の大きさは width と別に決まるため、配置後の幅から求める経路へ回す。
                 # 段6de: 内在寸法の min-width / max-width は配置で幅が決まるまで分からないため、同じ経路へ回す。
+                # 段6df: flex アイテムは grow / shrink で配置後の幅が変わるため、flex-basis の有無によらず同じ経路へ回す。
                 if heights[0] is None and plain(wide) and fixed_limits and not (lo_kw or hi_kw) and not (
-                        parent.flexc == "flex" and props.get("position") not in ("absolute", "fixed")
-                        and props.get("flex-basis") is not None):
+                        parent.flexc == "flex" and props.get("position") not in ("absolute", "fixed")):
                     size = wide[0]
                     if plain(limits[2]):
                         size = min(size, limits[2][0])
@@ -8101,7 +8101,14 @@ class Document(PageParser):
                     else:
                         size = natural(item)
                     size = max(min(size, high), low)
-                    iw = max(1, min(cell_w, size), low)   # min-width がセル幅を超えるときは CSS と同じくはみ出す
+                    word = frame.intrinsic if frame is not None else None
+                    if frame is not None and frame.widths[0] is not None and not (
+                            word and word.kind == "fit-content" and word.limit is None):
+                        # 段6df: 指定幅（max-content・fit-content(<長さ>) を含む）は、セル幅を超えても上下限適用後の幅のまま
+                        # CSS と同じくはみ出す。引数なしの fit-content だけは利用できる幅（セル幅）で抑える（段6dc）。
+                        iw = max(1, size)
+                    else:
+                        iw = max(1, min(cell_w, size), low)   # 内容幅はセル幅で抑える。min-width が超えるときははみ出す
                     ix = lefts[col] + {"start": 0, "center": (cell_w - iw) // 2, "end": cell_w - iw,
                                        "stretch": 0}[align]
                 if isinstance(getattr(frame, "flex", None), GridBox) and (
