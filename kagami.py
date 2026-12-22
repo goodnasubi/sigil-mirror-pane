@@ -7371,8 +7371,10 @@ class Document(PageParser):
                     and frame.widths[0] is None and (container.heights[0] is not None or not (
                         info.basis[1] if isinstance(info.basis, tuple) else True))):
                 # 段6cp: 列方向で flex-basis（高さ）と比率があり幅が auto のとき、幅は flex-basis × 比率から決まる
-                # （border-box では外寸の比率）。
-                definite = round(container.heights[0] * scale) if container.heights[0] is not None else 0
+                # （border-box では外寸の比率）。段6do 追補3: 百分率 basis の基準は高さ側（配置）と同じく
+                # min-height / max-height を適用した使用高さ。生の height で計算すると、上下限で広がった／
+                # 縮んだ高さに幅が追随せず比率が崩れる（flex-grow 0 では幅の再計算経路にも入らない）。
+                definite = used_container_height(container, scale) or 0
                 size = round(pixels(info.basis, definite, scale) * frame.ratio[0])
                 if frame.ratio[1]:
                     size = max(0, size - item["sides"])
@@ -8672,8 +8674,9 @@ class Document(PageParser):
                     if (isinstance(info, FlexItem) and info.basis is not None and isinstance(spec, FlexBox)
                             and spec.direction.startswith("column") and child.ratio and sized.widths[0] is None
                             and (column_h is not None or not (info.basis[1] if isinstance(info.basis, tuple) else True))):
-                        # 段6cp: 列方向の flex-basis（高さ）× 比率が幅。
-                        outer = round(pixels(info.basis, round(column_h * scale) if column_h is not None else 0, scale)
+                        # 段6cp: 列方向の flex-basis（高さ）× 比率が幅。段6do 追補3: 百分率 basis の基準は
+                        # min-height / max-height を適用した使用高さ（place_flex の content_size と同じ）。
+                        outer = round(pixels(info.basis, used_container_height(container, scale) or 0, scale)
                                       * child.ratio[0])
                         widths.append(clamp_shrink_width(child, outer, sides(child.edges), scale))
                         cursor = stop
@@ -8900,7 +8903,8 @@ class Document(PageParser):
                     and child.widths[0] is None
                     and (column_h is not None or not (info.basis[1] if isinstance(info.basis, tuple) else True))):
                 # 段6cp: 列方向の flex-basis（高さ）× 比率が幅（place_flex の content_size と同じ規則）。
-                outer = round(pixels(info.basis, round(column_h * scale) if column_h is not None else 0, scale)
+                # 段6do 追補3: 百分率 basis の基準は min-height / max-height を適用した使用高さ。
+                outer = round(pixels(info.basis, used_container_height(ig.frame, scale) or 0, scale)
                               * child.ratio[0])
                 widths.append(clamp_shrink_width(child, outer, sides, scale))
                 continue

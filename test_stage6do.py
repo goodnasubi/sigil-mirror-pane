@@ -205,6 +205,39 @@ class ContentBoundHeightTests(unittest.TestCase):
         self.assertEqual(top(grid("min-height:fit-content(100px);align-items:end")), -54)
 
 
+class ColumnRatioWidthTests(unittest.TestCase):
+    # 列方向で百分率 flex-basis × aspect-ratio から幅を求めるときも、基準は高さ側と同じく
+    # min-height / max-height を適用した使用高さ（等価な height 指定と一致し、比率が崩れない）。
+    def column(self, container, extra=""):
+        return (f'<div style="display:flex;flex-direction:column;width:300px;{container};{extra}'
+                'align-items:flex-start"><div style="flex:0 0 100%;aspect-ratio:1;'
+                'border:2px solid">x</div></div><p>z</p>')
+
+    def test_min_height_expands_ratio_width(self):
+        self.assertEqual(outer(self.column("height:50px;min-height:100px")), [0, 0, 104, 104])
+        self.assertEqual(outer(self.column("height:50px;min-height:100px")),
+                         outer(self.column("height:100px")))
+
+    def test_max_height_shrinks_ratio_width(self):
+        self.assertEqual(outer(self.column("height:200px;max-height:100px")), [0, 0, 104, 104])
+
+    def test_min_height_wins_over_max_height(self):
+        self.assertEqual(outer(self.column("height:50px;min-height:100px;max-height:60px")),
+                         [0, 0, 104, 104])
+
+    def test_wrap_and_inline_flex_ratio_width(self):
+        self.assertEqual(outer(self.column("height:50px;min-height:100px", "flex-wrap:wrap;")),
+                         [0, 0, 104, 104])
+        html = ('<div style="display:inline-flex;flex-direction:column;height:50px;min-height:100px;'
+                'align-items:flex-start"><div style="flex:0 0 100%;aspect-ratio:1;'
+                'border:2px solid">x</div></div><p>z</p>')
+        self.assertEqual(outer(html), [0, 0, 104, 104])
+
+    def test_pixel_basis_unchanged(self):
+        html = self.column("height:50px;min-height:100px").replace("flex:0 0 100%", "flex:0 0 80px")
+        self.assertEqual(outer(html), [0, 0, 84, 84])
+
+
 class OutOfScopeTests(unittest.TestCase):
     def test_wrapping_flex_line_unchanged(self):
         # 折り返す flex は行の高さが最大アイテム高になるため、行内でははみ出さず現行どおり。
