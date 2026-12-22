@@ -8280,9 +8280,8 @@ class Document(PageParser):
 
     def flex_sizes(self, line, width, gap, unit, content_size, limits):
         # 行の各アイテムの外寸（余白・枠線を含む幅）。空きは flex-grow、不足は flex-shrink で配分する。
-        # 段6dg: 基準の大きさはコンテナ幅で抑えるが、min-width がコンテナ幅を超えるアイテムは下限まで（縮んでもはみ出す）。
-        sizes = [float(min(content_size(item) + item["sides"],
-                           max(width, limits(item)[0] + item["sides"] if limits(item)[0] > 0 else 0))) for item in line]
+        # 段6dh: 上下限を適用した基準の外寸から不足分を求め、flex-shrink で縮める。
+        sizes = [float(content_size(item) + item["sides"]) for item in line]
         free = width - sum(sizes) - gap * (len(line) - 1)
         grows = [item["info"].grow for item in line]
         if free > 0 and sum(grows) > 0:
