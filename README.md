@@ -3555,3 +3555,21 @@ flex・grid アイテム、表・セル・表の部品の内在幅は対象外�
 
 - 内在寸法の `min-width`（`min-width:max-content` など）で `width` が px のとき、aspect-ratio の高さは下限で広がる前の幅から求める（px の `min-width` では広がった幅で求まる）。
 - grid の stretch でない揃えでは、通常の長さの上下限は従来どおり効かない（内在寸法を持つアイテムだけ効く）。
+
+## 段6de　aspect-ratio・内在寸法残り補完13
+
+### 対応範囲
+
+- `width` が px などの指定で、内在寸法の `min-width`（`min-content` / `max-content` / `fit-content` / `fit-content(<長さ>)`）により幅が広がる箱の `aspect-ratio` の高さを、広がった後の幅から求める。px の `min-width` で同じ下限幅を与えた場合と同じ結果になる（ブロック・flex・grid・inline-block）。内在寸法の `max-width` で幅が縮む場合も同じ結果になる。内容の高さが比率の高さより高いときは内容の高さになる従来の規則と、`border-box`（外寸に比率を掛ける）も px 等価。実装は、内在寸法の上下限があるときに style の時点で高さを決める経路へ入らず、配置で決まった幅から閉じるときに高さを求める経路を使う。
+- grid の stretch でない揃え（`justify-items` の start・center・end と、`justify-self` の個別指定）で、通常の長さの `min-width` / `max-width`（px・%・em・rem・calc・cq）が上下限として効く。`max-width` は内容幅（または `width`）を抑え、`min-width` は下限まで広げる（セル幅を超えるときは CSS と同じくはみ出す）。`min-width` が `max-width` に勝つ。`border-box` は外寸として換算する。揃えの位置は上下限を適用した後の幅で決まる。解決後に負になる calc の `max-width` は 0 として扱う（段6dd と同じ）。内在寸法の上下限と通常の長さの上下限は同じ経路を通り、結果が割れない。
+- `@supports` は追随する（対応する書き方は真、不正な書き方は偽）。不正な宣言はその宣言だけを無視し、前の指定が残る。
+
+### 現行維持
+
+既存試験の期待値の差し替え: 段6dd の `test_not_stretching_keeps_the_current_results` のうち、grid の `justify-items:start` で `max-width:100px` を無視する期待（244px）を、上限で抑える期待（104px）へ変更した。段6dd「未対応」の「grid の stretch でない揃えでは通常の長さの上下限が効かない」は本段で解消した。
+
+grid の stretch（段6dd）、列方向 flex、行方向 flex、ブロックの上下限の扱いは変えない。grid の `margin:auto` は従来どおり 0 と同じ。grid のトラック寸法（auto・fr）の算出、表・セル・表の部品の内在幅、配置時に無効になった式について別規則まで遡るカスケードの再計算は対象外のまま。上限（MAX_*）と信頼境界は変更しない。画像・動画・サブリソースの取得は始めない。
+
+### 未対応
+
+- grid で `justify-items` の start・center・end に `min-width` がセル幅を超える箱を置くと、はみ出した幅で位置を決めるため、center・end では左側へはみ出す（CSS の既定の unsafe 揃えと同じ）。はみ出しを避ける safe 揃えは扱わない。
