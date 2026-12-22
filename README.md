@@ -3746,3 +3746,24 @@ grid の `justify-content` / `align-content`（段6dl）、flex の `justify-con
 
 - grid のトラック寸法（auto・fr）の算出、表・セル・表の部品の内在幅は対象外のまま。
 - 折り返す列方向 flex の列ごとの `justify-content`、左端より左の描画・スクロール範囲は扱わない。
+
+## 段6do　aspect-ratio・内在寸法残り補完23（flex/grid align-items・align-self の交差軸はみ出し配置）
+
+### 対応範囲
+
+- 交差軸の `align-items` / `align-self` で、アイテム外寸がコンテナ高さ（行方向 flex）／セル高さ（grid）を超えるとき、修飾なし・`unsafe` は宣言どおり終端・中央へはみ出し、`safe` 付きは始端（上）へ寄る。従来はすべて始端寄せで、safe と unsafe の区別が実物に現れなかった。
+- 高さ 50px のコンテナ／セルに外寸 104px（`height:100px`・枠線 2px）のアイテムの場合: `flex-end` / `end` / `self-end` / `unsafe flex-end` は上 -54、`center` / `unsafe center` は上 -27、`safe flex-end` / `safe center` / `flex-start` / `start` は上 0。flex・grid、`align-items`・`align-self` のいずれでも同じ。
+- 高さの異なる複数アイテムが混在しても、各アイテムが自分の高さで規則どおりに動く。同じ外寸を固定 px・`min-height`・em のどの書き方で作っても位置は一致し、文字行の折り返しと幅は位置によらず一致する。
+- 収まる場合（高さ 20px・外寸 24pxで `flex-end` 上 26・`center` 上 13）とちょうど収まる場合は変わらず、修飾なし・unsafe・safe と一致する。
+- `@supports` は既存の受理範囲のまま。不正な宣言はその宣言だけを無視する。
+
+### 現行維持
+
+折り返す flex の行内配置（行の高さが最大アイテム高になるため行内でははみ出さない）、列方向 flex の交差軸（横。アイテム幅がコンテナ幅で抑えられる現行のまま）、`stretch`・`baseline`、主軸・行列の分布（段6dk〜6dn）、grid の `justify-items` / `justify-self`（段6dj）、aspect-ratio・内在寸法・上下限は変えない。後続の流れの高さも変えない。上限（MAX_*）と信頼境界は変更しない。画像・動画・サブリソースの取得は始めない。
+
+**既存試験の期待値の差し替え**: `test_stage6dj.py` の範囲外固定試験（旧 `test_cross_axis_overflow_keeps_the_start_position`：交差軸のはみ出しは修飾なし・safe・unsafe とも始端のまま）を、段6do の期待値（`center` 上 -27・`end` 上 -54・safe は上 0）へ差し替えた（`test_cross_axis_overflow_follows_stage_6do`）。あわせて `test_stage6dk.py` の `test_cross_axis_unchanged`（`align-items:center` の上 0）も段6do の -52 へ差し替え、試験名を `test_cross_axis_follows_stage_6do` にした。
+
+### 未対応
+
+- grid のトラック寸法（auto・fr）の算出、表・セル・表の部品の内在幅は対象外のまま。
+- 折り返す列方向 flex の列ごとの `justify-content`、左端より左の描画・スクロール範囲は扱わない。

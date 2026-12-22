@@ -98,12 +98,13 @@ class OverflowTests(unittest.TestCase):
         self.assertEqual(span(item("safe end", "justify-self:auto")), [0, 204])
         self.assertEqual(span(item("start", "justify-self:safe end")), [0, 204])
 
-    def test_cross_axis_overflow_keeps_the_start_position(self):
-        # 交差軸（縦）は、はみ出すときは従来から始端のまま（修飾なし・safe・unsafe とも同じ）。
-        for value in ("center", "safe center", "unsafe center", "end", "safe end"):
+    def test_cross_axis_overflow_follows_stage_6do(self):
+        # 段6do: 交差軸（縦）のはみ出しは、修飾なし・unsafe は終端/中央へ、safe は始端へ寄る。
+        for value, expect in (("center", [-27, 77]), ("safe center", [0, 104]), ("unsafe center", [-27, 77]),
+                              ("end", [-54, 50]), ("safe end", [0, 104])):
             with self.subTest(value=value):
                 html = flex(f"align-items:{value}", "width:100px;height:100px", 50)
-                self.assertEqual(outer(html)[1::2], [0, 104])
+                self.assertEqual(outer(html)[1::2], expect)
 
 
 class UnchangedPathTests(unittest.TestCase):

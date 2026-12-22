@@ -1110,34 +1110,127 @@ def border_box_height(value, edges):
     return max(0, value - extra)
 
 
-def clip_rows(rows, first, bottom, skip_ids=None):
+def clip_rows(rows, first, bottom, skip_ids=None, top=None, token=None):
     # Tk の文字は一字単位。収まらない文字もコピー用の行順とリンクを保つ。
+    # 段6do 追補4: 負の配置（align-items: end / center のはみ出し等）で上端より上へ出た
+    # 文字・装飾も、下端と同じく切り取る（top が与えられたとき）。
     for i in range(first, len(rows)):
         row = rows[i]
         if (skip_ids and id(row) in skip_ids) or row.get("fixed"):
             continue
+        before = clip_state(row) if token is not None else None
+        if top is not None and row["y"] + row.get("dy", 0) < top:
+            row["clipped"] = True
+            if row["y"] < top:
+                row.setdefault("copy_line", (first, row["y"]))
+                row["y"] = top
         if row["y"] + row.get("dy", 0) + row["size"] * 5 // 4 > bottom:
             row["clipped"] = True
             if row["y"] >= bottom:
                 row.setdefault("copy_line", (first, row["y"]))
             row["y"] = min(bottom, row["y"])
         if "fills" in row:
-            row["fills"] = [(x, y, right, min(end, bottom), color)
-                            for x, y, right, end, color in row["fills"] if y < bottom]
+            row["fills"] = [(x, y if top is None else max(y, top), right, min(end, bottom), color)
+                            for x, y, right, end, color in row["fills"]
+                            if y < bottom and (top is None or end > top)]
         if "borders" in row:
             borders = []
             for x, y, right, end, lines in row["borders"]:
-                if y >= bottom:
+                if y >= bottom or (top is not None and end <= top):
                     continue
                 if end > bottom:
                     # 子の下枠を切り捨て境界へ移動させない。
                     lines = [(side, min(w, bottom - y) if side == 0 else w, style, color)
                              for side, w, style, color in lines if side != 2]
+                if top is not None and y < top:
+                    # 子の上枠を切り捨て境界へ移動させない。左右の枠は上端で切る。
+                    # 残る高さが下枠より小さいと、下枠が上端より上へ漏れるため太さも切る。
+                    lines = [(side, min(w, max(0, min(end, bottom) - top)) if side == 2 else w,
+                              style, color)
+                             for side, w, style, color in lines if side != 0]
+                    y = top
                 borders.append((x, y, right, min(end, bottom), lines))
             row["borders"] = borders
         if "quotes" in row:
-            row["quotes"] = [(x, y, min(end, bottom), *rest)
-                             for x, y, end, *rest in row["quotes"] if y < bottom]
+            row["quotes"] = [(x, y if top is None else max(y, top), min(end, bottom), *rest)
+                             for x, y, end, *rest in row["quotes"]
+                             if y < bottom and (top is None or end > top)]
+        if token is not None:
+            # 段6do 追補8: 後で stretch・flex-grow で使用高さが伸びたときに切り直せるよう、切る前後の状態を残す。
+            row.setdefault("_clips", []).append((token, before, clip_state(row)))
+
+
+def clip_state(row):
+    # 段6do 追補8: clip_rows が書き換える項目（位置・装飾・clipped・copy_line）の写し。
+    # 装飾のリストは行と共有しない（Box.paint() などが後で同じリストへ追加・挿入するため、コピーで残す）。
+    return {key: ((list(row[key]) if isinstance(row[key], list) else row[key]) if key in row else None, key in row)
+            for key in ("x", "y", "dy", "fills", "borders", "quotes", "clipped", "copy_line")}
+
+
+def shift_decorations(state, dx, dy):
+    # 段6do 追補8: 写しの装飾座標を、クリップ後に動いた分（position:relative など）だけずらす。
+    shifted = dict(state)
+    if dx or dy:
+        if state["fills"][1]:
+            shifted["fills"] = ([(l + dx, t + dy, r + dx, b + dy, c) for l, t, r, b, c in state["fills"][0]], True)
+        if state["borders"][1]:
+            shifted["borders"] = ([(l + dx, t + dy, r + dx, b + dy, lines) for l, t, r, b, lines in state["borders"][0]], True)
+        if state["quotes"][1]:
+            shifted["quotes"] = ([(l + dx, t + dy, b + dy, *rest) for l, t, b, *rest in state["quotes"][0]], True)
+    return shifted
+
+
+def clip_token(frame):
+    # 段6do 追補8: 初回クリップと切り直しを結び付ける識別子。配置時に作り直される幅・浮動・clear・
+    # アイテム情報・内在寸法・縦横比（place_flex / place_grid は中立な Frame で初回クリップし、比率も外すことがある）は除く。
+    return frame._replace(widths=(None, None, None), float=None, clear=None, item=None, intrinsic=None, ratio=None)
+
+
+def clean_rows(rows):
+    # 段6do 追補8: 切り直し用の写し（_clips）は出力に含めない。
+    for row in rows:
+        row.pop("_clips", None)
+    return rows
+
+
+def reclip_rows(rows, first, stop, token, bottom, top):
+    # 段6do 追補8: アイテム自身のクリップ（token）を取り消して、確定した使用高さ（bottom）で切り直す。
+    # クリップ後に付いた自身の装飾（背景・枠線）は残す。クリップ後に動かされた行は触らない。
+    for row in rows[first:stop]:
+        clips = row.get("_clips")
+        if not clips or clips[-1][0] != token:
+            continue
+        _, before, after = clips.pop()
+        if row.get("y") != after["y"][0]:
+            clips.append((token, before, after))
+            continue
+        # クリップ後に動かされた分（描画位置だけを動かす position:relative 等）を、写しと切り取り境界に反映する。
+        dx = row["x"] - (after["x"][0] or 0)
+        dy = row.get("dy", 0) - (after["dy"][0] or 0)
+        before, after = shift_decorations(before, dx, dy), shift_decorations(after, dx, dy)
+        # クリップ後に付いた自身の装飾（背景・枠線）は切り直しの対象にせず、あとで先頭へ戻す。
+        extras = {key: [e for e in row.get(key, []) if e not in (after[key][0] or [])]
+                  for key in ("fills", "borders", "quotes")}
+        for key in ("fills", "borders", "quotes"):
+            if before[key][1]:
+                row[key] = list(before[key][0])
+            else:
+                row.pop(key, None)
+        for key in ("y", "clipped"):
+            if before[key][1]:
+                row[key] = before[key][0]
+            else:
+                row.pop(key, None)
+        # copy_line は、クリップが付けたものだけ取り消す（クリップ後に put() などが付けた識別子は保つ）。
+        if row.get("copy_line") == after["copy_line"][0]:
+            if before["copy_line"][1]:
+                row["copy_line"] = before["copy_line"][0]
+            else:
+                row.pop("copy_line", None)
+        clip_rows([row], 0, bottom + dy, top=top + dy, token=token)
+        for key, own in extras.items():
+            if own:
+                row[key] = own + row.get(key, [])
 
 
 class Box:
@@ -2356,6 +2449,48 @@ def overflow_content_lead(mode, free):
     return 0
 
 
+def cross_align_offset(align, delta):
+    # 段6do: 交差軸の align-items / align-self のずらし量。delta は配置領域（行・セル・列）の
+    # 大きさからアイテム外寸を引いた余り。修飾なし・unsafe は、はみ出す（delta < 0）ときも
+    # center は両側・end は終端側へ出し、safe-center / safe-end は始端へ寄せる。
+    # safe-start / safe-center-flip は wrap-reverse で交差軸の始端が反対側にある場合
+    # （収まるときは start / center、はみ出すときは始端＝終端側へ寄せる）。
+    if align == "center":
+        return delta // 2
+    if align == "end":
+        return delta
+    if align == "safe-center":
+        return max(0, delta // 2)
+    if align == "safe-end":
+        return max(0, delta)
+    if align == "safe-start":
+        return min(0, delta)
+    if align == "safe-center-flip":
+        return delta // 2 if delta >= 0 else delta
+    return 0
+
+
+def used_container_height(container, scale, content=None):
+    # 段6do 追補: 配置に使うコンテナの使用高さ。height に min-height / max-height を適用し
+    # （min が max に勝つ）、内容依存の上下限（min-height / max-height: fit-content()。
+    # container.content_bounds）も close_boxes と同じ順序で適用する。content は内容の高さ
+    # （px、scale 済み）で、渡さない場合は数値の上下限だけを適用した確定高さ（height が
+    # auto なら None）を返す。適用しないと height:50px;min-height:fit-content(100px) の
+    # コンテナは内容高さまで広がるのに、収まるアイテムが 50px 基準で配置され上へはみ出す。
+    height, low, high = container.heights
+    if height is None and content is None:
+        return None
+    value = content if height is None else round(height * scale)
+    if high is not None:
+        value = min(value, round(high * scale))
+    if content is not None and container.content_bounds:
+        if "max-height" in container.content_bounds:
+            value = min(value, content)
+        if "min-height" in container.content_bounds:
+            value = max(value, content)
+    return max(value, round((low or 0) * scale))
+
+
 def overflow_alignment(value, table, safe_grid=False, safe_flex=False):
     # 段6dj: <overflow-position> <揃え位置>（safe / unsafe 修飾付き）。table は修飾なしの揃え値の表。
     # 修飾なし・unsafe は同じ位置。safe は、収まる場合は修飾なしと同じで、はみ出す場合だけ始端へ寄せる。
@@ -3053,11 +3188,12 @@ def parse_value(name, value):
         result[name] = ALIGN_CONTENT[content_alignment(value)]
         if value.split() in (["safe", "center"], ["safe", "end"], ["safe", "flex-end"]):
             result[name] = "safe-" + result[name]   # 段6dl: grid が使う。段6dm: flex の折り返し行・列の分布も使う
-    elif name == "align-items" and (value in FLEX_ALIGN or overflow_alignment(value, FLEX_ALIGN)):
-        result[name] = FLEX_ALIGN[value] if value in FLEX_ALIGN else overflow_alignment(value, FLEX_ALIGN)
-    elif name == "align-self" and (value == "auto" or value in FLEX_ALIGN or overflow_alignment(value, FLEX_ALIGN)):
+    elif name == "align-items" and (value in FLEX_ALIGN or overflow_alignment(value, FLEX_ALIGN, True)):
+        # 段6do: safe center / safe flex-end は配置時にはみ出しを見て決める（safe-center / safe-end で保持）。
+        result[name] = FLEX_ALIGN[value] if value in FLEX_ALIGN else overflow_alignment(value, FLEX_ALIGN, True)
+    elif name == "align-self" and (value == "auto" or value in FLEX_ALIGN or overflow_alignment(value, FLEX_ALIGN, True)):
         result[name] = (None if value == "auto" else FLEX_ALIGN[value] if value in FLEX_ALIGN
-                        else overflow_alignment(value, FLEX_ALIGN))
+                        else overflow_alignment(value, FLEX_ALIGN, True))
     elif name == "grid-auto-flow":
         if (flow := grid_auto_flow(value)) is not None:
             result[name] = flow
@@ -6505,7 +6641,7 @@ class Document(PageParser):
         if dx and "sticky_x" in row:
             row["sticky_x"][1] += dx
 
-    def resolve_absolutes(self, pending, cb_left, cb_top, cb_width, cb_height, scale, clip_bottom=None):
+    def resolve_absolutes(self, pending, cb_left, cb_top, cb_width, cb_height, scale, clip_bottom=None, clip_top=None):
         limit = 16384 * scale
         max_bottom = cb_top
         for (aframe, abox, awidth, anatural, ah, arows,
@@ -6521,8 +6657,13 @@ class Document(PageParser):
                     content_h = min(content_h, round(high * scale))
                 content_h = max(0, content_h, round((low or 0) * scale))
                 if aframe.clip and content_h < anatural:
-                    clip_y = abox.inset[0] + content_h
-                    clip_rows(arows, 0, clip_y)
+                    # 追補7: 下端クリップ境界も padding の外縁（コンテンツ下端 +
+                    # padding-bottom）。padding 内に収まる子は残す。
+                    clip_y = (abox.inset[0] + content_h
+                              + abox.inset[2] - abox.margin[2] - abox.border[2])
+                    # 追補6: 上端クリップ境界はコンテンツ上端（inset[0]）ではなく
+                    # padding の外縁（margin + border）。padding 内の子は残す。
+                    clip_rows(arows, 0, clip_y, top=abox.margin[0] + abox.border[0])
                     for key in self.anchor_order[a_start:a_end]:
                         self.anchors[key] = min(self.anchors[key], clip_y)
                     for i in range(h_start, h_end):
@@ -6537,10 +6678,12 @@ class Document(PageParser):
                 pad_t = abox.margin[0] + abox.border[0]
                 pad_w = max(0, awidth - abox.margin[1] - abox.margin[3] - abox.border[1] - abox.border[3])
                 pad_h = max(0, final_h - abox.margin[0] - abox.margin[2] - abox.border[0] - abox.border[2])
-                child_clip = (final_h - abox.inset[2]) if aframe.clip else None
+                # 追補7: 入れ子の絶対配置へ渡す下端も padding の外縁。
+                child_clip = (final_h - abox.margin[2] - abox.border[2]) if aframe.clip else None
                 inner_bottom = max(inner_bottom,
                                    self.resolve_absolutes(abox.pending_absolutes, pad_l, pad_t,
-                                                          pad_w, pad_h, scale, child_clip))
+                                                          pad_w, pad_h, scale, child_clip,
+                                                          (abox.margin[0] + abox.border[0]) if aframe.clip else None))
             if abox.pending_stickies and not abox.fixed:
                 parent_bottom = final_h - abox.inset[2]
                 for sentry in abox.pending_stickies:
@@ -6603,7 +6746,7 @@ class Document(PageParser):
                     self.headings[i] = tag, title, pos + ay
             bottom_y = ay + inner_bottom
             if clip_bottom is not None and not abox.fixed:
-                clip_rows(arows, 0, clip_bottom)
+                clip_rows(arows, 0, clip_bottom, top=clip_top)
                 bottom_y = min(bottom_y, clip_bottom)
             if arows and not abox.fixed:
                 max_bottom = max(max_bottom, bottom_y)
@@ -6687,15 +6830,23 @@ class Document(PageParser):
                         height = max(height, natural)
                 height = max(height, round((low or 0) * scale))
                 if box.absolute or box.fixed:
-                    if height < natural and frame.clip:
-                        bottom = start + height
-                        clip_rows(cur_out, 0, bottom, abs_row_ids)
+                    if frame.clip:
+                        # 段6do 追補4: 内容の高さが収まっていても、負の配置で上端より上へ
+                        # 出た分（grid の固定行等）は切り取るため、常に対象にする。
+                        # 追補7: 下端クリップ境界はコンテンツ下端ではなく
+                        # padding の外縁（+ padding-bottom）。
+                        bottom = start + height + box.inset[2] - box.margin[2] - box.border[2]
+                        # 追補6: 上端クリップ境界は padding の外縁（start は
+                        # padding を含むコンテンツ上端なので、そのまま使うと
+                        # padding 内に収まる子まで消える）。
+                        clip_top = top + box.margin[0] + box.border[0]
+                        clip_rows(cur_out, 0, bottom, abs_row_ids, top=clip_top)
                         for key in self.anchor_order[box.first_anchor:]:
-                            self.anchors[key] = min(self.anchors[key], bottom)
+                            self.anchors[key] = max(clip_top, min(self.anchors[key], bottom))
                         for i in range(box.first_heading, len(self.headings)):
                             tag, title, pos = self.headings[i]
-                            self.headings[i] = tag, title, min(pos, bottom)
-                    elif not frame.clip:
+                            self.headings[i] = tag, title, max(clip_top, min(pos, bottom))
+                    else:
                         height = max(height, natural)
                     abs_h = start + height + box.inset[2]
                     needs_paint = bool(frame.background or box.lines)
@@ -6731,15 +6882,19 @@ class Document(PageParser):
                             root_absolutes = []
                         root_absolutes.append(entry)
                     continue
-                if height < natural and frame.clip:
-                    bottom = start + height
-                    clip_rows(cur_out, first, bottom, abs_row_ids)
+                if frame.clip:
+                    # 段6do 追補4: 同上（負の配置の上端側も切り取る）。
+                    # 追補7: 下端クリップ境界は padding の外縁（同上）。
+                    bottom = start + height + box.inset[2] - box.margin[2] - box.border[2]
+                    # 追補6: 上端クリップ境界は padding の外縁（同上）。
+                    clip_top = top + box.margin[0] + box.border[0]
+                    clip_rows(cur_out, first, bottom, abs_row_ids, top=clip_top, token=clip_token(frame))
                     for key in self.anchor_order[box.first_anchor:]:
-                        self.anchors[key] = min(self.anchors[key], bottom)
+                        self.anchors[key] = max(clip_top, min(self.anchors[key], bottom))
                     for i in range(box.first_heading, len(self.headings)):
                         tag, title, pos = self.headings[i]
-                        self.headings[i] = tag, title, min(pos, bottom)
-                elif not frame.clip:
+                        self.headings[i] = tag, title, max(clip_top, min(pos, bottom))
+                else:
                     height = max(height, natural)
                 y = start + height + box.inset[2]
                 has_bg = bool(frame.background
@@ -6762,9 +6917,11 @@ class Document(PageParser):
                     pad_t = top + box.margin[0] + box.border[0]
                     pad_w = max(0, width - box.margin[1] - box.margin[3] - box.border[1] - box.border[3])
                     pad_h = max(0, (y - top) - box.margin[0] - box.margin[2] - box.border[0] - box.border[2])
-                    clip_y = (start + height) if frame.clip else None
+                    # 追補7: 絶対配置の子へ渡す下端も padding の外縁。
+                    clip_y = (start + height + box.inset[2] - box.margin[2] - box.border[2]) if frame.clip else None
                     resolved_bottom = self.resolve_absolutes(
-                        box.pending_absolutes, pad_l, pad_t, pad_w, pad_h, scale, clip_y)
+                        box.pending_absolutes, pad_l, pad_t, pad_w, pad_h, scale, clip_y,
+                        pad_t if frame.clip else None)
                     max_abs_bottom = max(max_abs_bottom, resolved_bottom)
                 if box.pending_stickies:
                     parent_bottom = start + height
@@ -7259,7 +7416,9 @@ class Document(PageParser):
         flip = spec.wrap == "wrap-reverse"
 
         def cross(align):
-            return {"start": "end", "end": "start"}.get(align, align) if flip else align
+            # 段6do: wrap-reverse では safe-end の始端寄せ先も反対側になる（safe-start）。
+            return {"start": "end", "end": "start", "safe-end": "safe-start",
+                    "safe-center": "safe-center-flip"}.get(align, align) if flip else align
 
         def autos(item):
             # アイテムの margin:auto の有無（上・右・下・左）。
@@ -7326,8 +7485,10 @@ class Document(PageParser):
                     and frame.widths[0] is None and (container.heights[0] is not None or not (
                         info.basis[1] if isinstance(info.basis, tuple) else True))):
                 # 段6cp: 列方向で flex-basis（高さ）と比率があり幅が auto のとき、幅は flex-basis × 比率から決まる
-                # （border-box では外寸の比率）。
-                definite = round(container.heights[0] * scale) if container.heights[0] is not None else 0
+                # （border-box では外寸の比率）。段6do 追補3: 百分率 basis の基準は高さ側（配置）と同じく
+                # min-height / max-height を適用した使用高さ。生の height で計算すると、上下限で広がった／
+                # 縮んだ高さに幅が追随せず比率が崩れる（flex-grow 0 では幅の再計算経路にも入らない）。
+                definite = used_container_height(container, scale) or 0
                 size = round(pixels(info.basis, definite, scale) * frame.ratio[0])
                 if frame.ratio[1]:
                     size = max(0, size - item["sides"])
@@ -7338,12 +7499,15 @@ class Document(PageParser):
             low, high = limits(item)
             return max(1, low, min(size, high))
 
-        if column and spec.wrap != "nowrap" and container.heights[0] is not None:
+        if column and spec.wrap != "nowrap" and (container.heights[0] is not None
+                                                 or container.heights[2] is not None):
             # 段6co: 列方向の折り返し（height が確定しているときだけ）。アイテムを上から積み、列の高さ（height）を
             # 超える手前で次の列（右隣）へ送る。段6cq: 列の幅は列ごと（その列のアイテムの幅の最大値）で、次の列は
             # 前の列の実幅の直後から始まる。余りの横幅は align-content で列へ配り（start/end/center/space-*）、
             # wrap-reverse は列を右から左へ並べる。列ごとの justify-content・flex-grow の配分は行わない。
-            fixed_height = round(container.heights[0] * scale)
+            # 段6do 追補: 列の高さは上下限（内容依存を含む）を適用した使用高さ。flex-basis の % の
+            # 基準は数値の上下限だけを適用した確定高さのままにする。
+            definite_h = used_container_height(container, scale)
             sizes = [min(width, content_size(item, False) + item["sides"]) for item in items]
 
             def column_height(item, ix, iw, iy):
@@ -7353,15 +7517,21 @@ class Document(PageParser):
                 basis = item["info"].basis
                 frame = item["frame"]
                 if basis is not None:
-                    h = max(h, pixels(basis, fixed_height, scale) + (item["vmargin"] if (frame is not None and frame.ratio and frame.ratio[1]) or item["info"].border_box else item["vsides"]))
+                    h = max(h, pixels(basis, definite_h or 0, scale) + (item["vmargin"] if (frame is not None and frame.ratio and frame.ratio[1]) or item["info"].border_box else item["vsides"]))
                 return first, bottom, h
 
-            # 1 回目: 仮置きで高さを測り、列に振り分ける（置いた行・件数・予算は取り消す）。
-            columns, current, used = [], [], 0
+            # 1 回目: 仮置きで高さを測る（置いた行・件数・予算は取り消す）。内容の高さ
+            # （1 列に積んだ合計）から使用高さを求め、それを列の高さとして振り分ける。
+            measured = []
             for item, size in zip(items, sizes):
                 state = snapshot()
                 _, _, h = column_height(item, x, size, y)
                 restore(state)
+                measured.append(h)
+            content_total = sum(measured) + row_gap * max(0, len(measured) - 1)
+            fixed_height = used_container_height(container, scale, content_total)
+            columns, current, used = [], [], 0
+            for item, size, h in zip(items, sizes, measured):
                 if current and used + h > fixed_height:
                     columns.append(current)
                     current, used = [], 0
@@ -7416,7 +7586,7 @@ class Document(PageParser):
                         # 段6cq: 列の中の横方向の margin:auto は列の余りを吸収する（stretch より優先）。
                         ix = left + ((col_w - iw) // 2 if a[1] and a[3] else col_w - iw if a[3] else 0)
                     else:
-                        ix = left + {"start": 0, "center": (col_w - iw) // 2, "end": col_w - iw, "stretch": 0}[align]
+                        ix = left + cross_align_offset(align, col_w - iw)
                     first, bottom, h = column_height(item, ix, iw, iy)
                     placed_column.append([first, len(out), h, bottom - iy, ix, iw, iy])
                     iy = bottom + row_gap
@@ -7453,8 +7623,9 @@ class Document(PageParser):
                     restore(snap)
                 iy = y
                 placed = []
-                preferred = container.heights[0]
-                fixed_height = round(preferred * scale) if preferred is not None else None
+                # flex-basis の % の基準は数値の上下限を適用した確定高さ。justify / grow の
+                # 余りは、内容が分かった後で使用高さ（内容依存の上下限を含む）から求める。
+                fixed_height = used_container_height(container, scale)
                 for item in items:
                     frame = item["frame"]
                     align = cross(item["info"].align or spec.align)
@@ -7467,8 +7638,7 @@ class Document(PageParser):
                         iw, ix = cross_clamp(item, width), x
                     else:
                         iw = min(width, overrides.get(id(item), content_size(item, False) + item["sides"]))
-                        ix = x + {"start": 0, "center": (width - iw) // 2, "end": width - iw,
-                                  "stretch": 0}[align]
+                        ix = x + cross_align_offset(align, width - iw)
                     first, bottom = put(item, ix, iw, iy)
                     h = bottom - iy
                     basis = item["info"].basis
@@ -7478,15 +7648,16 @@ class Document(PageParser):
                     iy = bottom + row_gap
                 natural_total = sum(p[3] for p in placed) + row_gap * max(0, len(placed) - 1)
                 heights = [p[2] for p in placed]
-                if fixed_height is not None:
-                    free = fixed_height - sum(heights) - row_gap * max(0, len(heights) - 1)
-                    grows = [item["info"].grow for item in items]
-                    if free > 0 and sum(grows) > 0:
-                        share = free * min(1.0, sum(grows))
-                        extra = [share * g / sum(grows) for g in grows]
-                        for p, e in zip(placed, extra):
-                            p[2] += int(round(e))
-                        heights = [p[2] for p in placed]
+                used_h = used_container_height(
+                    container, scale, sum(heights) + row_gap * max(0, len(heights) - 1))
+                free = used_h - sum(heights) - row_gap * max(0, len(heights) - 1)
+                grows = [item["info"].grow for item in items]
+                if free > 0 and sum(grows) > 0:
+                    share = free * min(1.0, sum(grows))
+                    extra = [share * g / sum(grows) for g in grows]
+                    for p, e in zip(placed, extra):
+                        p[2] += int(round(e))
+                    heights = [p[2] for p in placed]
                 if attempt:
                     break
                 # 段6cr: 列方向で flex-grow により伸びた高さに、幅 auto（stretch でない）の aspect-ratio アイテムの幅が
@@ -7508,7 +7679,7 @@ class Document(PageParser):
             for item, p in zip(items, placed):
                 if p[2] > p[3] and item["frame"] is not None and item["frame"].heights[0] is None:
                     self.stretch_paint(out, p[0], p[1], item["frame"], p[4], p[5], p[6], p[3], p[2] - p[3], scale, unit)
-            space = fixed_height if fixed_height is not None else sum(heights) + row_gap * max(0, len(heights) - 1)
+            space = used_h
             y = start_y + sum(heights) + row_gap * max(0, len(heights) - 1)
             if placed:
                 # 主軸（縦）の margin:auto は、flex-grow で配った後の余りを吸収する（justify-content より優先）。
@@ -7525,7 +7696,6 @@ class Document(PageParser):
             lines = self.flex_lines(items, width, column_gap, multi, unit, content_size, limits)
             if flip:
                 lines.reverse()
-            definite_h = round(container.heights[0] * scale) if container.heights[0] is not None else None
             records = []
             for line in lines:
                 sizes = self.flex_sizes(line, width, column_gap, unit, content_size, limits)
@@ -7540,19 +7710,23 @@ class Document(PageParser):
                     first, bottom = put(item, ix, size, y)
                     placed.append((item, first, len(out), bottom - y, ix, size))
                 line_h = max([h for *_, h, _, _ in placed] + [0])
-                if (len(lines) == 1 and definite_h is not None
-                        and (not multi or spec.align_content in ("normal", "stretch"))):
-                    # 1 行だけのコンテナ（折り返さない、または align-content が stretch）では行の高さは確定した height になる。
-                    line_h = max(line_h, definite_h)
-                records.append((placed, line_h, y))
+                records.append([placed, line_h, y])
                 y += line_h + row_gap
             if lines:
                 y -= row_gap
-            # 段6bm: 折り返すコンテナで height が確定しているとき、余りを align-content で行へ配る。
+            # 段6do 追補: 配置に使う高さは、内容の高さ（行の合計）に上下限（内容依存を
+            # 含む）を適用した使用高さ。1 行だけのコンテナ（折り返さない、または
+            # align-content が normal / stretch）では行の高さを使用高さまで広げる。
+            content_total = sum(r[1] for r in records) + row_gap * max(0, len(records) - 1)
+            used_h = used_container_height(container, scale, content_total)
+            if len(records) == 1 and (not multi or spec.align_content in ("normal", "stretch")):
+                records[0][1] = max(records[0][1], used_h)
+                y = start_y + records[0][1]
+            # 段6bm: 折り返すコンテナでは、使用高さの余りを align-content で行へ配る。
             extras, lead, between = [0] * len(records), 0, 0.0
-            if multi and records and definite_h is not None:
+            if multi and records:
                 total = sum(r[1] for r in records) + row_gap * (len(records) - 1)
-                free = definite_h - total
+                free = used_h - total
                 if free < 0:
                     # 段6dm: はみ出す行を宣言どおりに配る（行の間隔は保つ）。
                     lead = overflow_content_lead(cross(resolve_content_mode(spec.align_content, free)), free)
@@ -7577,7 +7751,7 @@ class Document(PageParser):
                     elif mode == "evenly":
                         between = free / (count + 1)
                         lead = round(between)
-                    y = start_y + definite_h
+                    y = start_y + used_h
             shift = lead
             for line_number, (placed, line_h, top) in enumerate(records):
                 new_h = line_h + extras[line_number]
@@ -7590,10 +7764,11 @@ class Document(PageParser):
                         # 交差軸（縦）の margin:auto は余りを吸収する（align-items・stretch より優先）。
                         if delta > 0:
                             dy = delta // 2 if a[0] and a[2] else delta if a[0] else 0
-                    elif delta > 0 and align == "center":
-                        dy = delta // 2
-                    elif delta > 0 and align == "end":
-                        dy = delta
+                    elif align in ("center", "end", "safe-center", "safe-end", "safe-start", "safe-center-flip"):
+                        # 段6do: 折り返さない1行では行の高さがアイテムに合わせて伸びるため、
+                        # はみ出しはコンテナの使用高さとの差で見る（後続の流れの高さは変えない）。
+                        align_delta = used_h - h if not multi and len(records) == 1 else delta
+                        dy = cross_align_offset(align, align_delta)
                     elif (delta > 0 and align == "stretch" and item["frame"] is not None
                           and item["frame"].heights[0] is None):
                         self.stretch_paint(out, first, stop, item["frame"], ix, size, top, h, delta, scale, unit)
@@ -7699,8 +7874,7 @@ class Document(PageParser):
         if not columns:
             columns = [auto_cols[0]]
 
-        container_h = container.heights[0]
-        definite = round(container_h * scale) if container_h is not None else None
+        definite = used_container_height(container, scale)
         if row_sub and sub:
             # 行は親の行の数と行名を引き継ぐ。高さは親の行と共有せず、これまでどおり中身で決める。
             row_gap = sub["row_gap"]
@@ -8247,11 +8421,16 @@ class Document(PageParser):
                 heights[r] = max(0, need)
                 row_auto[r] = True
             cursor += heights[r] + row_gap
-        if active_rows and definite is not None:
-            active_row_gap = row_gap * max(0, len(active_rows) - 1)
+        # 段6do 追補: トラックの余りの配分と align-content は、内容の高さ（トラックの
+        # 合計）に上下限（内容依存を含む）を適用した使用高さを基準にする。トラック自体の
+        # % / fr の基準は数値の上下限を適用した確定高さ（definite）のまま。
+        active_row_gap = row_gap * max(0, len(active_rows) - 1)
+        used_h = used_container_height(
+            container, scale, sum(heights[r] for r in active_rows) + active_row_gap)
+        if active_rows:
             for _ in range(len(active_rows) + 1):
                 growable = [r for r in active_rows if row_maxs[r] is not None and heights[r] < row_maxs[r]]
-                slack = definite - sum(heights[r] for r in active_rows) - active_row_gap
+                slack = used_h - sum(heights[r] for r in active_rows) - active_row_gap
                 if not growable or slack <= 0:
                     break
                 share = slack / len(growable)
@@ -8262,7 +8441,7 @@ class Document(PageParser):
                     break
                 for r in capped:
                     heights[r] = row_maxs[r]
-            slack = definite - sum(heights[r] for r in active_rows) - active_row_gap
+            slack = used_h - sum(heights[r] for r in active_rows) - active_row_gap
             autos = [r for r in active_rows if row_auto[r]]
             if slack > 0 and sum(row_frs) > 0:
                 total_fr = sum(row_frs)
@@ -8272,9 +8451,9 @@ class Document(PageParser):
             elif slack > 0 and autos and spec.align_content in ("normal", "stretch"):
                 for r in autos:
                     heights[r] += int(round(slack / len(autos)))
-        if definite is not None and active_rows:
+        if active_rows:
             active_h = [heights[r] for r in active_rows]
-            active_top = self.justify_positions(spec.align_content, active_h, definite, row_gap, True)
+            active_top = self.justify_positions(spec.align_content, active_h, used_h, row_gap, True)
             top_map = dict(zip(active_rows, active_top))
         else:
             top_map = {}
@@ -8299,10 +8478,9 @@ class Document(PageParser):
             shift = final[r0] - tops[r0]
             if delta > 0 and align == "stretch" and item["frame"] is not None and item["frame"].heights[0] is None:
                 self.stretch_paint(out, first, stop, item["frame"], ix, iw, top, h, delta, scale, unit)
-            elif delta > 0 and align == "center":
-                shift += delta // 2
-            elif delta > 0 and align == "end":
-                shift += delta
+            elif align in ("center", "end", "safe-center", "safe-end"):
+                # 段6do: セル高さを超えるアイテムも宣言どおり（safe は始端寄せ）。
+                shift += cross_align_offset(align, delta)
             if shift:
                 self.move_rows(out, first, 0, shift, stop)
         y = max(start_y, last_bottom)
@@ -8456,6 +8634,16 @@ class Document(PageParser):
         box = Box(frame.edges, width, unit, scale)
         t, r, b, l = box.margin
         bottom = top + height - b
+        if frame.clip:
+            # 追補8（再レビュー）: 切り直し（子の装飾の復元）を先に行い、そのあとで枠自身と同じ範囲の装飾を伸ばす
+            # （伸ばした後の装飾を、復元した写しと二重に数えない）。
+            # 段6do 追補8: overflow:hidden のアイテムは、伸びた後の使用高さで文字・装飾を切り直す。
+            clip_bottom = bottom + delta - box.border[2]
+            if frame.heights[2] is not None:
+                # 追補8（再レビュー）: 伸ばす前と同じく max-height（min-height が大きければそちら）を超える内容は切る。
+                limit = round(max(frame.heights[2], frame.heights[1] or 0) * scale)
+                clip_bottom = min(clip_bottom, top + box.inset[0] + limit + box.inset[2] - box.margin[2] - box.border[2])
+            reclip_rows(out, first, stop, clip_token(frame), clip_bottom, top + box.margin[0] + box.border[0])
         for row in out[first:stop]:
             if "fills" in row:
                 row["fills"] = [(fl, ft, fr, fb + delta if fb == bottom and fl == x + l and fr == x + width - r
@@ -8610,8 +8798,9 @@ class Document(PageParser):
                     if (isinstance(info, FlexItem) and info.basis is not None and isinstance(spec, FlexBox)
                             and spec.direction.startswith("column") and child.ratio and sized.widths[0] is None
                             and (column_h is not None or not (info.basis[1] if isinstance(info.basis, tuple) else True))):
-                        # 段6cp: 列方向の flex-basis（高さ）× 比率が幅。
-                        outer = round(pixels(info.basis, round(column_h * scale) if column_h is not None else 0, scale)
+                        # 段6cp: 列方向の flex-basis（高さ）× 比率が幅。段6do 追補3: 百分率 basis の基準は
+                        # min-height / max-height を適用した使用高さ（place_flex の content_size と同じ）。
+                        outer = round(pixels(info.basis, used_container_height(container, scale) or 0, scale)
                                       * child.ratio[0])
                         widths.append(clamp_shrink_width(child, outer, sides(child.edges), scale))
                         cursor = stop
@@ -8838,7 +9027,8 @@ class Document(PageParser):
                     and child.widths[0] is None
                     and (column_h is not None or not (info.basis[1] if isinstance(info.basis, tuple) else True))):
                 # 段6cp: 列方向の flex-basis（高さ）× 比率が幅（place_flex の content_size と同じ規則）。
-                outer = round(pixels(info.basis, round(column_h * scale) if column_h is not None else 0, scale)
+                # 段6do 追補3: 百分率 basis の基準は min-height / max-height を適用した使用高さ。
+                outer = round(pixels(info.basis, used_container_height(ig.frame, scale) or 0, scale)
                               * child.ratio[0])
                 widths.append(clamp_shrink_width(child, outer, sides, scale))
                 continue
@@ -8897,6 +9087,13 @@ class Document(PageParser):
             if low_h is not None:
                 content_h = max(content_h, round(low_h * scale))
         gh = max(1, box.inset[0] + content_h + box.inset[2])
+        if frame.clip:
+            # 段6do 追補4: 行内の箱でも負の配置の上端側・下端側を切り取る（自身の装飾は後で描く）。
+            # 追補6: 上端クリップ境界は padding の外縁（inner_y はコンテンツ上端）。
+            # 追補7: 下端も padding の外縁（コンテンツ下端 + padding-bottom）。
+            clip_rows(tmp_out, 0,
+                      inner_y + content_h + box.inset[2] - box.margin[2] - box.border[2],
+                      top=gy + box.margin[0] + box.border[0])
         has_bg = frame.background is not None
         if (has_bg or box.lines) and not tmp_out:
             tmp_out.append(dict(tag="div", text="", x=gx, y=gy, size=unit, color="#000000"))
@@ -10506,7 +10703,7 @@ def main():
         if legacy:
             controls = ["legacy"]
         output = (codec, source) if check_https else (
-            doc.lines(width, zoom, viewport_height), doc.targets, controls, doc.anchors, doc.headings,
+            clean_rows(doc.lines(width, zoom, viewport_height)), doc.targets, controls, doc.anchors, doc.headings,
             "".join(doc.title_parts), codec, size, doc.height)
         sys.stdout.buffer.write(json.dumps(output).encode())
         return 0
