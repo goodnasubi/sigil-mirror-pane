@@ -1163,7 +1163,20 @@ def clip_rows(rows, first, bottom, skip_ids=None, top=None, token=None):
 def clip_state(row):
     # 段6do 追補8: clip_rows が書き換える項目（位置・装飾・clipped・copy_line）の写し。
     return {key: (row[key] if key in row else None, key in row)
-            for key in ("y", "fills", "borders", "quotes", "clipped", "copy_line")}
+            for key in ("x", "y", "dy", "fills", "borders", "quotes", "clipped", "copy_line")}
+
+
+def shift_decorations(state, dx, dy):
+    # 段6do 追補8: 写しの装飾座標を、クリップ後に動いた分（position:relative など）だけずらす。
+    shifted = dict(state)
+    if dx or dy:
+        if state["fills"][1]:
+            shifted["fills"] = ([(l + dx, t + dy, r + dx, b + dy, c) for l, t, r, b, c in state["fills"][0]], True)
+        if state["borders"][1]:
+            shifted["borders"] = ([(l + dx, t + dy, r + dx, b + dy, lines) for l, t, r, b, lines in state["borders"][0]], True)
+        if state["quotes"][1]:
+            shifted["quotes"] = ([(l + dx, t + dy, b + dy, *rest) for l, t, b, *rest in state["quotes"][0]], True)
+    return shifted
 
 
 def clean_rows(rows):
@@ -1184,6 +1197,10 @@ def reclip_rows(rows, first, stop, token, bottom, top):
         if row.get("y") != after["y"][0]:
             clips.append((token, before, after))
             continue
+        # クリップ後に動かされた分（描画位置だけを動かす position:relative 等）を、写しと切り取り境界に反映する。
+        dx = row["x"] - (after["x"][0] or 0)
+        dy = row.get("dy", 0) - (after["dy"][0] or 0)
+        before, after = shift_decorations(before, dx, dy), shift_decorations(after, dx, dy)
         # クリップ後に付いた自身の装飾（背景・枠線）は切り直しの対象にせず、あとで先頭へ戻す。
         extras = {key: [e for e in row.get(key, []) if e not in (after[key][0] or [])]
                   for key in ("fills", "borders", "quotes")}
@@ -1192,12 +1209,18 @@ def reclip_rows(rows, first, stop, token, bottom, top):
                 row[key] = list(before[key][0])
             else:
                 row.pop(key, None)
-        for key in ("y", "clipped", "copy_line"):
+        for key in ("y", "clipped"):
             if before[key][1]:
                 row[key] = before[key][0]
             else:
                 row.pop(key, None)
-        clip_rows([row], 0, bottom, top=top, token=token)
+        # copy_line は、クリップが付けたものだけ取り消す（クリップ後に put() などが付けた識別子は保つ）。
+        if row.get("copy_line") == after["copy_line"][0]:
+            if before["copy_line"][1]:
+                row["copy_line"] = before["copy_line"][0]
+            else:
+                row.pop("copy_line", None)
+        clip_rows([row], 0, bottom + dy, top=top + dy, token=token)
         for key, own in extras.items():
             if own:
                 row[key] = own + row.get(key, [])

@@ -447,5 +447,32 @@ class StretchedHeightClipTests(unittest.TestCase):
         self.assertEqual(row["borders"][0][:4][1::2], [0, 24])
 
 
+class ReclipKeepsLaterStateTests(unittest.TestCase):
+    # 追補8（再レビュー）: 切り直しは、クリップ後に付いた状態（相対配置の移動・コピー行識別子）を壊さない。
+    ITEM = "min-height:0;overflow:hidden;border:2px solid"
+
+    def test_relative_offset_of_the_stretched_item_is_not_duplicated(self):
+        html = (f'<div style="display:flex;height:100px"><div style="position:relative;top:40px;{self.ITEM}">'
+                '<div style="height:20px;background-color:red">c</div></div></div>')
+        row = next(r for r in rows(html) if r["text"] == "c")
+        self.assertEqual(row["fills"], [[2, 42, 18, 62, "#ff0000"]])   # 移動前の y=2〜22 には複製されない
+        self.assertFalse(row.get("clipped"))
+
+    def test_relative_offset_still_clips_at_the_moved_boundary(self):
+        html = (f'<div style="display:flex;height:100px"><div style="position:relative;top:40px;{self.ITEM}">'
+                '<div style="height:20px;background-color:red;position:relative;top:70px">c</div></div></div>')
+        row = next(r for r in rows(html) if r["text"] == "c")
+        self.assertTrue(all(f[3] <= 138 for f in row["fills"]))
+
+    def test_copy_line_assigned_after_the_clip_is_kept(self):
+        item = f'<div style="{self.ITEM}">{{}}</div>'
+        stretched = f'<div style="display:flex;flex-direction:row-reverse;height:100px">{item.format("A")}{item.format("B")}</div>'
+        top = stretched.replace("height:100px", "height:100px;align-items:flex-start")
+        lines = lambda html: [(r["text"], r.get("copy_line")) for r in rows(html)]
+        self.assertEqual(lines(stretched), lines(top))
+        self.assertNotEqual(lines(stretched)[0][1], lines(stretched)[1][1])
+        self.assertTrue(all(line is not None for _, line in lines(stretched)))
+
+
 if __name__ == "__main__":
     unittest.main()
