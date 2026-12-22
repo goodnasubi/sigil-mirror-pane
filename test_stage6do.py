@@ -323,6 +323,36 @@ class TopClipTests(unittest.TestCase):
         self.assertEqual(row["borders"][0][:4], [0, 100, 50, 104])
         self.assertEqual(row["borders"][0][4], [[2, 4, "solid", "#000000"]])
 
+    def test_padding_top_child_not_clipped(self):
+        # 追補6: 上端クリップ境界はコンテンツ上端ではなく padding の外縁。
+        # 親 y=100・padding-top:20px の padding 領域内に収まる子（文字 y=112）は消えない。
+        html = (self.SPACER + '<div style="height:100px;padding-top:20px;overflow:hidden">'
+                '<div style="position:relative;top:-10px;height:20px;width:50px;'
+                'border:2px solid">x</div></div>')
+        row = self.item(html)
+        self.assertFalse(row.get("clipped"))
+        self.assertEqual(row["y"] + row.get("dy", 0), 112)
+        self.assertEqual(row["borders"][0][:4], [0, 110, 54, 134])
+        self.assertEqual(self.sides(row), [0, 1, 2, 3])
+        # 絶対配置でも top:0 の子は padding の外縁（y=100）から描かれ、消えない。
+        html = (self.SPACER + '<div style="position:relative;height:100px;padding-top:20px;'
+                'overflow:hidden"><div style="position:absolute;top:0;height:20px;width:50px;'
+                'border:2px solid">x</div></div>')
+        row = self.item(html)
+        self.assertFalse(row.get("clipped"))
+        self.assertEqual(row["borders"][0][:4], [0, 100, 54, 124])
+        self.assertEqual(self.sides(row), [0, 1, 2, 3])
+
+    def test_above_padding_outer_edge_still_clipped(self):
+        # 追補6: padding の外縁（y=100）より上へ出た分は従来どおり切り取る。
+        html = (self.SPACER + '<div style="height:100px;padding-top:20px;overflow:hidden">'
+                '<div style="position:relative;top:-30px;height:20px;width:50px;'
+                'border:2px solid">x</div></div>')
+        row = self.item(html)
+        self.assertTrue(row.get("clipped"))
+        self.assertEqual(row["borders"][0][:4], [0, 100, 54, 114])
+        self.assertEqual(self.sides(row), [1, 2, 3])
+
     def test_visible_and_fitting_unchanged(self):
         row = self.item(self.SPACER + flex("align-items:end"))
         self.assertFalse(row.get("clipped"))

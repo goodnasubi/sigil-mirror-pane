@@ -6581,7 +6581,9 @@ class Document(PageParser):
                 content_h = max(0, content_h, round((low or 0) * scale))
                 if aframe.clip and content_h < anatural:
                     clip_y = abox.inset[0] + content_h
-                    clip_rows(arows, 0, clip_y, top=abox.inset[0])
+                    # 追補6: 上端クリップ境界はコンテンツ上端（inset[0]）ではなく
+                    # padding の外縁（margin + border）。padding 内の子は残す。
+                    clip_rows(arows, 0, clip_y, top=abox.margin[0] + abox.border[0])
                     for key in self.anchor_order[a_start:a_end]:
                         self.anchors[key] = min(self.anchors[key], clip_y)
                     for i in range(h_start, h_end):
@@ -6600,7 +6602,7 @@ class Document(PageParser):
                 inner_bottom = max(inner_bottom,
                                    self.resolve_absolutes(abox.pending_absolutes, pad_l, pad_t,
                                                           pad_w, pad_h, scale, child_clip,
-                                                          abox.inset[0] if aframe.clip else None))
+                                                          (abox.margin[0] + abox.border[0]) if aframe.clip else None))
             if abox.pending_stickies and not abox.fixed:
                 parent_bottom = final_h - abox.inset[2]
                 for sentry in abox.pending_stickies:
@@ -6751,12 +6753,16 @@ class Document(PageParser):
                         # 段6do 追補4: 内容の高さが収まっていても、負の配置で上端より上へ
                         # 出た分（grid の固定行等）は切り取るため、常に対象にする。
                         bottom = start + height
-                        clip_rows(cur_out, 0, bottom, abs_row_ids, top=start)
+                        # 追補6: 上端クリップ境界は padding の外縁（start は
+                        # padding を含むコンテンツ上端なので、そのまま使うと
+                        # padding 内に収まる子まで消える）。
+                        clip_top = top + box.margin[0] + box.border[0]
+                        clip_rows(cur_out, 0, bottom, abs_row_ids, top=clip_top)
                         for key in self.anchor_order[box.first_anchor:]:
-                            self.anchors[key] = max(start, min(self.anchors[key], bottom))
+                            self.anchors[key] = max(clip_top, min(self.anchors[key], bottom))
                         for i in range(box.first_heading, len(self.headings)):
                             tag, title, pos = self.headings[i]
-                            self.headings[i] = tag, title, max(start, min(pos, bottom))
+                            self.headings[i] = tag, title, max(clip_top, min(pos, bottom))
                     else:
                         height = max(height, natural)
                     abs_h = start + height + box.inset[2]
@@ -6796,12 +6802,14 @@ class Document(PageParser):
                 if frame.clip:
                     # 段6do 追補4: 同上（負の配置の上端側も切り取る）。
                     bottom = start + height
-                    clip_rows(cur_out, first, bottom, abs_row_ids, top=start)
+                    # 追補6: 上端クリップ境界は padding の外縁（同上）。
+                    clip_top = top + box.margin[0] + box.border[0]
+                    clip_rows(cur_out, first, bottom, abs_row_ids, top=clip_top)
                     for key in self.anchor_order[box.first_anchor:]:
-                        self.anchors[key] = max(start, min(self.anchors[key], bottom))
+                        self.anchors[key] = max(clip_top, min(self.anchors[key], bottom))
                     for i in range(box.first_heading, len(self.headings)):
                         tag, title, pos = self.headings[i]
-                        self.headings[i] = tag, title, max(start, min(pos, bottom))
+                        self.headings[i] = tag, title, max(clip_top, min(pos, bottom))
                 else:
                     height = max(height, natural)
                 y = start + height + box.inset[2]
@@ -6828,7 +6836,7 @@ class Document(PageParser):
                     clip_y = (start + height) if frame.clip else None
                     resolved_bottom = self.resolve_absolutes(
                         box.pending_absolutes, pad_l, pad_t, pad_w, pad_h, scale, clip_y,
-                        start if frame.clip else None)
+                        pad_t if frame.clip else None)
                     max_abs_bottom = max(max_abs_bottom, resolved_bottom)
                 if box.pending_stickies:
                     parent_bottom = start + height
@@ -8986,7 +8994,8 @@ class Document(PageParser):
         gh = max(1, box.inset[0] + content_h + box.inset[2])
         if frame.clip:
             # 段6do 追補4: 行内の箱でも負の配置の上端側・下端側を切り取る（自身の装飾は後で描く）。
-            clip_rows(tmp_out, 0, inner_y + content_h, top=inner_y)
+            # 追補6: 上端クリップ境界は padding の外縁（inner_y はコンテンツ上端）。
+            clip_rows(tmp_out, 0, inner_y + content_h, top=gy + box.margin[0] + box.border[0])
         has_bg = frame.background is not None
         if (has_bg or box.lines) and not tmp_out:
             tmp_out.append(dict(tag="div", text="", x=gx, y=gy, size=unit, color="#000000"))
