@@ -3026,8 +3026,12 @@ def parse_value(name, value):
     elif name == "justify-content" and (value in FLEX_JUSTIFY or overflow_alignment(value, FLEX_JUSTIFY, safe_flex=True)):
         # 段6dk: flex の safe center / safe flex-end（safe-center / safe-end）は配置時にはみ出しを見て決める。grid は読み替える。
         result[name] = FLEX_JUSTIFY[value] if value in FLEX_JUSTIFY else overflow_alignment(value, FLEX_JUSTIFY, safe_flex=True)
+        if value.split() == ["safe", "right"]:
+            result[name] = "safe-right"   # 段6dl: grid だけが safe 固有の始端寄せに使う（flex は FlexBox 生成時に right へ戻す）
     elif name == "align-content" and content_alignment(value) in ALIGN_CONTENT:
         result[name] = ALIGN_CONTENT[content_alignment(value)]
+        if value.split() in (["safe", "center"], ["safe", "end"], ["safe", "flex-end"]):
+            result[name] = "safe-" + result[name]   # 段6dl: grid だけが使う（flex は FlexBox 生成時に外す）
     elif name == "align-items" and (value in FLEX_ALIGN or overflow_alignment(value, FLEX_ALIGN)):
         result[name] = FLEX_ALIGN[value] if value in FLEX_ALIGN else overflow_alignment(value, FLEX_ALIGN)
     elif name == "align-self" and (value == "auto" or value in FLEX_ALIGN or overflow_alignment(value, FLEX_ALIGN)):
@@ -4999,8 +5003,9 @@ class Stylesheet:
                                    and not floating)
                     flex = FlexBox(props.get("flex-direction", "row"), props.get("flex-wrap", "nowrap"),
                                    flex_length("row-gap"), flex_length("column-gap"),
-                                   props.get("justify-content", "start"), props.get("align-items", "stretch"),
-                                   props.get("align-content", "normal"), inline_flex)
+                                   props.get("justify-content", "start").replace("safe-right", "right"),
+                                   props.get("align-items", "stretch"),
+                                   props.get("align-content", "normal").replace("safe-", ""), inline_flex)
                 if visible and ((tag in BLOCKS and disp_val in ("grid", "block grid")) or is_inline_grid):
                     inline_box = is_inline_grid and not parent.flexc and position not in ("absolute", "fixed") and not floating
                     def grid_spec(key, auto=False):
@@ -5024,7 +5029,8 @@ class Stylesheet:
                                    props.get("grid-template-areas", ()),
                                    flex_length("row-gap"), flex_length("column-gap"),
                                    props.get("justify-items", "stretch"), props.get("align-items", "stretch"),
-                                   props.get("justify-content", "normal").replace("safe-", ""), props.get("align-content", "normal"),
+                                   props.get("justify-content", "normal").replace("safe-right", "safe-end"),
+                                   props.get("align-content", "normal"),
                                    props.get("grid-auto-flow", ("row", False)),
                                    grid_spec("grid-auto-columns", True), grid_spec("grid-auto-rows", True),
                                    inline_box)
@@ -8061,9 +8067,10 @@ class Document(PageParser):
         for size in sizes:
             carried += size
             widths_.append(max(0, int(round(carried)) - sum(widths_)))
+        # 段6dl: grid の content 分布もはみ出し配置（center・end は両側・終端側、safe は始端、between は始端、around・evenly は中央）
         jc_mode = {"left": "start", "right": "end"}.get(spec.justify_content, spec.justify_content)
         active_widths = [widths_[i] for i in active_cols]
-        active_pos = self.justify_positions(jc_mode, active_widths, width, column_gap) if active_cols else []
+        active_pos = self.justify_positions(jc_mode, active_widths, width, column_gap, True) if active_cols else []
         pos_map = dict(zip(active_cols, active_pos))
         lefts = []
         last_right = x
@@ -8239,7 +8246,7 @@ class Document(PageParser):
                     heights[r] += int(round(slack / len(autos)))
         if definite is not None and active_rows:
             active_h = [heights[r] for r in active_rows]
-            active_top = self.justify_positions(spec.align_content, active_h, definite, row_gap)
+            active_top = self.justify_positions(spec.align_content, active_h, definite, row_gap, True)
             top_map = dict(zip(active_rows, active_top))
         else:
             top_map = {}

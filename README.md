@@ -3679,3 +3679,25 @@ grid の `justify-content`（トラック合計がコンテナ幅を超えても
 - grid の `justify-content` のはみ出し配置、grid のトラック寸法（auto・fr）の算出、表・セル・表の部品の内在幅は対象外のまま（試験で固定）。
 - flex の `justify-content: safe left` / `safe right`（物理方向）は、safe 固有の始端への寄せを行わず修飾なしと同じ。
 - 折り返す列方向 flex（`flex-wrap` 付き・高さ確定）の列ごとの `justify-content`、左端より左の描画・スクロール範囲は扱わない。
+
+## 段6dl　aspect-ratio・内在寸法残り補完20（grid justify-content / align-content のはみ出し配置）
+
+### 対応範囲
+
+- grid の `justify-content` が、トラック合計（`gap` を含む）がコンテナ幅を超えるとき、宣言どおりの位置になる。従来は全値が左 0 で、宣言の区別が実物に現れなかった。
+- 幅 300px のコンテナにトラック 400px（枠線 2px のアイテム）の場合: `start` / `flex-start` / `left` / `safe center` / `safe end` / `safe right` / `space-between` は左 0、`center` / `unsafe center` / `space-around` / `space-evenly` は左 -50（両側へはみ出す）、`end` / `flex-end` / `right` / `unsafe end` / `unsafe right` は左 -100（終端側へ寄る）。`space-between` は始端詰め、`space-around` / `space-evenly` は中央揃え相当へ落ちる。
+- `align-content` も縦に同じ規則（高さ 300px・行 400px で `center` が上 -50、`end` が上 -100、`safe center` / `safe end` / `space-between` が上 0、`space-around` / `space-evenly` が上 -50）。
+- 複数トラック・複数行（`200px 200px` ＋ gap 20px、合計 420px）でも、トラック間隔を保ったまま全体が動く（`center` で 1 件目左 -60・2 件目左 160、`end` で左 -120・100、`start` / `space-between` は現行位置）。
+- 収まる場合（100px トラックで `center` 左 100、`end` 左 200）とちょうど収まる場合は変わらず、修飾なし・safe・unsafe は一致する。固定 px・`minmax()` のどの書き方でも位置は一致し、文字行の折り返しと高さは位置によらず一致する。
+- `@supports` は段6dj の受理範囲のまま。不正な宣言はその宣言だけを無視する。
+
+### 現行維持
+
+flex の `justify-content` / `align-content`（flex の `safe right` は従来どおり修飾なしの `right` と同じ）、アイテム自体の揃え（`justify-items` / `justify-self` / `align-items` / `align-self`）、段6de〜6dk のはみ出し配置、aspect-ratio・内在寸法・上下限は変えない。上限（MAX_*）と信頼境界は変更しない。画像・動画・サブリソースの取得は始めない。
+
+**既存試験の期待値の差し替え**: `test_stage6dk.py` の grid `justify-content` の試験（旧 `test_grid_justify_content_is_unchanged`：全値で左 0）を、段6dl の期待値（`center` -50、`end` -100、`safe center` 0 など）へ差し替えた（`test_grid_justify_content_overflow_follows_stage_6dl`）。
+
+### 未対応
+
+- grid のトラック寸法（auto・fr）の算出、表・セル・表の部品の内在幅は対象外のまま（試験で固定）。
+- flex の `justify-content: safe left` / `safe right`（物理方向）の safe 固有の始端寄せ、折り返す列方向 flex の列ごとの `justify-content`、左端より左の描画・スクロール範囲は扱わない。
