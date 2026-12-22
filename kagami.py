@@ -1162,7 +1162,8 @@ def clip_rows(rows, first, bottom, skip_ids=None, top=None, token=None):
 
 def clip_state(row):
     # 段6do 追補8: clip_rows が書き換える項目（位置・装飾・clipped・copy_line）の写し。
-    return {key: (row[key] if key in row else None, key in row)
+    # 装飾のリストは行と共有しない（Box.paint() などが後で同じリストへ追加・挿入するため、コピーで残す）。
+    return {key: ((list(row[key]) if isinstance(row[key], list) else row[key]) if key in row else None, key in row)
             for key in ("x", "y", "dy", "fills", "borders", "quotes", "clipped", "copy_line")}
 
 

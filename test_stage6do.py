@@ -574,5 +574,36 @@ class ReclipTokenRatioTests(unittest.TestCase):
                 self.assertEqual(row["y"] + row.get("dy", 0), 52)
 
 
+class ReclipKeepsOwnDecorationTests(unittest.TestCase):
+    # 追補8（再レビュー）: アイテム自身の背景・枠線も、子と同時にあっても消えない（保存状態を行と共有しない）。
+    def cases(self):
+        item = ('<div style="width:100px;min-height:0;overflow:hidden;border:2px solid blue;background-color:blue">'
+                '<div style="height:20px;border:2px solid red;background-color:red">c</div></div>')
+        return {
+            "flex": f'<div style="display:flex;height:100px">{item}</div>',
+            "grid": f'<div style="display:grid;grid-template-columns:300px;grid-template-rows:100px">{item}</div>',
+            "column-grow": ('<div style="display:flex;flex-direction:column;height:100px">'
+                            f'{item.replace("width:100px", "flex-grow:1;width:100px")}</div>'),
+        }
+
+    def test_item_and_child_decorations_are_both_kept(self):
+        for name, html in self.cases().items():
+            with self.subTest(name=name):
+                row = next(r for r in rows(html) if r["text"] == "c")
+                colors = sorted(f[4] for f in row["fills"])
+                self.assertEqual(colors, ["#0000ff", "#ff0000"])
+                self.assertEqual(len(row["borders"]), 2)
+                self.assertEqual(max(b[3] for b in row["borders"]), 100)
+
+    def test_same_as_the_unclipped_item(self):
+        for name, html in self.cases().items():
+            with self.subTest(name=name):
+                plain = html.replace("overflow:hidden", "overflow:visible")
+                row = next(r for r in rows(html) if r["text"] == "c")
+                base = next(r for r in rows(plain) if r["text"] == "c")
+                self.assertEqual(sorted(row["fills"]), sorted(base["fills"]))
+                self.assertEqual(sorted(row["borders"]), sorted(base["borders"]))
+
+
 if __name__ == "__main__":
     unittest.main()
