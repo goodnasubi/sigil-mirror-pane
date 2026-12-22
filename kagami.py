@@ -6580,7 +6580,10 @@ class Document(PageParser):
                     content_h = min(content_h, round(high * scale))
                 content_h = max(0, content_h, round((low or 0) * scale))
                 if aframe.clip and content_h < anatural:
-                    clip_y = abox.inset[0] + content_h
+                    # 追補7: 下端クリップ境界も padding の外縁（コンテンツ下端 +
+                    # padding-bottom）。padding 内に収まる子は残す。
+                    clip_y = (abox.inset[0] + content_h
+                              + abox.inset[2] - abox.margin[2] - abox.border[2])
                     # 追補6: 上端クリップ境界はコンテンツ上端（inset[0]）ではなく
                     # padding の外縁（margin + border）。padding 内の子は残す。
                     clip_rows(arows, 0, clip_y, top=abox.margin[0] + abox.border[0])
@@ -6598,7 +6601,8 @@ class Document(PageParser):
                 pad_t = abox.margin[0] + abox.border[0]
                 pad_w = max(0, awidth - abox.margin[1] - abox.margin[3] - abox.border[1] - abox.border[3])
                 pad_h = max(0, final_h - abox.margin[0] - abox.margin[2] - abox.border[0] - abox.border[2])
-                child_clip = (final_h - abox.inset[2]) if aframe.clip else None
+                # 追補7: 入れ子の絶対配置へ渡す下端も padding の外縁。
+                child_clip = (final_h - abox.margin[2] - abox.border[2]) if aframe.clip else None
                 inner_bottom = max(inner_bottom,
                                    self.resolve_absolutes(abox.pending_absolutes, pad_l, pad_t,
                                                           pad_w, pad_h, scale, child_clip,
@@ -6752,7 +6756,9 @@ class Document(PageParser):
                     if frame.clip:
                         # 段6do 追補4: 内容の高さが収まっていても、負の配置で上端より上へ
                         # 出た分（grid の固定行等）は切り取るため、常に対象にする。
-                        bottom = start + height
+                        # 追補7: 下端クリップ境界はコンテンツ下端ではなく
+                        # padding の外縁（+ padding-bottom）。
+                        bottom = start + height + box.inset[2] - box.margin[2] - box.border[2]
                         # 追補6: 上端クリップ境界は padding の外縁（start は
                         # padding を含むコンテンツ上端なので、そのまま使うと
                         # padding 内に収まる子まで消える）。
@@ -6801,7 +6807,8 @@ class Document(PageParser):
                     continue
                 if frame.clip:
                     # 段6do 追補4: 同上（負の配置の上端側も切り取る）。
-                    bottom = start + height
+                    # 追補7: 下端クリップ境界は padding の外縁（同上）。
+                    bottom = start + height + box.inset[2] - box.margin[2] - box.border[2]
                     # 追補6: 上端クリップ境界は padding の外縁（同上）。
                     clip_top = top + box.margin[0] + box.border[0]
                     clip_rows(cur_out, first, bottom, abs_row_ids, top=clip_top)
@@ -6833,7 +6840,8 @@ class Document(PageParser):
                     pad_t = top + box.margin[0] + box.border[0]
                     pad_w = max(0, width - box.margin[1] - box.margin[3] - box.border[1] - box.border[3])
                     pad_h = max(0, (y - top) - box.margin[0] - box.margin[2] - box.border[0] - box.border[2])
-                    clip_y = (start + height) if frame.clip else None
+                    # 追補7: 絶対配置の子へ渡す下端も padding の外縁。
+                    clip_y = (start + height + box.inset[2] - box.margin[2] - box.border[2]) if frame.clip else None
                     resolved_bottom = self.resolve_absolutes(
                         box.pending_absolutes, pad_l, pad_t, pad_w, pad_h, scale, clip_y,
                         pad_t if frame.clip else None)
@@ -8995,7 +9003,10 @@ class Document(PageParser):
         if frame.clip:
             # 段6do 追補4: 行内の箱でも負の配置の上端側・下端側を切り取る（自身の装飾は後で描く）。
             # 追補6: 上端クリップ境界は padding の外縁（inner_y はコンテンツ上端）。
-            clip_rows(tmp_out, 0, inner_y + content_h, top=gy + box.margin[0] + box.border[0])
+            # 追補7: 下端も padding の外縁（コンテンツ下端 + padding-bottom）。
+            clip_rows(tmp_out, 0,
+                      inner_y + content_h + box.inset[2] - box.margin[2] - box.border[2],
+                      top=gy + box.margin[0] + box.border[0])
         has_bg = frame.background is not None
         if (has_bg or box.lines) and not tmp_out:
             tmp_out.append(dict(tag="div", text="", x=gx, y=gy, size=unit, color="#000000"))

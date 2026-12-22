@@ -353,6 +353,45 @@ class TopClipTests(unittest.TestCase):
         self.assertEqual(row["borders"][0][:4], [0, 100, 54, 114])
         self.assertEqual(self.sides(row), [1, 2, 3])
 
+    def test_padding_bottom_child_not_clipped(self):
+        # 追補7: 下端クリップ境界はコンテンツ下端ではなく padding の外縁。
+        # 親 y=100・height:100px;padding-bottom:20px（外縁 y=220）内の子は消えない。
+        html = (self.SPACER + '<div style="height:100px;padding-bottom:20px;overflow:hidden">'
+                '<div style="position:relative;top:90px;height:20px;width:50px;'
+                'border:2px solid">x</div></div>')
+        row = self.item(html)
+        self.assertFalse(row.get("clipped"))
+        self.assertEqual(row["y"] + row.get("dy", 0), 192)
+        self.assertEqual(row["borders"][0][:4], [0, 190, 54, 214])
+        self.assertEqual(self.sides(row), [0, 1, 2, 3])
+        # 絶対配置の子も padding 領域内（外縁 y=220）では消えない。
+        html = (self.SPACER + '<div style="position:relative;height:100px;padding-bottom:20px;'
+                'overflow:hidden"><div style="position:absolute;top:90px;height:20px;width:50px;'
+                'border:2px solid">x</div></div>')
+        row = self.item(html)
+        self.assertFalse(row.get("clipped"))
+        self.assertEqual(row["borders"][0][:4], [0, 190, 54, 214])
+        self.assertEqual(self.sides(row), [0, 1, 2, 3])
+        # 行内の箱（inline-block）も同じ境界を使う。
+        html = (self.SPACER + '<div style="display:inline-block;width:200px;height:100px;'
+                'padding-bottom:20px;overflow:hidden">'
+                '<div style="position:relative;top:90px;height:20px;width:50px;'
+                'border:2px solid">x</div></div>')
+        row = self.item(html)
+        self.assertFalse(row.get("clipped"))
+        self.assertEqual(row["borders"][0][1:4], [190, 54, 214])
+        self.assertEqual(self.sides(row), [0, 1, 2, 3])
+
+    def test_below_padding_outer_edge_still_clipped(self):
+        # 追補7: padding の外縁（y=220）より下へ出た分は従来どおり切り取る。
+        html = (self.SPACER + '<div style="height:100px;padding-bottom:20px;overflow:hidden">'
+                '<div style="position:relative;top:110px;height:20px;width:50px;'
+                'border:2px solid">x</div></div>')
+        row = self.item(html)
+        self.assertTrue(row.get("clipped"))
+        self.assertEqual(row["borders"][0][:4], [0, 210, 54, 220])
+        self.assertEqual(self.sides(row), [0, 1, 3])
+
     def test_visible_and_fitting_unchanged(self):
         row = self.item(self.SPACER + flex("align-items:end"))
         self.assertFalse(row.get("clipped"))
