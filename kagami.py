@@ -1181,8 +1181,8 @@ def shift_decorations(state, dx, dy):
 
 def clip_token(frame):
     # 段6do 追補8: 初回クリップと切り直しを結び付ける識別子。配置時に作り直される幅・浮動・clear・
-    # アイテム情報・内在寸法（place_flex / place_grid は中立な Frame で初回クリップする）は除く。
-    return frame._replace(widths=(None, None, None), float=None, clear=None, item=None, intrinsic=None)
+    # アイテム情報・内在寸法・縦横比（place_flex / place_grid は中立な Frame で初回クリップし、比率も外すことがある）は除く。
+    return frame._replace(widths=(None, None, None), float=None, clear=None, item=None, intrinsic=None, ratio=None)
 
 
 def clean_rows(rows):

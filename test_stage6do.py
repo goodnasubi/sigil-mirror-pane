@@ -561,5 +561,18 @@ class ReclipNoDoubleDecorationTests(unittest.TestCase):
                 self.assertEqual(row["fills"], base["fills"])
 
 
+class ReclipTokenRatioTests(unittest.TestCase):
+    # 追補8（再レビュー）: 列方向 flex で aspect-ratio を中立化する経路でも切り直しが働く。
+    def test_column_flex_aspect_ratio_item_is_visible(self):
+        child = '<div style="position:relative;top:50px;height:20px">HIDE</div>'
+        for ratio in ("aspect-ratio:1", "aspect-ratio:2 / 1", "aspect-ratio:1;width:auto"):
+            with self.subTest(ratio=ratio):
+                html = ('<div style="display:flex;flex-direction:column;height:100px"><div style="flex-basis:20px;'
+                        f'flex-grow:1;{ratio};min-height:0;overflow:hidden;border:2px solid">{child}</div></div>')
+                row = next(r for r in rows(html) if r["text"] == "HIDE")
+                self.assertFalse(row.get("clipped"))
+                self.assertEqual(row["y"] + row.get("dy", 0), 52)
+
+
 if __name__ == "__main__":
     unittest.main()
