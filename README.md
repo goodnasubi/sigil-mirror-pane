@@ -3537,3 +3537,21 @@ flex・grid アイテム、表・セル・表の部品の内在幅は対象外�
 - 列方向 flex と grid で、内在寸法でない px の min-width・max-width が効かない現行の挙動は変えない（内在寸法を持つアイテムだけ、stretch の上下限が効く）。
 - grid のトラック寸法（auto・fr）の算出には、アイテムの内在幅指定を使わない（px の width と同じく、内容の自然な幅で決まる）。
 - aspect-ratio と内在幅を持つ列方向 flex アイテムの併用、表・セル・表の部品の内在幅、配置時に無効になった式について別規則まで遡るカスケードの再計算は対象外。
+
+## 段6dd　aspect-ratio・内在寸法残り補完12
+
+### 対応範囲
+
+- 列方向 flex（折り返しを含む）と grid で、アイテムが stretch するとき、内在寸法でない通常の長さの `min-width` / `max-width`（px・%・em・rem・calc・cq 単位）が上下限として効く。`max-width` は stretch した幅を抑え、`min-width` は下限まで広げる（コンテナやセルの幅を超えるときは CSS と同じくはみ出す）。`min-width` が `max-width` に勝つ。`box-sizing: border-box` は外寸として換算する。`align-self: stretch` / `justify-self: stretch` の個別指定でも同じ。
+- 内在寸法の上下限（段6dc）と通常の長さの上下限は同じ経路を通り、結果が割れない（例: `max-width:96px` と `max-width:min-content`）。
+- 列方向 flex で `aspect-ratio` と内在幅（`width: min-content` / `max-content` / `fit-content` / `fit-content(<長さ>)`）を併用するアイテムは、幅が内在幅で決まり、高さは「内在幅 ÷ 比率」と内容の高さの大きい方になる。`flex-basis`（列方向の高さ）を併用しても、対応する px 幅の指定と同じ結果になる（内在幅を持つアイテムでは比率の高さを flex-basis から決める経路に入らない）。`height` の明示、stretch、`flex-grow` も同様。
+- `@supports` は追随（対応する書き方は真、不正な書き方は偽）。不正な宣言はその宣言だけを無視し、前の指定が残る。
+
+### 現行維持
+
+行方向 flex、stretch でない揃え（`align-items: flex-start` 等の列 flex、`justify-items: start` 等の grid）、ブロックの上下限の扱いは変えない。交差軸の `margin:auto` は stretch を無効にし、内容幅に対して上下限が効く現行の扱いのまま。grid は従来から `margin:auto` を解釈せず 0 と同じなので、stretch の上下限はそのまま効く（例: grid で `margin:0 auto;max-width:100px` は左寄せの 104px になり、以前の 300px から変わる）。grid のトラック寸法（auto・fr）の算出、表・セル・表の部品の内在幅、配置時に無効になった式について別規則まで遡るカスケードの再計算は対象外のまま。上限（MAX_*）と信頼境界は変更しない。画像・動画・サブリソースの取得は始めない。
+
+### 未対応
+
+- 内在寸法の `min-width`（`min-width:max-content` など）で `width` が px のとき、aspect-ratio の高さは下限で広がる前の幅から求める（px の `min-width` では広がった幅で求まる）。
+- grid の stretch でない揃えでは、通常の長さの上下限は従来どおり効かない（内在寸法を持つアイテムだけ効く）。
