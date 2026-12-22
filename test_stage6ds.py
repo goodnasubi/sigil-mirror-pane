@@ -60,6 +60,33 @@ class SpanWidthTests(unittest.TestCase):
         self.assertEqual(xs(table("", head=LONG))["c"], 32)
 
 
+class ReviewTests(unittest.TestCase):
+    def test_column_max_width_hands_the_shortfall_to_the_other_column(self):
+        # 列の max-width に達した列には配らず、不足分は余地のある列へ回す（Codex P2）。
+        html = ('<table><colgroup><col style="max-width:16px"><col><col></colgroup>'
+                '<tr><td colspan="2" style="border:2px solid;min-width:200px">a</td><td>e</td></tr>'
+                '<tr><td>b</td><td>c</td><td>d</td></tr></table>')
+        got = xs(html)
+        self.assertEqual(got["d"], 13 * 16)   # 指定幅 12 字 + 間隔（第 1 列は 1 字、第 2 列が 10 字）
+        self.assertEqual(got["c"], 32)
+
+    def test_min_width_counts_when_width_is_unusable(self):
+        base = xs(table("min-width:200px"))["c"]
+        self.assertEqual(base, 112)
+        for css in ("min-width:200px;width:0", "min-width:200px;width:50%", "min-width:200px;width:max-content"):
+            with self.subTest(css=css):
+                self.assertEqual(xs(table(css))["c"], base)
+
+    def test_requests_for_the_same_span_are_aggregated(self):
+        # 小さい要求を先に処理しても端数が左の列へ累積しない（Codex P2）。
+        both = ('<table><tr><td colspan="2" style="width:64px">a</td></tr>'
+                '<tr><td colspan="2" style="width:80px">b</td></tr><tr><td>c</td><td>d</td></tr></table>')
+        only = ('<table><tr><td colspan="2" style="width:80px">b</td></tr><tr><td>c</td><td>d</td></tr></table>')
+        self.assertEqual(xs(both)["d"], xs(only)["d"])
+        reverse = both.replace("64px", "TMP").replace("80px", "64px").replace("TMP", "80px")
+        self.assertEqual(xs(reverse)["d"], xs(only)["d"])
+
+
 class UnchangedTests(unittest.TestCase):
     def test_fixed_layout_percent_and_keywords(self):
         self.assertEqual(xs(table("width:200px", extra="style='table-layout:fixed;width:300px'"))["c"], 160)
