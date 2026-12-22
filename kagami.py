@@ -1143,7 +1143,10 @@ def clip_rows(rows, first, bottom, skip_ids=None, top=None):
                              for side, w, style, color in lines if side != 2]
                 if top is not None and y < top:
                     # 子の上枠を切り捨て境界へ移動させない。左右の枠は上端で切る。
-                    lines = [line for line in lines if line[0] != 0]
+                    # 残る高さが下枠より小さいと、下枠が上端より上へ漏れるため太さも切る。
+                    lines = [(side, min(w, max(0, min(end, bottom) - top)) if side == 2 else w,
+                              style, color)
+                             for side, w, style, color in lines if side != 0]
                     y = top
                 borders.append((x, y, right, min(end, bottom), lines))
             row["borders"] = borders

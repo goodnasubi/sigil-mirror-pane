@@ -313,6 +313,16 @@ class TopClipTests(unittest.TestCase):
         self.assertEqual(row["borders"][0][:4], [0, 100, 54, 150])
         self.assertEqual(self.sides(row), [1, 2, 3])
 
+    def test_top_clip_caps_bottom_border_width(self):
+        # 追補5: コンテナ高さ（4px）が下枠（8px）より小さいと、上端で切った
+        # 矩形（y=100〜104）に対して下枠が上へ漏れるため、太さも残る高さへ切る。
+        html = (self.SPACER + '<div style="display:flex;height:4px;overflow:hidden;'
+                'align-items:end"><div style="height:100px;width:50px;'
+                'border-bottom:8px solid">x</div></div><p>z</p>')
+        row = self.item(html)
+        self.assertEqual(row["borders"][0][:4], [0, 100, 50, 104])
+        self.assertEqual(row["borders"][0][4], [[2, 4, "solid", "#000000"]])
+
     def test_visible_and_fitting_unchanged(self):
         row = self.item(self.SPACER + flex("align-items:end"))
         self.assertFalse(row.get("clipped"))
