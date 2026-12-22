@@ -1481,7 +1481,8 @@ def content_size(value, *, width=False):
         if number < 0 or not math.isfinite(number) or (not unit and number):
             return None
         if unit and unit.startswith("cq"):
-            return ("fit-content", Relative(f"calc({arg})")) if width else None
+            # 段6dc: 高さの fit-content() も cq 単位の直接引数を解釈する（幅と同じく配置時に解決する式にする）。
+            return "fit-content", Relative(f"calc({arg})")
         if unit in ("em", "rem"):
             number *= 16
         return "fit-content", (min(1638400, number), unit == "%")
@@ -2551,6 +2552,33 @@ def intrinsic_resolver(keyword, box, width, scale, measure, minimum=False):
         return min(most, max(least, available))
 
     return content_px, trim
+
+
+def item_frame(frame, box_width, scale, unit, measure):
+    # 段6dc: flex・grid アイテムの内在寸法（width / min-width / max-width の min-content・max-content・fit-content）を
+    # 通常の内容幅指定へ変換した枠を返す。box_width は利用できる幅（flex はコンテナの内容幅、grid はセルの幅）。
+    # 変換後も intrinsic は残す（呼び出し側が「内在寸法を持つアイテム」と判別する印）。
+    if frame is None or not frame.intrinsic:
+        return frame
+    box = Box(frame.edges, box_width, unit, scale)
+    widths, _ = shrink_widths(frame, box, box_width, scale, measure)
+    return frame._replace(widths=tuple(widths))
+
+
+def item_bounds(frame, content, scale):
+    # 段6dc: 内在寸法を持つアイテムの内容幅を、変換済みの min-width / max-width で挟む。
+    # 寸法を測るだけの経路（入れ子の inline-flex / inline-grid・浮動・絶対配置のコンテナの幅）で使う。
+    if frame is None or not frame.intrinsic:
+        return content
+    # 内在寸法から変換した上下限だけを数える。通常の長さ指定（% を含む）は、px 指定の子と同じく測定では数えず、
+    # 配置時に包含幅を基準に解決する（測定時の基準は収縮幅そのものになり循環するため）。
+    low = frame.widths[1] if frame.intrinsic.lo else None
+    high = frame.widths[2] if frame.intrinsic.hi else None
+    if high is not None:
+        content = min(content, pixels(high, 0, scale))
+    if low is not None:
+        content = max(content, pixels(low, 0, scale))
+    return max(1, content)
 
 
 def shrink_widths(frame, box, width, scale, measure, minimum=False):
@@ -7139,6 +7167,9 @@ class Document(PageParser):
                 # （内容が大きければ内容の高さ）。比率の高さを使わないよう、中身の枠の比率を外す。
                 neutral = neutral._replace(ratio=None)
             blocks = [self.rebase_entry(e, index + 1, neutral, frame is not None) for e in group]
+            # 段6dc: 内在寸法（width / min-width / max-width のキーワード）は、コンテナの内容幅を基準に内容幅へ変換する。
+            frame = item_frame(frame, width, scale, unit,
+                               lambda least, blocks=blocks, neutral=neutral: self.natural_width(blocks, 0, 0, neutral, least))
             items.append(dict(frame=frame, neutral=neutral, blocks=blocks, info=info,
                               sides=horizontal(frame), vsides=vertical(frame), vmargin=vertical_margin(frame),
                               hmargin=horizontal_margin(frame)))
@@ -7221,6 +7252,15 @@ class Document(PageParser):
             low = pixels(frame.widths[1], width, scale)
             high = pixels(frame.widths[2], width, scale, float("inf"))
             return max(0, low), high
+
+        def cross_clamp(item, size):
+            # 段6dc: 内在寸法を持つアイテムは、交差軸（横）で stretch するときも min-width / max-width の内在寸法に従う
+            # （min-width が max-width に勝つ）。px の min-width / max-width の列方向の扱いは従来どおり。
+            frame = item["frame"]
+            if frame is None or not frame.intrinsic:
+                return size
+            low, high = limits(item)
+            return max(min(size, high + item["sides"]), low + item["sides"] if low > 0 else 0)
 
         def content_size(item, main=True):
             frame, info = item["frame"], item["info"]
@@ -7314,7 +7354,7 @@ class Document(PageParser):
                     a = autos(item)
                     if (align == "stretch" and (frame is None or frame.widths[0] is None)
                             and not (a[1] or a[3])):
-                        iw = col_w
+                        iw = min(col_w, cross_clamp(item, col_w))
                     else:
                         iw = min(col_w, content_size(item, False) + item["sides"])
                     if a[1] or a[3]:
@@ -7369,7 +7409,7 @@ class Document(PageParser):
                         iw = min(width, content_size(item, False) + item["sides"])
                         ix = x + ((width - iw) // 2 if a[1] and a[3] else width - iw if a[3] else 0)
                     elif align == "stretch" and (frame is None or frame.widths[0] is None):
-                        iw, ix = width, x
+                        iw, ix = min(width, cross_clamp(item, width)), x
                     else:
                         iw = min(width, overrides.get(id(item), content_size(item, False) + item["sides"]))
                         ix = x + {"start": 0, "center": (width - iw) // 2, "end": width - iw,
@@ -8035,14 +8075,25 @@ class Document(PageParser):
                 _, col, _, cols = item["cell"]
                 cell_w = max(0, lefts[col + cols - 1] + widths_[col + cols - 1] - lefts[col])
                 frame = item["frame"]
+                intrinsic = frame is not None and bool(frame.intrinsic)
+                if intrinsic:
+                    # 段6dc: 内在寸法はアイテムが占めるセル（トラック／領域）の幅を基準に内容幅へ変換する。
+                    frame = item_frame(frame, cell_w, scale, unit,
+                                       lambda least, item=item: self.natural_width(item["blocks"], 0, 0, item["neutral"], least))
+                    low = max(0, pixels(frame.widths[1], cell_w, scale)) + item["sides"] if frame.widths[1] is not None else 0
+                    high = pixels(frame.widths[2], cell_w, scale, float("inf")) + item["sides"]
                 align = item["info"].justify or spec.justify
                 if align == "stretch" and (frame is None or frame.widths[0] is None):
                     iw, ix = cell_w, lefts[col]
+                    if intrinsic:
+                        iw = min(cell_w, max(min(iw, high), low))
                 else:
                     if frame is not None and frame.widths[0] is not None:
                         size = pixels(frame.widths[0], cell_w - item["sides"], scale) + item["sides"]
                     else:
                         size = natural(item)
+                    if intrinsic:
+                        size = max(min(size, high), low)
                     iw = max(1, min(cell_w, size))
                     ix = lefts[col] + {"start": 0, "center": (cell_w - iw) // 2, "end": cell_w - iw,
                                        "stretch": 0}[align]
@@ -8458,6 +8509,10 @@ class Document(PageParser):
                     size = None
                     trim = 0
                     column_h = container.heights[0]
+                    # 段6dc: 内在寸法を持つアイテムは、表示幅を利用できる幅として内容幅へ変換して数える。
+                    sized = item_frame(child, self.viewport_width, scale, unit,
+                                       lambda least, at=cursor, child=child, level=index + 1:
+                                       self.natural_width(blocks, at, level, child, least))
                     if (isinstance(info, FlexItem) and info.basis is not None and isinstance(spec, FlexBox)
                             and spec.direction.startswith("column") and child.ratio and child.widths[0] is None
                             and (column_h is not None or not (info.basis[1] if isinstance(info.basis, tuple) else True))):
@@ -8471,12 +8526,12 @@ class Document(PageParser):
                             and not spec.direction.startswith("column")):
                         size = info.basis
                         trim = border_padding(child.edges, scale) if info.border_box else 0
-                    elif child.widths[0] is not None:
-                        size = child.widths[0]
+                    elif sized.widths[0] is not None:
+                        size = sized.widths[0]
                     if size is not None and not percent_spec(size):
-                        widths.append(max(1, pixels(size, 0, scale) - trim) + sides(child.edges))
+                        widths.append(item_bounds(sized, max(1, pixels(size, 0, scale) - trim), scale) + sides(child.edges))
                     else:
-                        widths.append(self.natural_width(blocks, cursor, index + 1, child, minimum)
+                        widths.append(item_bounds(sized, self.natural_width(blocks, cursor, index + 1, child, minimum), scale)
                                       + sides(child.edges))
                 cursor = stop
             if not widths:
@@ -8571,16 +8626,18 @@ class Document(PageParser):
                            if child is not None else
                            Frame(EMPTY_EDGES, (None, None, None), (None, None, None), False, None))
                 rebased = [self.rebase_entry(e, ig.index + 1, neutral, child is not None) for e in group]
+                child = item_frame(child, avail, scale, unit,
+                                   lambda least, rebased=rebased, neutral=neutral: self.natural_width(rebased, 0, 0, neutral, least))
                 c_sides = (Box(child.edges, avail, unit, scale).inset[1] + Box(child.edges, avail, unit, scale).inset[3]
                            if child is not None else 0)
                 if child is not None and child.widths[0] is not None and not percent_spec(child.widths[0]):
-                    iw = max(1, pixels(child.widths[0], avail, scale)) + c_sides
+                    iw = item_bounds(child, max(1, pixels(child.widths[0], avail, scale)), scale) + c_sides
                 else:
-                    iw = self.natural_width(rebased, 0, 0, neutral, minimum) + c_sides
+                    iw = item_bounds(child, self.natural_width(rebased, 0, 0, neutral, minimum), scale) + c_sides
                 if child is not None and child.widths[0] is not None and not percent_spec(child.widths[0]):
                     mn = iw
                 else:
-                    mn = min(iw, self.natural_width(rebased, 0, 0, neutral, True) + c_sides)
+                    mn = min(iw, item_bounds(child, self.natural_width(rebased, 0, 0, neutral, True), scale) + c_sides)
                 item_ws.append(iw)
                 item_mins.append(mn)
             expanded, fit_indices, _ = expand_grid_tracks(
@@ -8676,6 +8733,8 @@ class Document(PageParser):
                        if child is not None else
                        Frame(EMPTY_EDGES, (None, None, None), (None, None, None), False, None))
             rebased = [self.rebase_entry(e, ig.index + 1, neutral, child is not None) for e in group]
+            child = item_frame(child, avail, scale, unit,
+                               lambda least, rebased=rebased, neutral=neutral: self.natural_width(rebased, 0, 0, neutral, least))
             box = Box(child.edges, avail, unit, scale) if child is not None else None
             sides = box.inset[1] + box.inset[3] if box is not None else 0
             info = child.item if child is not None and isinstance(child.item, FlexItem) else None
@@ -8697,9 +8756,9 @@ class Document(PageParser):
             elif child is not None and child.widths[0] is not None:
                 size = child.widths[0]
             if size is not None and not percent_spec(size):
-                widths.append(max(1, pixels(size, avail, scale) - trim) + sides)
+                widths.append(item_bounds(child, max(1, pixels(size, avail, scale) - trim), scale) + sides)
             else:
-                widths.append(self.natural_width(rebased, 0, 0, neutral, minimum) + sides)
+                widths.append(item_bounds(child, self.natural_width(rebased, 0, 0, neutral, minimum), scale) + sides)
         if not widths:
             return 0
         if spec.direction.startswith("column") or (minimum and spec.wrap != "nowrap"):

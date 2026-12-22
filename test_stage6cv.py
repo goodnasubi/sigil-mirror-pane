@@ -92,19 +92,17 @@ class FitContentLengthTests(unittest.TestCase):
 
 
 class CurrentBehaviourTests(unittest.TestCase):
-    # 現行維持（試験で固定）: flex・grid アイテム・表の width キーワードは auto と同じ。
-    def test_flex_grid_items_treat_the_keywords_as_auto(self):
+    # 段6dc: flex・grid アイテムの内在幅に対応した（期待値の差し替え。詳細は test_stage6dc.py）。
+    def test_flex_grid_items_follow_the_keywords(self):
         contexts = {
             "flex": '<div style="display:flex"><div style="{};border:1px solid">hello world</div><div style="border:1px solid">b</div></div><p>x</p>',
             "grid": '<div style="display:grid;grid-template-columns:300px"><div style="{};border:1px solid">hello world</div></div><p>x</p>',
         }
         for name, html in contexts.items():
-            auto = html.format("width:auto")
-            for style in ("width:min-content", "width:max-content", "width:fit-content", "width:fit-content(50px)",
-                          "min-width:min-content", "max-width:max-content", "max-width:fit-content(30px)"):
+            for style, width in (("width:min-content", 98), ("width:fit-content(50px)", 98), ("max-width:fit-content(30px)", 98),
+                                 ("width:max-content", 178), ("width:fit-content", 178), ("max-width:max-content", 178)):
                 with self.subTest(context=name, style=style):
-                    self.assertEqual(outer(html.format(style)), outer(auto))
-                    self.assertEqual(coords(html.format(style)), coords(auto))
+                    self.assertEqual(outer(html.format(style))[2], width)
 
     def test_flow_root_and_block_flex_containers_follow_the_block_rules(self):
         html = '<div style="display:{};{};border:2px solid">' + TEXT + "</div><p>x</p>"

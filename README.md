@@ -3515,3 +3515,25 @@ border-box の長さは外寸として枠線と padding を引く。負の長さ
 ### 未対応
 
 flex・grid アイテム、表・セル・表の部品の内在幅は対象外。高さの fit-content() への cq 単位の直接指定と、配置時に無効になった式について別規則まで遡る再計算には対応しない。
+
+## 段6dc　aspect-ratio・内在寸法残り補完11
+
+### 対応範囲
+
+- flex アイテム（行方向・列方向・折り返し）と grid アイテムで、width・min-width・max-width に min-content（最長の語）、max-content（折り返さない最長行）、fit-content（利用できる幅を両者の間に収める）を使える。fit-content(<長さ>) は calc・cq 引数を含め、引数を同じ範囲に収める。上下限が競合すると min-width が優先される。border-box は段6da・6db と同じく外寸として換算する。
+- fit-content の利用できる幅は、flex は行方向・列方向ともコンテナの内容幅、grid はアイテムが占めるセルの幅（トラックまたは領域）。内在寸法は配置の直前に内容幅へ変換し、flex の伸縮・折り返し・flex-basis、grid の配置が使う幅と、アイテム内部の配置幅を一致させる。
+- 列方向 flex の交差軸と grid で、アイテムが stretch するときも、内在寸法の min-width・max-width は上下限として効く。
+- inline-flex・inline-grid・浮動・絶対配置のコンテナが子の幅を測る経路でも、同じ内在寸法を数える。
+- ブロック・inline-block・絶対配置・flex・grid アイテムの height・min-height・max-height で、calc を介さない cq 単位（cqw・cqh・cqi・cqb・cqmin・cqmax）の fit-content() 引数を解決する。基準は既存の cq 解決と同じで、コンテナがなければ幅系は表示幅の 1%、高さ系は 0。結果は対応する px 指定と同じ（内容の高さ）。
+- @supports は上記の書き方に追随する。不正な宣言はその宣言だけを無視し、前の指定が残る。
+- 既存試験の期待値の差し替え: 段6cu の `test_other_contexts_treat_the_keyword_as_auto` と段6cv の `test_flex_grid_items_treat_the_keywords_as_auto`（flex・grid アイテムを auto と同じとする期待）を、内在幅に従う期待へ変更した（表は従来どおり）。段6db の `test_excluded_boxes` から flex・grid の部分を外した。
+
+### 現行維持
+
+負の長さと解決後に負になる calc は、その宣言だけを無効にする。表・セル・表の部品の内在幅は auto と同じ。ブロック・inline-block・絶対配置の内在寸法、既存の cq 基準、上限（MAX_*）と信頼境界は変更しない。画像・動画・サブリソースの取得は始めない。
+
+### 未対応
+
+- 列方向 flex と grid で、内在寸法でない px の min-width・max-width が効かない現行の挙動は変えない（内在寸法を持つアイテムだけ、stretch の上下限が効く）。
+- grid のトラック寸法（auto・fr）の算出には、アイテムの内在幅指定を使わない（px の width と同じく、内容の自然な幅で決まる）。
+- aspect-ratio と内在幅を持つ列方向 flex アイテムの併用、表・セル・表の部品の内在幅、配置時に無効になった式について別規則まで遡るカスケードの再計算は対象外。
