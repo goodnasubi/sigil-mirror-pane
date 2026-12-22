@@ -2377,6 +2377,19 @@ def cross_align_offset(align, delta):
     return 0
 
 
+def clamped_definite_height(heights, scale):
+    # 段6do 追補: 配置に使う確定高さ（height）にも min-height / max-height を適用する
+    # （min が max に勝つ）。適用しないと height:50px;min-height:104px のコンテナで
+    # 収まるアイテムが 50px 基準で配置され、誤って上へはみ出す。
+    height, low, high = heights
+    if height is None:
+        return None
+    value = round(height * scale)
+    if high is not None:
+        value = min(value, round(high * scale))
+    return max(value, round((low or 0) * scale))
+
+
 def overflow_alignment(value, table, safe_grid=False, safe_flex=False):
     # 段6dj: <overflow-position> <揃え位置>（safe / unsafe 修飾付き）。table は修飾なしの揃え値の表。
     # 修飾なし・unsafe は同じ位置。safe は、収まる場合は修飾なしと同じで、はみ出す場合だけ始端へ寄せる。
@@ -7548,7 +7561,7 @@ class Document(PageParser):
             lines = self.flex_lines(items, width, column_gap, multi, unit, content_size, limits)
             if flip:
                 lines.reverse()
-            definite_h = round(container.heights[0] * scale) if container.heights[0] is not None else None
+            definite_h = clamped_definite_height(container.heights, scale)
             records = []
             for line in lines:
                 sizes = self.flex_sizes(line, width, column_gap, unit, content_size, limits)
@@ -7724,8 +7737,7 @@ class Document(PageParser):
         if not columns:
             columns = [auto_cols[0]]
 
-        container_h = container.heights[0]
-        definite = round(container_h * scale) if container_h is not None else None
+        definite = clamped_definite_height(container.heights, scale)
         if row_sub and sub:
             # 行は親の行の数と行名を引き継ぐ。高さは親の行と共有せず、これまでどおり中身で決める。
             row_gap = sub["row_gap"]

@@ -113,6 +113,39 @@ class SupportsTests(unittest.TestCase):
         self.assertEqual(top(flex("align-items:flex-end;align-items:safe bogus")), -54)
 
 
+class MinMaxHeightTests(unittest.TestCase):
+    # 配置に使う確定高さにも min-height / max-height を適用する（height:104px と等価）。
+    def test_flex_min_height_expands_placement_height(self):
+        for value in ("flex-end", "center", "safe flex-end", "safe center"):
+            with self.subTest(value=value):
+                html = flex(f"min-height:104px;align-items:{value}")
+                self.assertEqual(top(html), 0)
+
+    def test_flex_max_height_shrinks_placement_height(self):
+        for value, expect in (("flex-end", -54), ("center", -27), ("safe flex-end", 0)):
+            with self.subTest(value=value):
+                html = flex(f"max-height:50px;align-items:{value}").replace("height:50px", "height:200px", 1)
+                self.assertEqual(top(html), expect)
+
+    def test_flex_min_height_wins_over_max_height(self):
+        self.assertEqual(top(flex("min-height:104px;max-height:60px;align-items:flex-end")), 0)
+
+    def test_flex_min_height_beyond_item(self):
+        html = flex("min-height:200px;align-items:flex-end", "height:20px;width:50px")
+        self.assertEqual(top(html), 176)
+
+    def test_grid_fr_track_uses_clamped_height(self):
+        def grid_fr(container):
+            return (f'<div style="display:grid;width:300px;{container};grid-template-rows:1fr;align-items:end">'
+                    '<div style="border:2px solid;height:20px;width:50px">x</div></div><p>z</p>')
+        self.assertEqual(top(grid_fr("height:50px;min-height:104px")), 80)
+        self.assertEqual(top(grid_fr("height:200px;max-height:50px")), 26)
+
+    def test_grid_fixed_track_alignment_unchanged_by_min_height(self):
+        # 固定トラック内の配置はトラック高さ基準のまま（コンテナの min-height では広がらない）。
+        self.assertEqual(top(grid("min-height:104px;align-items:end")), -54)
+
+
 class OutOfScopeTests(unittest.TestCase):
     def test_wrapping_flex_line_unchanged(self):
         # 折り返す flex は行の高さが最大アイテム高になるため、行内でははみ出さず現行どおり。
