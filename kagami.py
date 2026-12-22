@@ -8168,13 +8168,11 @@ class Document(PageParser):
                 size = max(size, low + sides)
             return size
 
-        def natural(item, count=True):
-            size = self.natural_width(item["blocks"], 0, 0, item["neutral"]) + item["sides"]
-            return specified(item, size) if count else size
+        def natural(item):
+            return specified(item, self.natural_width(item["blocks"], 0, 0, item["neutral"]) + item["sides"])
 
-        def floor(item, count=True):
-            size = min(width, self.natural_width(item["blocks"], 0, 0, item["neutral"], True)) + item["sides"]
-            return specified(item, size) if count else size
+        def floor(item):
+            return specified(item, min(width, self.natural_width(item["blocks"], 0, 0, item["neutral"], True)) + item["sides"])
 
         sizes = [0.0] * count
         mins = [0.0] * count
@@ -8195,8 +8193,8 @@ class Document(PageParser):
                 sizes[number_] = max([natural(item) for item in narrow] + [0])
                 auto_grow[number_] = True
             elif track[0] == "fr":
-                # 段6dp: fr 列の下限は従来どおり内容の最小幅だけ（アイテムの指定幅は数えない。本段の対象は内在寸法の列）。
-                mins[number_] = max([floor(item, False) for item in narrow] + [0])
+                # 段6dq: fr 列の自動最小値は、内容の最小幅に加えてアイテムの指定幅・min-width・max-width も数える。
+                mins[number_] = max([floor(item) for item in narrow] + [0])
                 fr[number_] = track[1]
                 sizes[number_] = mins[number_] if track[1] == 0 else 0.0
             elif track[0] == "min-content":
@@ -8225,9 +8223,9 @@ class Document(PageParser):
             elif track[0] == "minmax":
                 lo, hi = track[1], track[2]
                 lo_in = lo[0] in ("auto", "min-content", "max-content")
-                counted = hi[0] != "fr"   # 段6dp: fr に伸びる列は従来どおり指定幅を数えない
-                c_min = max([floor(item, counted) for item in narrow] + [0]) if (lo_in or hi[0] == "min-content") else 0
-                c_nat = max([natural(item, counted) for item in narrow] + [0]) if (
+                # 段6dq: 下限が自動（auto・min-content・max-content）の fr 列も指定幅を数える。明示した下限（長さ・%）は数えない。
+                c_min = max([floor(item) for item in narrow] + [0]) if (lo_in or hi[0] == "min-content") else 0
+                c_nat = max([natural(item) for item in narrow] + [0]) if (
                     lo[0] in ("auto", "max-content") or hi[0] in ("auto", "max-content")) else 0
                 lo_v = (round(lo[1] * scale) if lo[0] == "len" else
                         round(width * lo[1] / 100) if lo[0] == "pct" else
