@@ -474,5 +474,26 @@ class ReclipKeepsLaterStateTests(unittest.TestCase):
         self.assertTrue(all(line is not None for _, line in lines(stretched)))
 
 
+class ReclipTokenTests(unittest.TestCase):
+    # 追補8（再レビュー）: 幅の指定（width / min-width / max-width）があっても切り直しが働く。
+    def test_sized_stretched_items_are_visible(self):
+        child = '<div style="position:relative;top:50px;height:20px">HIDE</div>'
+        for size in ("width:100px", "min-width:100px", "max-width:100px", "width:50%", "width:max-content"):
+            for container in ("display:flex;height:100px",
+                              "display:grid;grid-template-columns:300px;grid-template-rows:100px"):
+                with self.subTest(size=size, container=container):
+                    html = (f'<div style="{container}"><div style="{size};min-height:0;overflow:hidden;'
+                            f'border:2px solid">{child}</div></div>')
+                    row = next(r for r in rows(html) if r["text"] == "HIDE")
+                    self.assertFalse(row.get("clipped"))
+                    self.assertEqual(row["y"] + row.get("dy", 0), 52)
+
+    def test_sized_column_flex_grow_item_is_visible(self):
+        child = '<div style="position:relative;top:50px;height:20px">HIDE</div>'
+        html = ('<div style="display:flex;flex-direction:column;height:100px"><div style="flex-grow:1;width:100px;'
+                f'min-height:0;overflow:hidden;border:2px solid">{child}</div></div>')
+        self.assertFalse(next(r for r in rows(html) if r["text"] == "HIDE").get("clipped"))
+
+
 if __name__ == "__main__":
     unittest.main()

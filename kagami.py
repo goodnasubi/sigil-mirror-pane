@@ -1179,6 +1179,12 @@ def shift_decorations(state, dx, dy):
     return shifted
 
 
+def clip_token(frame):
+    # 段6do 追補8: 初回クリップと切り直しを結び付ける識別子。配置時に作り直される幅・浮動・clear・
+    # アイテム情報・内在寸法（place_flex / place_grid は中立な Frame で初回クリップする）は除く。
+    return frame._replace(widths=(None, None, None), float=None, clear=None, item=None, intrinsic=None)
+
+
 def clean_rows(rows):
     # 段6do 追補8: 切り直し用の写し（_clips）は出力に含めない。
     for row in rows:
@@ -6881,7 +6887,7 @@ class Document(PageParser):
                     bottom = start + height + box.inset[2] - box.margin[2] - box.border[2]
                     # 追補6: 上端クリップ境界は padding の外縁（同上）。
                     clip_top = top + box.margin[0] + box.border[0]
-                    clip_rows(cur_out, first, bottom, abs_row_ids, top=clip_top, token=frame._replace(item=None))
+                    clip_rows(cur_out, first, bottom, abs_row_ids, top=clip_top, token=clip_token(frame))
                     for key in self.anchor_order[box.first_anchor:]:
                         self.anchors[key] = max(clip_top, min(self.anchors[key], bottom))
                     for i in range(box.first_heading, len(self.headings)):
@@ -8636,7 +8642,7 @@ class Document(PageParser):
                                    else fb, lines) for fl, ft, fr, fb, lines in row["borders"]]
         if frame.clip:
             # 段6do 追補8: overflow:hidden のアイテムは、伸びた後の使用高さで文字・装飾を切り直す。
-            reclip_rows(out, first, stop, frame._replace(item=None), bottom + delta - box.border[2], top + box.margin[0] + box.border[0])
+            reclip_rows(out, first, stop, clip_token(frame), bottom + delta - box.border[2], top + box.margin[0] + box.border[0])
 
     def offset_rows(self, out, first, offset, containing):
         # 段6bc: position:relative は描画位置だけをずらす。y（コピー・検索・一覧の行頭）と
