@@ -76,11 +76,8 @@ class UnchangedTests(unittest.TestCase):
         for tracks in ("auto auto", "1fr 1fr"):
             grid = f'<div style="display:grid;grid-template-columns:{tracks};width:300px">'
             item = '<div style="min-width:{}">A</div><div>B</div></div>'
-            if tracks == "auto auto":
-                # 段6dp: auto 列は min-width に合わせて広がる（期待値の差し替え。B は 150 → 400）。fr 列は従来どおり。
-                self.assertEqual(spots(grid + item.format("400px"))[1], ("B", 400, 0))
-            else:
-                self.assertEqual(spots(grid + item.format("400px"))[1], spots(grid + item.format("0"))[1])
+            # 段6dp・6dq: auto 列・fr 列とも min-width に合わせて広がる（期待値の差し替え。B は 150 → 400）。
+            self.assertEqual(spots(grid + item.format("400px"))[1], ("B", 400, 0))
 
     def test_table_parts(self):
         page = '<table><tbody><tr><td style="border:2px solid">hello world foo</td></tr></tbody></table>'
