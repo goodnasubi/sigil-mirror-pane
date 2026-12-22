@@ -7161,7 +7161,8 @@ class Document(PageParser):
                        if frame is not None else
                        Frame(EMPTY_EDGES, (None, None, None), (None, None, None), False, None))
             if (frame is not None and frame.ratio and spec.direction.startswith("column") and info.basis is not None
-                    and frame.widths[0] is None and (info.align or spec.align) in ("stretch", "normal")
+                    and frame.widths[0] is None and not (frame.intrinsic and frame.intrinsic.kind)
+                    and (info.align or spec.align) in ("stretch", "normal")
                     and frame.heights[0] is None):
                 # 段6cr: 列方向で幅が stretch で確定する比率つきアイテムは、高さを比率ではなく flex-basis から決める
                 # （内容が大きければ内容の高さ）。比率の高さを使わないよう、中身の枠の比率を外す。
@@ -7254,13 +7255,13 @@ class Document(PageParser):
             return max(0, low), high
 
         def cross_clamp(item, size):
-            # 段6dc: 内在寸法を持つアイテムは、交差軸（横）で stretch するときも min-width / max-width の内在寸法に従う
-            # （min-width が max-width に勝つ）。px の min-width / max-width の列方向の扱いは従来どおり。
-            frame = item["frame"]
-            if frame is None or not frame.intrinsic:
+            # 段6dc・6dd: 交差軸（横）で stretch するアイテムは、min-width / max-width（内在寸法・通常の長さとも）で
+            # 抑える／広げる（min-width が max-width に勝つ。下限がコンテナ幅を超えるときは CSS と同じくはみ出す）。
+            if item["frame"] is None:
                 return size
             low, high = limits(item)
-            return max(min(size, high + item["sides"]), low + item["sides"] if low > 0 else 0)
+            # 解決後に負になる calc の max-width は 0 として扱う（max-width:0 と同じく、枠線・padding の外寸が残る）。
+            return max(min(size, max(0, high) + item["sides"]), low + item["sides"] if low > 0 else 0)
 
         def content_size(item, main=True):
             frame, info = item["frame"], item["info"]
@@ -7354,7 +7355,7 @@ class Document(PageParser):
                     a = autos(item)
                     if (align == "stretch" and (frame is None or frame.widths[0] is None)
                             and not (a[1] or a[3])):
-                        iw = min(col_w, cross_clamp(item, col_w))
+                        iw = cross_clamp(item, col_w)
                     else:
                         iw = min(col_w, content_size(item, False) + item["sides"])
                     if a[1] or a[3]:
@@ -7409,7 +7410,7 @@ class Document(PageParser):
                         iw = min(width, content_size(item, False) + item["sides"])
                         ix = x + ((width - iw) // 2 if a[1] and a[3] else width - iw if a[3] else 0)
                     elif align == "stretch" and (frame is None or frame.widths[0] is None):
-                        iw, ix = min(width, cross_clamp(item, width)), x
+                        iw, ix = cross_clamp(item, width), x
                     else:
                         iw = min(width, overrides.get(id(item), content_size(item, False) + item["sides"]))
                         ix = x + {"start": 0, "center": (width - iw) // 2, "end": width - iw,
@@ -8080,13 +8081,19 @@ class Document(PageParser):
                     # 段6dc: 内在寸法はアイテムが占めるセル（トラック／領域）の幅を基準に内容幅へ変換する。
                     frame = item_frame(frame, cell_w, scale, unit,
                                        lambda least, item=item: self.natural_width(item["blocks"], 0, 0, item["neutral"], least))
-                    low = max(0, pixels(frame.widths[1], cell_w, scale)) + item["sides"] if frame.widths[1] is not None else 0
-                    high = pixels(frame.widths[2], cell_w, scale, float("inf")) + item["sides"]
+                low, high = 0, float("inf")
+                # grid は margin:auto を解釈しない（従来から 0 と同じ）ので、stretch の上下限はそのまま数える。
+                if frame is not None:
+                    # 段6dd: 上下限（通常の長さを含む）は、stretch するときはセル幅を抑える／広げる。stretch でない揃えでは、
+                    # 従来どおり内在寸法を持つアイテムだけが上下限に従う。
+                    if frame.widths[1] is not None:
+                        low = max(0, pixels(frame.widths[1], cell_w, scale)) + item["sides"]
+                    if frame.widths[2] is not None:
+                        high = max(0, pixels(frame.widths[2], cell_w, scale)) + item["sides"]
                 align = item["info"].justify or spec.justify
                 if align == "stretch" and (frame is None or frame.widths[0] is None):
                     iw, ix = cell_w, lefts[col]
-                    if intrinsic:
-                        iw = min(cell_w, max(min(iw, high), low))
+                    iw = max(min(iw, high), low)   # min-width が max-width に勝ち、cell_w を超えるときははみ出す
                 else:
                     if frame is not None and frame.widths[0] is not None:
                         size = pixels(frame.widths[0], cell_w - item["sides"], scale) + item["sides"]
@@ -8514,7 +8521,7 @@ class Document(PageParser):
                                        lambda least, at=cursor, child=child, level=index + 1:
                                        self.natural_width(blocks, at, level, child, least))
                     if (isinstance(info, FlexItem) and info.basis is not None and isinstance(spec, FlexBox)
-                            and spec.direction.startswith("column") and child.ratio and child.widths[0] is None
+                            and spec.direction.startswith("column") and child.ratio and sized.widths[0] is None
                             and (column_h is not None or not (info.basis[1] if isinstance(info.basis, tuple) else True))):
                         # 段6cp: 列方向の flex-basis（高さ）× 比率が幅。
                         outer = round(pixels(info.basis, round(column_h * scale) if column_h is not None else 0, scale)
