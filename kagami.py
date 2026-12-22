@@ -1110,34 +1110,47 @@ def border_box_height(value, edges):
     return max(0, value - extra)
 
 
-def clip_rows(rows, first, bottom, skip_ids=None):
+def clip_rows(rows, first, bottom, skip_ids=None, top=None):
     # Tk の文字は一字単位。収まらない文字もコピー用の行順とリンクを保つ。
+    # 段6do 追補4: 負の配置（align-items: end / center のはみ出し等）で上端より上へ出た
+    # 文字・装飾も、下端と同じく切り取る（top が与えられたとき）。
     for i in range(first, len(rows)):
         row = rows[i]
         if (skip_ids and id(row) in skip_ids) or row.get("fixed"):
             continue
+        if top is not None and row["y"] + row.get("dy", 0) < top:
+            row["clipped"] = True
+            if row["y"] < top:
+                row.setdefault("copy_line", (first, row["y"]))
+                row["y"] = top
         if row["y"] + row.get("dy", 0) + row["size"] * 5 // 4 > bottom:
             row["clipped"] = True
             if row["y"] >= bottom:
                 row.setdefault("copy_line", (first, row["y"]))
             row["y"] = min(bottom, row["y"])
         if "fills" in row:
-            row["fills"] = [(x, y, right, min(end, bottom), color)
-                            for x, y, right, end, color in row["fills"] if y < bottom]
+            row["fills"] = [(x, y if top is None else max(y, top), right, min(end, bottom), color)
+                            for x, y, right, end, color in row["fills"]
+                            if y < bottom and (top is None or end > top)]
         if "borders" in row:
             borders = []
             for x, y, right, end, lines in row["borders"]:
-                if y >= bottom:
+                if y >= bottom or (top is not None and end <= top):
                     continue
                 if end > bottom:
                     # 子の下枠を切り捨て境界へ移動させない。
                     lines = [(side, min(w, bottom - y) if side == 0 else w, style, color)
                              for side, w, style, color in lines if side != 2]
+                if top is not None and y < top:
+                    # 子の上枠を切り捨て境界へ移動させない。左右の枠は上端で切る。
+                    lines = [line for line in lines if line[0] != 0]
+                    y = top
                 borders.append((x, y, right, min(end, bottom), lines))
             row["borders"] = borders
         if "quotes" in row:
-            row["quotes"] = [(x, y, min(end, bottom), *rest)
-                             for x, y, end, *rest in row["quotes"] if y < bottom]
+            row["quotes"] = [(x, y if top is None else max(y, top), min(end, bottom), *rest)
+                             for x, y, end, *rest in row["quotes"]
+                             if y < bottom and (top is None or end > top)]
 
 
 class Box:
@@ -6548,7 +6561,7 @@ class Document(PageParser):
         if dx and "sticky_x" in row:
             row["sticky_x"][1] += dx
 
-    def resolve_absolutes(self, pending, cb_left, cb_top, cb_width, cb_height, scale, clip_bottom=None):
+    def resolve_absolutes(self, pending, cb_left, cb_top, cb_width, cb_height, scale, clip_bottom=None, clip_top=None):
         limit = 16384 * scale
         max_bottom = cb_top
         for (aframe, abox, awidth, anatural, ah, arows,
@@ -6565,7 +6578,7 @@ class Document(PageParser):
                 content_h = max(0, content_h, round((low or 0) * scale))
                 if aframe.clip and content_h < anatural:
                     clip_y = abox.inset[0] + content_h
-                    clip_rows(arows, 0, clip_y)
+                    clip_rows(arows, 0, clip_y, top=abox.inset[0])
                     for key in self.anchor_order[a_start:a_end]:
                         self.anchors[key] = min(self.anchors[key], clip_y)
                     for i in range(h_start, h_end):
@@ -6583,7 +6596,8 @@ class Document(PageParser):
                 child_clip = (final_h - abox.inset[2]) if aframe.clip else None
                 inner_bottom = max(inner_bottom,
                                    self.resolve_absolutes(abox.pending_absolutes, pad_l, pad_t,
-                                                          pad_w, pad_h, scale, child_clip))
+                                                          pad_w, pad_h, scale, child_clip,
+                                                          abox.inset[0] if aframe.clip else None))
             if abox.pending_stickies and not abox.fixed:
                 parent_bottom = final_h - abox.inset[2]
                 for sentry in abox.pending_stickies:
@@ -6646,7 +6660,7 @@ class Document(PageParser):
                     self.headings[i] = tag, title, pos + ay
             bottom_y = ay + inner_bottom
             if clip_bottom is not None and not abox.fixed:
-                clip_rows(arows, 0, clip_bottom)
+                clip_rows(arows, 0, clip_bottom, top=clip_top)
                 bottom_y = min(bottom_y, clip_bottom)
             if arows and not abox.fixed:
                 max_bottom = max(max_bottom, bottom_y)
@@ -6730,15 +6744,17 @@ class Document(PageParser):
                         height = max(height, natural)
                 height = max(height, round((low or 0) * scale))
                 if box.absolute or box.fixed:
-                    if height < natural and frame.clip:
+                    if frame.clip:
+                        # 段6do 追補4: 内容の高さが収まっていても、負の配置で上端より上へ
+                        # 出た分（grid の固定行等）は切り取るため、常に対象にする。
                         bottom = start + height
-                        clip_rows(cur_out, 0, bottom, abs_row_ids)
+                        clip_rows(cur_out, 0, bottom, abs_row_ids, top=start)
                         for key in self.anchor_order[box.first_anchor:]:
-                            self.anchors[key] = min(self.anchors[key], bottom)
+                            self.anchors[key] = max(start, min(self.anchors[key], bottom))
                         for i in range(box.first_heading, len(self.headings)):
                             tag, title, pos = self.headings[i]
-                            self.headings[i] = tag, title, min(pos, bottom)
-                    elif not frame.clip:
+                            self.headings[i] = tag, title, max(start, min(pos, bottom))
+                    else:
                         height = max(height, natural)
                     abs_h = start + height + box.inset[2]
                     needs_paint = bool(frame.background or box.lines)
@@ -6774,15 +6790,16 @@ class Document(PageParser):
                             root_absolutes = []
                         root_absolutes.append(entry)
                     continue
-                if height < natural and frame.clip:
+                if frame.clip:
+                    # 段6do 追補4: 同上（負の配置の上端側も切り取る）。
                     bottom = start + height
-                    clip_rows(cur_out, first, bottom, abs_row_ids)
+                    clip_rows(cur_out, first, bottom, abs_row_ids, top=start)
                     for key in self.anchor_order[box.first_anchor:]:
-                        self.anchors[key] = min(self.anchors[key], bottom)
+                        self.anchors[key] = max(start, min(self.anchors[key], bottom))
                     for i in range(box.first_heading, len(self.headings)):
                         tag, title, pos = self.headings[i]
-                        self.headings[i] = tag, title, min(pos, bottom)
-                elif not frame.clip:
+                        self.headings[i] = tag, title, max(start, min(pos, bottom))
+                else:
                     height = max(height, natural)
                 y = start + height + box.inset[2]
                 has_bg = bool(frame.background
@@ -6807,7 +6824,8 @@ class Document(PageParser):
                     pad_h = max(0, (y - top) - box.margin[0] - box.margin[2] - box.border[0] - box.border[2])
                     clip_y = (start + height) if frame.clip else None
                     resolved_bottom = self.resolve_absolutes(
-                        box.pending_absolutes, pad_l, pad_t, pad_w, pad_h, scale, clip_y)
+                        box.pending_absolutes, pad_l, pad_t, pad_w, pad_h, scale, clip_y,
+                        start if frame.clip else None)
                     max_abs_bottom = max(max_abs_bottom, resolved_bottom)
                 if box.pending_stickies:
                     parent_bottom = start + height
@@ -8963,6 +8981,9 @@ class Document(PageParser):
             if low_h is not None:
                 content_h = max(content_h, round(low_h * scale))
         gh = max(1, box.inset[0] + content_h + box.inset[2])
+        if frame.clip:
+            # 段6do 追補4: 行内の箱でも負の配置の上端側・下端側を切り取る（自身の装飾は後で描く）。
+            clip_rows(tmp_out, 0, inner_y + content_h, top=inner_y)
         has_bg = frame.background is not None
         if (has_bg or box.lines) and not tmp_out:
             tmp_out.append(dict(tag="div", text="", x=gx, y=gy, size=unit, color="#000000"))

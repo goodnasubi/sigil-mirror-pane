@@ -3,7 +3,7 @@
 import unittest
 
 from kagami import supports_matches
-from test_stage6ck import outer, spots
+from test_stage6ck import outer, rows, spots
 from test_stage6dj import LONG, lines
 
 OVER = "height:100px;width:50px"
@@ -263,6 +263,66 @@ class OutOfScopeTests(unittest.TestCase):
         html = ('<table><tr><td style="border:2px solid">AAAAAAAA</td>'
                 '<td style="border:2px solid">B</td></tr></table><p>z</p>')
         self.assertEqual([x for text, x, _ in spots(html) if text == "B"], [162])
+
+
+class TopClipTests(unittest.TestCase):
+    # 追補4: overflow:hidden / clip のコンテナでは、負の配置で上端より上へ出た
+    # 文字・枠・背景も切り取る（コンテナは y=100〜150 に置く）。
+    SPACER = '<div style="height:100px"></div>'
+
+    def item(self, html):
+        return next(r for r in rows(html) if r["text"] == "x")
+
+    def sides(self, row):
+        return [line[0] for line in row["borders"][0][4]]
+
+    def test_flex_overflow_hidden_and_clip_clip_top(self):
+        for value in ("hidden", "clip"):
+            with self.subTest(value=value):
+                html = self.SPACER + flex(f"overflow:{value};align-items:end",
+                                           f"{OVER};background-color:red")
+                row = self.item(html)
+                self.assertTrue(row.get("clipped"))
+                self.assertEqual(row["borders"][0][:4], [0, 100, 54, 150])
+                self.assertEqual(self.sides(row), [1, 2, 3])  # 上枠は境界へ移さず消す
+                self.assertEqual(row["fills"][0], [0, 100, 54, 150, "#ff0000"])
+                self.assertEqual(spots(html)[-1], ("z", 0, 150))
+
+    def test_grid_fixed_row_clips_top_and_bottom(self):
+        row = self.item(self.SPACER + grid("overflow:hidden;align-items:end"))
+        self.assertTrue(row.get("clipped"))
+        self.assertEqual(row["borders"][0][:4], [0, 100, 54, 150])
+        self.assertEqual(self.sides(row), [1, 2, 3])
+        # 固定行では内容の高さがコンテナと等しくても、下端側も切り取る。
+        row = self.item(self.SPACER + grid("overflow:clip;align-items:start"))
+        self.assertFalse(row.get("clipped"))
+        self.assertEqual(row["borders"][0][:4], [0, 100, 54, 150])
+        self.assertEqual(self.sides(row), [0, 1, 3])
+
+    def test_center_clips_both_ends(self):
+        row = self.item(self.SPACER + flex("overflow:hidden;align-items:center"))
+        self.assertTrue(row.get("clipped"))
+        self.assertEqual(row["borders"][0][:4], [0, 100, 54, 150])
+        self.assertEqual(self.sides(row), [1, 3])
+
+    def test_text_inside_keeps_text_but_trims_border(self):
+        # 文字はコンテナ内にあるが枠の上端だけが上へ出る場合は、文字は残し枠だけ切る。
+        row = self.item(self.SPACER + flex(
+            "overflow:hidden;align-items:end", "height:40px;width:50px;padding-top:60px"))
+        self.assertFalse(row.get("clipped"))
+        self.assertEqual(row["borders"][0][:4], [0, 100, 54, 150])
+        self.assertEqual(self.sides(row), [1, 2, 3])
+
+    def test_visible_and_fitting_unchanged(self):
+        row = self.item(self.SPACER + flex("align-items:end"))
+        self.assertFalse(row.get("clipped"))
+        self.assertEqual(row["borders"][0][:4], [0, 46, 54, 150])
+        self.assertEqual(self.sides(row), [0, 1, 2, 3])
+        row = self.item(self.SPACER + flex("overflow:hidden;align-items:end",
+                                           "height:20px;width:50px"))
+        self.assertFalse(row.get("clipped"))
+        self.assertEqual(row["borders"][0][:4], [0, 126, 54, 150])
+        self.assertEqual(self.sides(row), [0, 1, 2, 3])
 
 
 if __name__ == "__main__":
