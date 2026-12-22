@@ -9612,6 +9612,12 @@ class Document(PageParser):
                 for column, span, need in spanning:
                     have = sum(natural[column:column + span]) + (span - 1) * gap
                     natural[column + span - 1] += max(0, need - have)
+                if not view.fixed:
+                    # 段6ds: 収縮幅でも、またがるセルの指定幅を、またがる列へ均等に配る（足りない分だけ）。
+                    self.spread_span_widths(natural, [
+                        (column, span, w) for cells in rows for cell, column, span in cells
+                        if span > 1 and (w := self.span_width_chars(
+                            cell, 0, 16 * (self.zoom // 100), self.zoom // 100)) is not None], gap)
                 # 段6bx: 収縮幅でも列・セルの min-width / max-width を数える（% は基準がないため除く）。
                 if count:
                     self.apply_column_limits(view, rows, natural, 0, 16 * (self.zoom // 100), self.zoom // 100)
@@ -9939,6 +9945,11 @@ class Document(PageParser):
             for column, span, need in spanning:
                 have = sum(natural[column:column + span]) + (span - 1) * gap
                 natural[column + span - 1] += max(0, need - have)
+            if not table.fixed:
+                # 段6ds: またがるセルの指定幅 width / min-width を、またがる列へ均等に配る（足りない分だけ）。
+                self.spread_span_widths(natural, [
+                    (column, span, w) for cells in rows for cell, column, span in cells
+                    if span > 1 and (w := self.span_width_chars(cell, room, size, scale)) is not None], gap)
             # 段6bx: またがるセルの拡張後も min-width / max-width を守る。
             self.apply_column_limits(table, rows, natural, room, size, scale)
             if not table.fixed and own_table_width(table):
@@ -10549,6 +10560,31 @@ class Document(PageParser):
         if low is not None:
             width = max(width, low)
         return width
+
+    def span_width_chars(self, cell, room, size, scale):
+        # 段6ds: またがるセル（colspan）の指定幅（字数）。段6dr の cell_width_chars と同じ規則（% ・内在寸法キーワードは数えず、
+        # max-width で抑え、min-width が max-width に勝つ）で、width がなく min-width だけの指定も数える。
+        spec = cell.width
+        if spec is None:
+            low = cell.min_width
+            if low is None or (isinstance(low, Relative) and "%" in low.source) or (
+                    isinstance(low, tuple) and low[1]):
+                return None
+            px = pixels(low, max(0, room) * size, scale, None)
+            return None if not px else max(1, round(px / size))
+        return self.cell_width_chars(cell, room, size, scale)
+
+    def spread_span_widths(self, natural, widths, gap):
+        # 段6ds: またがるセルの指定幅に足りない分を、またがる列へ均等に配る（余りは左の列から 1 字ずつ多く）。
+        # またがる列の合計（間隔を含む）がすでに指定幅以上なら動かさない（内容・単一列セルの幅が勝つ）。
+        # 同じ列に複数のセルがあるときは、順に足りない分だけを足すので、最も大きい要求で決まる。
+        for column, span, wanted in widths:
+            have = sum(natural[column:column + span]) + (span - 1) * gap
+            if wanted <= have:
+                continue
+            share, extra = divmod(wanted - have, span)
+            for position in range(span):
+                natural[column + position] += share + (position < extra)
 
     def column_widths(self, table, rows, natural, room, size, scale):
         # 段6bt: 列要素・セルの width と table-layout。幅は字数（1 字 = size px）へ丸める。
