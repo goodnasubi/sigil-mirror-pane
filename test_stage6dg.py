@@ -113,7 +113,8 @@ class UnchangedPathTests(unittest.TestCase):
     def test_out_of_scope_stays_out(self):
         # 負の位置の折り返し・safe 揃え・grid のトラック寸法・表・セルは対象外のまま。
         html = cell("width:max-content", 60, "center", "hello world foo bar baz qux quux corge grault garply")
-        self.assertEqual(len([1 for text, _, _ in spots(html) if text != "x"]) > 1, True)   # 負の位置では折り返しが割れたまま
+        # 段6di: 負の位置の文字行も正の位置と同じ折り返しになった（期待値の差し替え。2 行以上に割れる → 1 行）。
+        self.assertEqual(len([1 for text, _, _ in spots(html) if text != "x"]), 1)
         self.assertEqual(outer(cell("width:400px", 60, "safe center"))[::2], outer(cell("width:400px", 60, "start"))[::2])
 
         def second_column(css):
