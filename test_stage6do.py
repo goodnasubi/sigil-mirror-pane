@@ -146,6 +146,65 @@ class MinMaxHeightTests(unittest.TestCase):
         self.assertEqual(top(grid("min-height:104px;align-items:end")), -54)
 
 
+class ContentBoundHeightTests(unittest.TestCase):
+    # 内容依存の上下限（min-height / max-height: fit-content()）を含む使用高さを配置にも反映する。
+    # コンテナは内容高さ（外寸104px）まで広がる／縮むので、収まるアイテムははみ出さない。
+    def test_flex_min_height_fit_content(self):
+        for value in ("flex-end", "center", "safe flex-end", "safe center"):
+            with self.subTest(value=value):
+                self.assertEqual(top(flex(f"min-height:fit-content(100px);align-items:{value}")), 0)
+        html = flex("", f"{OVER};align-self:flex-end").replace(
+            "height:50px", "height:50px;min-height:fit-content(100px)", 1)
+        self.assertEqual(top(html), 0)
+
+    def test_flex_min_height_fit_content_wins_over_max_height(self):
+        # close_boxes と同じ順序で、内容依存の下限は数値の max-height に勝つ。
+        self.assertEqual(top(flex("min-height:fit-content(100px);max-height:60px;align-items:flex-end")), 0)
+
+    def test_flex_max_height_fit_content_shrinks_placement_height(self):
+        html = flex("max-height:fit-content(100px);align-items:flex-end",
+                    "height:20px;width:50px").replace("height:50px", "height:200px", 1)
+        self.assertEqual(top(html), 0)
+
+    def test_flex_wrap_align_content_uses_content_bound_height(self):
+        items = ('<div style="border:2px solid;height:100px;width:200px">A</div>'
+                 '<div style="border:2px solid;height:100px;width:200px">B</div>')
+        html = (f'<div style="display:flex;flex-wrap:wrap;width:300px;height:50px;'
+                f'min-height:fit-content(100px);align-content:flex-end">{items}</div><p>z</p>')
+        self.assertEqual(top(html), 0)
+
+    def test_flex_column_justify_uses_content_bound_height(self):
+        def column(container, css):
+            return (f'<div style="display:flex;flex-direction:column;width:300px;{container};'
+                    f'justify-content:flex-end"><div style="border:2px solid;{css}">x</div></div><p>z</p>')
+        self.assertEqual(top(column("height:50px;min-height:fit-content(100px)", OVER)), 0)
+        self.assertEqual(top(column("height:50px;flex-wrap:wrap;min-height:fit-content(100px)", OVER)), 0)
+        self.assertEqual(top(column("height:200px;max-height:fit-content(100px)",
+                                    "height:20px;width:50px")), 0)
+
+    def test_grid_fr_track_uses_content_bound_height(self):
+        def grid_fr(container, css=OVER):
+            return (f'<div style="display:grid;width:300px;{container};grid-template-rows:1fr;align-items:end">'
+                    f'<div style="border:2px solid;{css}">x</div></div><p>z</p>')
+        self.assertEqual(top(grid_fr("height:50px;min-height:fit-content(100px)")), 0)
+        self.assertEqual(top(grid_fr("height:200px;max-height:fit-content(100px)",
+                                     "height:20px;width:50px")), 0)
+
+    def test_grid_align_content_uses_content_bound_height(self):
+        def grid_ac(container, rows, css=OVER):
+            return (f'<div style="display:grid;width:300px;{container};grid-template-rows:{rows};'
+                    f'align-content:end;align-items:end">'
+                    f'<div style="border:2px solid;{css}">x</div></div><p>z</p>')
+        # トラック合計104pxまでコンテナが広がるので、align-content:end でも上へはみ出さない。
+        self.assertEqual(top(grid_ac("height:50px;min-height:fit-content(100px)", "104px")), 0)
+        self.assertEqual(top(grid_ac("height:200px;max-height:fit-content(100px)", "50px",
+                                     "height:20px;width:50px")), 26)
+
+    def test_grid_fixed_track_alignment_unchanged_by_content_bound(self):
+        # 固定トラック内の配置はトラック高さ基準のまま（数値の min-height と同じ）。
+        self.assertEqual(top(grid("min-height:fit-content(100px);align-items:end")), -54)
+
+
 class OutOfScopeTests(unittest.TestCase):
     def test_wrapping_flex_line_unchanged(self):
         # 折り返す flex は行の高さが最大アイテム高になるため、行内でははみ出さず現行どおり。

@@ -2377,16 +2377,24 @@ def cross_align_offset(align, delta):
     return 0
 
 
-def clamped_definite_height(heights, scale):
-    # 段6do 追補: 配置に使う確定高さ（height）にも min-height / max-height を適用する
-    # （min が max に勝つ）。適用しないと height:50px;min-height:104px のコンテナで
-    # 収まるアイテムが 50px 基準で配置され、誤って上へはみ出す。
-    height, low, high = heights
-    if height is None:
+def used_container_height(container, scale, content=None):
+    # 段6do 追補: 配置に使うコンテナの使用高さ。height に min-height / max-height を適用し
+    # （min が max に勝つ）、内容依存の上下限（min-height / max-height: fit-content()。
+    # container.content_bounds）も close_boxes と同じ順序で適用する。content は内容の高さ
+    # （px、scale 済み）で、渡さない場合は数値の上下限だけを適用した確定高さ（height が
+    # auto なら None）を返す。適用しないと height:50px;min-height:fit-content(100px) の
+    # コンテナは内容高さまで広がるのに、収まるアイテムが 50px 基準で配置され上へはみ出す。
+    height, low, high = container.heights
+    if height is None and content is None:
         return None
-    value = round(height * scale)
+    value = content if height is None else round(height * scale)
     if high is not None:
         value = min(value, round(high * scale))
+    if content is not None and container.content_bounds:
+        if "max-height" in container.content_bounds:
+            value = min(value, content)
+        if "min-height" in container.content_bounds:
+            value = max(value, content)
     return max(value, round((low or 0) * scale))
 
 
@@ -7375,12 +7383,15 @@ class Document(PageParser):
             low, high = limits(item)
             return max(1, low, min(size, high))
 
-        if column and spec.wrap != "nowrap" and container.heights[0] is not None:
+        if column and spec.wrap != "nowrap" and (container.heights[0] is not None
+                                                 or container.heights[2] is not None):
             # 段6co: 列方向の折り返し（height が確定しているときだけ）。アイテムを上から積み、列の高さ（height）を
             # 超える手前で次の列（右隣）へ送る。段6cq: 列の幅は列ごと（その列のアイテムの幅の最大値）で、次の列は
             # 前の列の実幅の直後から始まる。余りの横幅は align-content で列へ配り（start/end/center/space-*）、
             # wrap-reverse は列を右から左へ並べる。列ごとの justify-content・flex-grow の配分は行わない。
-            fixed_height = round(container.heights[0] * scale)
+            # 段6do 追補: 列の高さは上下限（内容依存を含む）を適用した使用高さ。flex-basis の % の
+            # 基準は数値の上下限だけを適用した確定高さのままにする。
+            definite_h = used_container_height(container, scale)
             sizes = [min(width, content_size(item, False) + item["sides"]) for item in items]
 
             def column_height(item, ix, iw, iy):
@@ -7390,15 +7401,21 @@ class Document(PageParser):
                 basis = item["info"].basis
                 frame = item["frame"]
                 if basis is not None:
-                    h = max(h, pixels(basis, fixed_height, scale) + (item["vmargin"] if (frame is not None and frame.ratio and frame.ratio[1]) or item["info"].border_box else item["vsides"]))
+                    h = max(h, pixels(basis, definite_h or 0, scale) + (item["vmargin"] if (frame is not None and frame.ratio and frame.ratio[1]) or item["info"].border_box else item["vsides"]))
                 return first, bottom, h
 
-            # 1 回目: 仮置きで高さを測り、列に振り分ける（置いた行・件数・予算は取り消す）。
-            columns, current, used = [], [], 0
+            # 1 回目: 仮置きで高さを測る（置いた行・件数・予算は取り消す）。内容の高さ
+            # （1 列に積んだ合計）から使用高さを求め、それを列の高さとして振り分ける。
+            measured = []
             for item, size in zip(items, sizes):
                 state = snapshot()
                 _, _, h = column_height(item, x, size, y)
                 restore(state)
+                measured.append(h)
+            content_total = sum(measured) + row_gap * max(0, len(measured) - 1)
+            fixed_height = used_container_height(container, scale, content_total)
+            columns, current, used = [], [], 0
+            for item, size, h in zip(items, sizes, measured):
                 if current and used + h > fixed_height:
                     columns.append(current)
                     current, used = [], 0
@@ -7490,8 +7507,9 @@ class Document(PageParser):
                     restore(snap)
                 iy = y
                 placed = []
-                preferred = container.heights[0]
-                fixed_height = round(preferred * scale) if preferred is not None else None
+                # flex-basis の % の基準は数値の上下限を適用した確定高さ。justify / grow の
+                # 余りは、内容が分かった後で使用高さ（内容依存の上下限を含む）から求める。
+                fixed_height = used_container_height(container, scale)
                 for item in items:
                     frame = item["frame"]
                     align = cross(item["info"].align or spec.align)
@@ -7514,15 +7532,16 @@ class Document(PageParser):
                     iy = bottom + row_gap
                 natural_total = sum(p[3] for p in placed) + row_gap * max(0, len(placed) - 1)
                 heights = [p[2] for p in placed]
-                if fixed_height is not None:
-                    free = fixed_height - sum(heights) - row_gap * max(0, len(heights) - 1)
-                    grows = [item["info"].grow for item in items]
-                    if free > 0 and sum(grows) > 0:
-                        share = free * min(1.0, sum(grows))
-                        extra = [share * g / sum(grows) for g in grows]
-                        for p, e in zip(placed, extra):
-                            p[2] += int(round(e))
-                        heights = [p[2] for p in placed]
+                used_h = used_container_height(
+                    container, scale, sum(heights) + row_gap * max(0, len(heights) - 1))
+                free = used_h - sum(heights) - row_gap * max(0, len(heights) - 1)
+                grows = [item["info"].grow for item in items]
+                if free > 0 and sum(grows) > 0:
+                    share = free * min(1.0, sum(grows))
+                    extra = [share * g / sum(grows) for g in grows]
+                    for p, e in zip(placed, extra):
+                        p[2] += int(round(e))
+                    heights = [p[2] for p in placed]
                 if attempt:
                     break
                 # 段6cr: 列方向で flex-grow により伸びた高さに、幅 auto（stretch でない）の aspect-ratio アイテムの幅が
@@ -7544,7 +7563,7 @@ class Document(PageParser):
             for item, p in zip(items, placed):
                 if p[2] > p[3] and item["frame"] is not None and item["frame"].heights[0] is None:
                     self.stretch_paint(out, p[0], p[1], item["frame"], p[4], p[5], p[6], p[3], p[2] - p[3], scale, unit)
-            space = fixed_height if fixed_height is not None else sum(heights) + row_gap * max(0, len(heights) - 1)
+            space = used_h
             y = start_y + sum(heights) + row_gap * max(0, len(heights) - 1)
             if placed:
                 # 主軸（縦）の margin:auto は、flex-grow で配った後の余りを吸収する（justify-content より優先）。
@@ -7561,7 +7580,6 @@ class Document(PageParser):
             lines = self.flex_lines(items, width, column_gap, multi, unit, content_size, limits)
             if flip:
                 lines.reverse()
-            definite_h = clamped_definite_height(container.heights, scale)
             records = []
             for line in lines:
                 sizes = self.flex_sizes(line, width, column_gap, unit, content_size, limits)
@@ -7576,19 +7594,23 @@ class Document(PageParser):
                     first, bottom = put(item, ix, size, y)
                     placed.append((item, first, len(out), bottom - y, ix, size))
                 line_h = max([h for *_, h, _, _ in placed] + [0])
-                if (len(lines) == 1 and definite_h is not None
-                        and (not multi or spec.align_content in ("normal", "stretch"))):
-                    # 1 行だけのコンテナ（折り返さない、または align-content が stretch）では行の高さは確定した height になる。
-                    line_h = max(line_h, definite_h)
-                records.append((placed, line_h, y))
+                records.append([placed, line_h, y])
                 y += line_h + row_gap
             if lines:
                 y -= row_gap
-            # 段6bm: 折り返すコンテナで height が確定しているとき、余りを align-content で行へ配る。
+            # 段6do 追補: 配置に使う高さは、内容の高さ（行の合計）に上下限（内容依存を
+            # 含む）を適用した使用高さ。1 行だけのコンテナ（折り返さない、または
+            # align-content が normal / stretch）では行の高さを使用高さまで広げる。
+            content_total = sum(r[1] for r in records) + row_gap * max(0, len(records) - 1)
+            used_h = used_container_height(container, scale, content_total)
+            if len(records) == 1 and (not multi or spec.align_content in ("normal", "stretch")):
+                records[0][1] = max(records[0][1], used_h)
+                y = start_y + records[0][1]
+            # 段6bm: 折り返すコンテナでは、使用高さの余りを align-content で行へ配る。
             extras, lead, between = [0] * len(records), 0, 0.0
-            if multi and records and definite_h is not None:
+            if multi and records:
                 total = sum(r[1] for r in records) + row_gap * (len(records) - 1)
-                free = definite_h - total
+                free = used_h - total
                 if free < 0:
                     # 段6dm: はみ出す行を宣言どおりに配る（行の間隔は保つ）。
                     lead = overflow_content_lead(cross(resolve_content_mode(spec.align_content, free)), free)
@@ -7613,7 +7635,7 @@ class Document(PageParser):
                     elif mode == "evenly":
                         between = free / (count + 1)
                         lead = round(between)
-                    y = start_y + definite_h
+                    y = start_y + used_h
             shift = lead
             for line_number, (placed, line_h, top) in enumerate(records):
                 new_h = line_h + extras[line_number]
@@ -7628,9 +7650,8 @@ class Document(PageParser):
                             dy = delta // 2 if a[0] and a[2] else delta if a[0] else 0
                     elif align in ("center", "end", "safe-center", "safe-end", "safe-start", "safe-center-flip"):
                         # 段6do: 折り返さない1行では行の高さがアイテムに合わせて伸びるため、
-                        # はみ出しは確定したコンテナ高さとの差で見る（後続の流れの高さは変えない）。
-                        align_delta = (definite_h - h if not multi and definite_h is not None
-                                       and len(records) == 1 else delta)
+                        # はみ出しはコンテナの使用高さとの差で見る（後続の流れの高さは変えない）。
+                        align_delta = used_h - h if not multi and len(records) == 1 else delta
                         dy = cross_align_offset(align, align_delta)
                     elif (delta > 0 and align == "stretch" and item["frame"] is not None
                           and item["frame"].heights[0] is None):
@@ -7737,7 +7758,7 @@ class Document(PageParser):
         if not columns:
             columns = [auto_cols[0]]
 
-        definite = clamped_definite_height(container.heights, scale)
+        definite = used_container_height(container, scale)
         if row_sub and sub:
             # 行は親の行の数と行名を引き継ぐ。高さは親の行と共有せず、これまでどおり中身で決める。
             row_gap = sub["row_gap"]
@@ -8284,11 +8305,16 @@ class Document(PageParser):
                 heights[r] = max(0, need)
                 row_auto[r] = True
             cursor += heights[r] + row_gap
-        if active_rows and definite is not None:
-            active_row_gap = row_gap * max(0, len(active_rows) - 1)
+        # 段6do 追補: トラックの余りの配分と align-content は、内容の高さ（トラックの
+        # 合計）に上下限（内容依存を含む）を適用した使用高さを基準にする。トラック自体の
+        # % / fr の基準は数値の上下限を適用した確定高さ（definite）のまま。
+        active_row_gap = row_gap * max(0, len(active_rows) - 1)
+        used_h = used_container_height(
+            container, scale, sum(heights[r] for r in active_rows) + active_row_gap)
+        if active_rows:
             for _ in range(len(active_rows) + 1):
                 growable = [r for r in active_rows if row_maxs[r] is not None and heights[r] < row_maxs[r]]
-                slack = definite - sum(heights[r] for r in active_rows) - active_row_gap
+                slack = used_h - sum(heights[r] for r in active_rows) - active_row_gap
                 if not growable or slack <= 0:
                     break
                 share = slack / len(growable)
@@ -8299,7 +8325,7 @@ class Document(PageParser):
                     break
                 for r in capped:
                     heights[r] = row_maxs[r]
-            slack = definite - sum(heights[r] for r in active_rows) - active_row_gap
+            slack = used_h - sum(heights[r] for r in active_rows) - active_row_gap
             autos = [r for r in active_rows if row_auto[r]]
             if slack > 0 and sum(row_frs) > 0:
                 total_fr = sum(row_frs)
@@ -8309,9 +8335,9 @@ class Document(PageParser):
             elif slack > 0 and autos and spec.align_content in ("normal", "stretch"):
                 for r in autos:
                     heights[r] += int(round(slack / len(autos)))
-        if definite is not None and active_rows:
+        if active_rows:
             active_h = [heights[r] for r in active_rows]
-            active_top = self.justify_positions(spec.align_content, active_h, definite, row_gap, True)
+            active_top = self.justify_positions(spec.align_content, active_h, used_h, row_gap, True)
             top_map = dict(zip(active_rows, active_top))
         else:
             top_map = {}
