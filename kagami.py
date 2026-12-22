@@ -8896,7 +8896,9 @@ class Document(PageParser):
             first = parts[0][3]
             delta = pixels(first.indent, containing, scale)
             reserve = first.size * scale if first.size else size
-            offset += max(-line_x - offset, min(delta, max(0, line_width - offset - reserve)))
+            # 段6di: 負の text-indent で行頭が左端（0）より左へ出ないようにする。箱自体が負の位置にあるときは（行頭が元から
+            # 左端より左）、その分を字下げとして足さない（足すと最初の行だけ狭まり、折り返しと高さが正の位置とずれる）。
+            offset += max(-max(line_x, 0) - offset, min(delta, max(0, line_width - offset - reserve)))
         fragments = []
         cached = None
 

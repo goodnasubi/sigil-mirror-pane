@@ -68,7 +68,8 @@ class FlexBaseTests(unittest.TestCase):
 class UnchangedTests(unittest.TestCase):
     def test_grid(self):
         page = cell("width:max-content", 60, "center", "hello world foo bar baz qux quux corge grault garply")
-        self.assertGreater(len(spots(page)[:-1]), 1)
+        # 段6di: 負の位置の文字行も正の位置と同じ折り返しになった（期待値の差し替え。2 行以上に割れる → 1 行）。
+        self.assertEqual(len(spots(page)[:-1]), 1)
         self.assertFalse(supports_matches("(justify-items:safe center)"))
         for tracks in ("auto auto", "1fr 1fr"):
             grid = f'<div style="display:grid;grid-template-columns:{tracks};width:300px">'
