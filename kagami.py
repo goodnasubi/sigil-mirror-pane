@@ -2335,7 +2335,7 @@ def content_alignment(value):
 OVERFLOW_POSITIONS = ("start", "end", "center", "flex-start", "flex-end", "self-start", "self-end", "left", "right")
 
 
-def overflow_alignment(value, table, safe_grid=False):
+def overflow_alignment(value, table, safe_grid=False, safe_flex=False):
     # 段6dj: <overflow-position> <揃え位置>（safe / unsafe 修飾付き）。table は修飾なしの揃え値の表。
     # 修飾なし・unsafe は同じ位置。safe は、収まる場合は修飾なしと同じで、はみ出す場合だけ始端へ寄せる。
     # safe_grid（grid の justify-items / justify-self）では、はみ出す箱が左へ出る配置（center・end）だけを
@@ -2345,7 +2345,7 @@ def overflow_alignment(value, table, safe_grid=False):
     if len(words) != 2 or words[0] not in ("safe", "unsafe") or words[1] not in OVERFLOW_POSITIONS or words[1] not in table:
         return None
     result = table[words[1]]
-    if safe_grid and words[0] == "safe" and result in ("center", "end"):
+    if (safe_grid or safe_flex) and words[0] == "safe" and result in ("center", "end"):
         return "safe-" + result
     return result
 
@@ -3023,8 +3023,9 @@ def parse_value(name, value):
         result[name] = value
     elif name == "flex-wrap" and value in FLEX_WRAPS:
         result[name] = value
-    elif name == "justify-content" and (value in FLEX_JUSTIFY or overflow_alignment(value, FLEX_JUSTIFY)):
-        result[name] = FLEX_JUSTIFY[value] if value in FLEX_JUSTIFY else overflow_alignment(value, FLEX_JUSTIFY)
+    elif name == "justify-content" and (value in FLEX_JUSTIFY or overflow_alignment(value, FLEX_JUSTIFY, safe_flex=True)):
+        # 段6dk: flex の safe center / safe flex-end（safe-center / safe-end）は配置時にはみ出しを見て決める。grid は読み替える。
+        result[name] = FLEX_JUSTIFY[value] if value in FLEX_JUSTIFY else overflow_alignment(value, FLEX_JUSTIFY, safe_flex=True)
     elif name == "align-content" and content_alignment(value) in ALIGN_CONTENT:
         result[name] = ALIGN_CONTENT[content_alignment(value)]
     elif name == "align-items" and (value in FLEX_ALIGN or overflow_alignment(value, FLEX_ALIGN)):
@@ -5023,7 +5024,7 @@ class Stylesheet:
                                    props.get("grid-template-areas", ()),
                                    flex_length("row-gap"), flex_length("column-gap"),
                                    props.get("justify-items", "stretch"), props.get("align-items", "stretch"),
-                                   props.get("justify-content", "normal"), props.get("align-content", "normal"),
+                                   props.get("justify-content", "normal").replace("safe-", ""), props.get("align-content", "normal"),
                                    props.get("grid-auto-flow", ("row", False)),
                                    grid_spec("grid-auto-columns", True), grid_spec("grid-auto-rows", True),
                                    inline_box)
@@ -7221,6 +7222,7 @@ class Document(PageParser):
                 justify = "start" if justify == "left" else "end"
         if column and reverse:
             justify = {"start": "end", "end": "start"}.get(justify, justify)
+        flipped = column and reverse
         start_y = y
         base = len(out)
         number = 0
@@ -7402,7 +7404,7 @@ class Document(PageParser):
                 positions = (self.auto_positions(heights, max(fixed_height, 0), row_gap,
                                                  [autos(item)[0] for item, _, _ in column_items],
                                                  [autos(item)[2] for item, _, _ in column_items])
-                             or self.justify_positions(justify, heights, max(fixed_height, 0), row_gap))
+                             or self.justify_positions(justify, heights, max(fixed_height, 0), row_gap, True, flipped))
                 natural_top = 0
                 for p, pos in zip(placed_column, positions):
                     if pos - natural_top:
@@ -7482,7 +7484,7 @@ class Document(PageParser):
                 positions = (self.auto_positions(heights, max(space, 0), row_gap,
                                                  [autos(item)[0] for item in items],
                                                  [autos(item)[2] for item in items])
-                             or self.justify_positions(justify, heights, max(space, 0), row_gap))
+                             or self.justify_positions(justify, heights, max(space, 0), row_gap, True, flipped))
                 natural_top = 0
                 for p, pos in zip(placed, positions):
                     self.move_rows(out, p[0], 0, pos - natural_top, p[1])
@@ -7500,7 +7502,7 @@ class Document(PageParser):
                 starts = [autos(item)[1 if reverse else 3] for item in line]
                 ends = [autos(item)[3 if reverse else 1] for item in line]
                 positions = (self.auto_positions(sizes, width, column_gap, starts, ends)
-                             or self.justify_positions(justify, sizes, width, column_gap))
+                             or self.justify_positions(justify, sizes, width, column_gap, True))
                 placed = []
                 for item, size, pos in zip(line, sizes, positions):
                     ix = x + (width - pos - size if reverse else pos)
@@ -8376,12 +8378,26 @@ class Document(PageParser):
         return positions
 
     @staticmethod
-    def justify_positions(mode, sizes, space, gap):
+    def justify_positions(mode, sizes, space, gap, overflow=False, flipped=False):
         # 主軸の各アイテムの開始位置（先頭から）。空きがない・負のときは詰めて並べる。
+        # 段6dk: overflow（flex）では、はみ出すとき center・end は両側・終端側へ出し、safe は主軸始端へ寄せる
+        # （flipped は主軸始端が先頭の反対側にある column-reverse）。between は始端詰め、around・evenly は中央。
         count = len(sizes)
         free = space - sum(sizes) - gap * max(0, count - 1)
         extra = lead = 0.0
-        if free > 0:
+        if mode in ("safe-center", "safe-end"):
+            if free < 0:
+                mode = "end" if flipped else "start"
+            else:
+                mode = "center" if mode == "safe-center" else ("start" if flipped else "end")
+        if free < 0 and overflow:
+            if mode == "end":
+                lead = free
+            elif mode in ("center", "around", "evenly"):
+                lead = free / 2
+            elif mode == "between" and flipped:
+                lead = free   # 始端詰め（column-reverse では始端が下）
+        elif free > 0:
             if mode == "end":
                 lead = free
             elif mode == "center":
