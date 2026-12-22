@@ -3803,3 +3803,21 @@ grid の `justify-content` / `align-content`（段6dl）、flex の `justify-con
 
 - `%` の `width` や内在寸法キーワードの `width` を列トラックへ反映すること。
 - 表・セル・表の部品の内在幅、折り返す列方向 flex、左端より左の描画は対象外のまま。
+
+## 段6dr　aspect-ratio・内在寸法残り補完26（表セルの指定幅と自動レイアウトの列幅）
+
+### 対応範囲
+
+- 自動レイアウト（既定の `table-layout:auto`）の表で、セルの指定幅 `width`（通常の長さ・em・calc() 等、`width` 属性を含む）が列の優先幅になるようにした。従来は `min-width` や `col` 要素の `width` は列幅を決めるのに、セルの `width` だけ取りこぼしていた（枠線 2px・`width:200px` のセルの次のセルが左 48 から始まっていた）。最小例では次のセルが左 208 から始まり、`min-width:200px` の場合と一致する（`width:100px` では左 112、`th`・`display:table-cell` でも同じ）。
+- 同じ指定幅を `width:200px`・`width:12.5em`・`min-width:200px` で与えても列幅は一致する。指定幅は `max-width` で抑えられ、`min-width` が `max-width` に勝つ。指定幅より内容が広い場合は内容が勝ち、指定幅が内容より小さい場合に列が内容の幅より縮むことはない。同じ列に複数行のセルがある場合は最大の指定幅で列幅が決まる。収縮幅（inline-table 等）でも指定幅を数える。
+
+### 現行維持
+
+`table-layout:fixed`、`col` 要素の幅、`%` の `width`（表幅 300px・`width:50%` で次のセル左 208 のまま）、colspan セルの配分、caption は従来どおり。内在寸法キーワードの `width` は数えない。不正な宣言だけを無視し、後続の規則は壊さない。grid・flex・aspect-ratio・内在寸法キーワードの挙動は変えない。上限（MAX_*）と信頼境界は変更しない。画像・動画・サブリソースの取得は始めない。
+
+既存試験の期待値の差し替え: 段6bt `test_auto_ignores_cell_width`（自動配置でセルの `width:64px` を無視する期待値）を `test_auto_uses_cell_width` へ差し替え（次のセル左 32 → 80）、同段 `test_css_table_cell_width_in_fixed_layout` の自動配置側の期待値も同じく差し替えた（左 32 → 80）。
+
+### 未対応
+
+- `%` の `width` や内在寸法キーワードの `width` を自動レイアウトの列幅へ反映すること（基準が循環するため）。
+- 表・セル・表の部品全体の内在幅、折り返す列方向 flex、左端より左の描画は対象外のまま。

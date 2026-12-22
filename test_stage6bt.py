@@ -98,9 +98,10 @@ class FixedLayoutTests(unittest.TestCase):
         got = spots(f'<table style="table-layout:fixed">{ROWS}</table>')
         self.assertEqual(got, PLAIN)
 
-    def test_auto_ignores_cell_width(self):
+    def test_auto_uses_cell_width(self):
+        # 段6dr: 自動配置でもセルの指定幅が列幅を決める（旧 test_auto_ignores_cell_width の期待値を差し替え）。
         got = spots('<table style="table-layout:auto"><tr><td style="width:64px">a</td><td>b</td><td>c</td></tr></table>')
-        self.assertEqual(xs(got), [0, 32, 64])
+        self.assertEqual(xs(got), [0, 80, 112])
 
     def test_fixed_ignores_content_width(self):
         html = '<table style="table-layout:fixed"><col style="width:48px"><col style="width:48px"><tr><td>wide text</td><td>x</td></tr></table>'
@@ -313,7 +314,8 @@ class ReviewFixTests(unittest.TestCase):
         got = spots(html)
         self.assertEqual([at(got, t)[0] for t in "abc"], [0, 80, 112])
         got = spots(html.replace("table-layout:fixed", "table-layout:auto"))
-        self.assertEqual([at(got, t)[0] for t in "abc"], [0, 32, 64])
+        # 段6dr: 自動配置でもセルの指定幅が列幅を決めるため、固定配置と同じ位置になる。
+        self.assertEqual([at(got, t)[0] for t in "abc"], [0, 80, 112])
 
     def test_hidden_colgroup_children_are_ignored(self):
         got = spots('<table><colgroup style="display:none"><col width="100"></colgroup><tr><td>a</td><td>b</td></tr></table>')
