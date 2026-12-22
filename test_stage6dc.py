@@ -139,7 +139,8 @@ class PlacementTests(unittest.TestCase):
     def test_grid_tracks(self):
         # 固定トラックより内在幅が狭い（左寄せ）／広い（トラックで切る）。
         self.assertEqual(outer(item("display:grid;grid-template-columns:300px", "width:min-content"))[2], 100)
-        self.assertEqual(outer(item("display:grid;grid-template-columns:60px", "width:max-content"))[2], 60)
+        # 段6df: 指定幅（max-content）はトラックを超えるときも切り詰めずはみ出す（期待値の差し替え。60 → 244）。
+        self.assertEqual(outer(item("display:grid;grid-template-columns:60px", "width:max-content"))[2], 244)
         html = pair("display:grid;grid-template-columns:150px 150px", "width:fit-content", "width:fit-content(60px)")
         self.assertEqual(item_box(html, "A1")[0::2], [0, 150])
         self.assertEqual(item_box(html, "B1")[0::2], [150, 250])   # 下限は最長の語（100px）。60px には縮まない

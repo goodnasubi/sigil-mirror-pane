@@ -3573,3 +3573,19 @@ grid の stretch（段6dd）、列方向 flex、行方向 flex、ブロックの
 ### 未対応
 
 - grid で `justify-items` の start・center・end に `min-width` がセル幅を超える箱を置くと、はみ出した幅で位置を決めるため、center・end では左側へはみ出す（CSS の既定の unsafe 揃えと同じ）。はみ出しを避ける safe 揃えは扱わない。
+
+## 段6df　aspect-ratio・内在寸法残り補完14
+
+### 対応範囲
+
+- grid の stretch でない揃え（`justify-items` の start・center・end と `justify-self` の個別指定）で、指定幅（px・%・em・rem・calc・cq、`width:max-content` などの内在寸法指定を含む）がセル幅を超えるとき、アイテムは上下限（`min-width` / `max-width`）適用後の幅のままはみ出す。従来はセル幅で切り詰めていた（`min-width` がはみ出す場合だけ救われていた）。位置はその幅で決まり、center・end では左側へはみ出す（CSS の既定の unsafe 揃えと同じ）。`border-box` は外寸として一致し、複数トラックにまたがるセルではそのセル幅が基準になる。幅が auto の内容幅は従来どおりセル幅で抑える。幅を指定した stretch の箱も指定幅のままになる（`stretch` は幅が auto のときだけ働く）。
+- 行方向 flex（列方向も同じ経路）で、`flex-grow` / `flex-shrink` により配置後の幅が style 時点の幅と変わるとき、`aspect-ratio` の高さは配置後の幅から求める。px の上下限（`max-width:240px`）・上下限なし・内在寸法の上下限（`max-width:max-content`）のいずれでも、同じ配置後幅なら高さが一致する（px 等価）。実装は、flex アイテムを flex-basis の有無によらず、配置後の幅から閉じるときに高さを求める経路（`Frame.ratio`）へ回す。内容の高さが比率より高いときは内容の高さ、`min-height` / `max-height`、`border-box`（外寸に比率を掛ける）の規則は変えない。
+- `@supports` は追随する（対応する書き方は真、不正な書き方は偽）。不正な宣言はその宣言だけを無視し、前の指定が残る。
+
+### 現行維持
+
+grid の stretch（段6dd）、grid 非 stretch の上下限（段6de）、grow / shrink のない flex・ブロック・inline-block・絶対配置、grid の `margin:auto`（0 と同じ）は変えない。safe 揃え、grid のトラック寸法（auto・fr）の算出、表・セル・表の部品の内在幅、配置時に無効になった式について別規則まで遡るカスケードの再計算は対象外のまま（試験で固定）。上限（MAX_*）と信頼境界は変更しない。画像・動画・サブリソースの取得は始めない。既存試験の期待値の差し替え: 段6dc の `test_grid_tracks` のうち、幅 60px のトラックに置いた `width:max-content` の箱を 60px に切り詰める期待を、内容幅（244px）のままはみ出す期待へ変更した（本段の「指定幅がセル幅を超える箱の切り詰め解消」による）。引数なしの `width:fit-content` は従来どおり利用できる幅（セル幅）で抑える。
+
+### 未対応
+
+- 負の位置（center・end でセルの左へはみ出す箱）にある文字行は、描画範囲が左端（0）で切られるため、折り返しの位置が正の位置の箱と異なる。箱の外形（配置幅）は指定どおりに決まる。これは段6de の `min-width` のはみ出しからの既存の挙動で、本段では扱わない。
