@@ -101,12 +101,13 @@ class ScopeTests(unittest.TestCase):
     def test_invalid_declaration_keeps_previous(self):
         self.assertEqual(left("center;justify-content:safe"), -50)
 
-    def test_flex_unchanged(self):
+    def test_flex_follows_stage_6dn(self):
+        # 段6dnで flex の safe right も始端へ寄るようになった（旧期待値 -104 を差し替え）。
         def flex(value):
             html = (f'<div style="display:flex;width:300px;justify-content:{value}">'
                     '<div style="border:2px solid;min-width:400px;flex-shrink:0">x</div></div><p>x</p>')
             return outer(html)[0]
-        for value, expect in (("center", -52), ("safe center", 0), ("flex-end", -104), ("safe right", -104),
+        for value, expect in (("center", -52), ("safe center", 0), ("flex-end", -104), ("safe right", 0),
                               ("right", -104), ("safe left", 0)):
             with self.subTest(value=value):
                 self.assertEqual(flex(value), expect)
