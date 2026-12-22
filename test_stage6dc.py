@@ -158,6 +158,25 @@ class PlacementTests(unittest.TestCase):
                     self.assertEqual(outer(item(ctx, css, cont=""))[2], expected)
 
 
+class MeasuredPercentBoundsTests(unittest.TestCase):
+    # 測定経路（inline-flex・inline-grid・浮動・絶対配置のコンテナ幅）では、% の上下限は px 指定の子と同じく数えない。
+    def test_percent_bounds_do_not_collapse_the_item(self):
+        for ctx in ("display:inline-flex", "display:inline-grid", "display:flex;float:left", "display:grid;position:absolute"):
+            for keyword, px in (("max-content", "240px"), ("min-content", "96px")):
+                for bound in ("max-width:50%", "max-width:calc(50%)", "min-width:10%"):
+                    with self.subTest(ctx=ctx, keyword=keyword, bound=bound):
+                        got = outer(item(ctx, f"width:{keyword};{bound}", cont=""))[2]
+                        if "grid" in ctx and "max" in bound:
+                            # grid では px の max-width は現行どおり効かないため px 等価とは比べず、潰れないことだけを固定する
+                            # （内在寸法を持つアイテムでは配置時に包含幅基準で効く）。
+                            self.assertGreater(got, 50)
+                        else:
+                            self.assertEqual(got, outer(item(ctx, f"width:{px};{bound}", cont=""))[2])
+            for css in ("min-width:max-content;max-width:50%", "max-width:min-content;min-width:10%"):
+                with self.subTest(ctx=ctx, css=css):
+                    self.assertGreater(outer(item(ctx, css, cont=""))[2], 50)
+
+
 class HeightContainerUnitTests(unittest.TestCase):
     container = '<div style="container-type:size;width:300px;height:220px">%s</div>'
 

@@ -2566,11 +2566,14 @@ def item_frame(frame, box_width, scale, unit, measure):
 
 
 def item_bounds(frame, content, scale):
-    # 段6dc: 内在寸法を持つアイテムの内容幅を、変換済みの min-width / max-width（% を含まない）で挟む。
+    # 段6dc: 内在寸法を持つアイテムの内容幅を、変換済みの min-width / max-width で挟む。
     # 寸法を測るだけの経路（入れ子の inline-flex / inline-grid・浮動・絶対配置のコンテナの幅）で使う。
     if frame is None or not frame.intrinsic:
         return content
-    low, high = frame.widths[1], frame.widths[2]
+    # 内在寸法から変換した上下限だけを数える。通常の長さ指定（% を含む）は、px 指定の子と同じく測定では数えず、
+    # 配置時に包含幅を基準に解決する（測定時の基準は収縮幅そのものになり循環するため）。
+    low = frame.widths[1] if frame.intrinsic.lo else None
+    high = frame.widths[2] if frame.intrinsic.hi else None
     if high is not None:
         content = min(content, pixels(high, 0, scale))
     if low is not None:
