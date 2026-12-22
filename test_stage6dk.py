@@ -140,14 +140,15 @@ class SupportsAndScopeTests(unittest.TestCase):
     def test_invalid_declaration_keeps_previous(self):
         self.assertEqual(left("justify-content:center;justify-content:safe"), -52)
 
-    def test_grid_justify_content_is_unchanged(self):
+    def test_grid_justify_content_overflow_follows_stage_6dl(self):
         def grid(value):
             html = (f'<div style="display:grid;width:300px;grid-template-columns:400px;justify-content:{value}">'
                     '<div style="border:2px solid">x</div></div><p>x</p>')
             return outer(html)[0]
-        for value in ("start", "center", "end", "safe center", "unsafe center"):
+        # 段6dl で期待値を差し替え: grid の justify-content もはみ出し配置が宣言どおりになった。
+        for value, expect in (("start", 0), ("center", -50), ("end", -100), ("safe center", 0), ("unsafe center", -50)):
             with self.subTest(value=value):
-                self.assertEqual(grid(value), 0)
+                self.assertEqual(grid(value), expect)
 
     def test_cross_axis_unchanged(self):
         html = flex("align-items:center", "width:100px;height:400px", 300)
