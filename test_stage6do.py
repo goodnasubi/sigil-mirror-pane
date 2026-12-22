@@ -404,5 +404,48 @@ class TopClipTests(unittest.TestCase):
         self.assertEqual(self.sides(row), [0, 1, 2, 3])
 
 
+class StretchedHeightClipTests(unittest.TestCase):
+    # 追補8: stretch・flex-grow で使用高さが伸びた後の高さで文字・装飾を切る
+    # （伸びる前の内容高で切ると、枠内に収まる文字が非表示になる）。
+    CHILD = '<div style="position:relative;top:50px;height:20px;background-color:red">HIDE</div>'
+    ITEM = "min-height:0;overflow:hidden;border:2px solid"
+
+    def cases(self):
+        item = f'<div style="{self.ITEM}">{self.CHILD}</div>'
+        return {
+            "flex-stretch": f'<div style="display:flex;height:100px">{item}</div>',
+            "grid-stretch": f'<div style="display:grid;grid-template-columns:300px;grid-template-rows:100px">{item}</div>',
+            "column-grow": ('<div style="display:flex;flex-direction:column;height:100px">'
+                            f'<div style="flex-grow:1;{self.ITEM}">{self.CHILD}</div></div>'),
+        }
+
+    def hide(self, html):
+        return next(r for r in rows(html) if r["text"] == "HIDE")
+
+    def test_text_inside_the_stretched_box_is_visible(self):
+        for name, html in self.cases().items():
+            with self.subTest(name=name):
+                row = self.hide(html)
+                self.assertFalse(row.get("clipped"))
+                self.assertEqual(row["y"] + row.get("dy", 0), 52)
+                self.assertEqual(row["borders"][0][:4][1::2], [0, 100])
+                self.assertEqual(sorted(line[0] for line in row["borders"][0][4]), [0, 1, 2, 3])
+                self.assertNotIn("_clips", row)
+
+    def test_content_beyond_the_stretched_box_is_still_clipped(self):
+        for name, html in self.cases().items():
+            with self.subTest(name=name):
+                html = html.replace("top:50px", "top:95px")
+                row = self.hide(html)
+                self.assertTrue(row.get("clipped"))
+                self.assertEqual(max(f[3] for f in row["fills"]), 98)
+
+    def test_not_stretched_box_keeps_the_content_height_clip(self):
+        html = self.cases()["flex-stretch"].replace("display:flex;", "display:flex;align-items:flex-start;")
+        row = self.hide(html)
+        self.assertTrue(row.get("clipped"))
+        self.assertEqual(row["borders"][0][:4][1::2], [0, 24])
+
+
 if __name__ == "__main__":
     unittest.main()

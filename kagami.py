@@ -1110,7 +1110,7 @@ def border_box_height(value, edges):
     return max(0, value - extra)
 
 
-def clip_rows(rows, first, bottom, skip_ids=None, top=None):
+def clip_rows(rows, first, bottom, skip_ids=None, top=None, token=None):
     # Tk の文字は一字単位。収まらない文字もコピー用の行順とリンクを保つ。
     # 段6do 追補4: 負の配置（align-items: end / center のはみ出し等）で上端より上へ出た
     # 文字・装飾も、下端と同じく切り取る（top が与えられたとき）。
@@ -1118,6 +1118,7 @@ def clip_rows(rows, first, bottom, skip_ids=None, top=None):
         row = rows[i]
         if (skip_ids and id(row) in skip_ids) or row.get("fixed"):
             continue
+        before = clip_state(row) if token is not None else None
         if top is not None and row["y"] + row.get("dy", 0) < top:
             row["clipped"] = True
             if row["y"] < top:
@@ -1154,6 +1155,52 @@ def clip_rows(rows, first, bottom, skip_ids=None, top=None):
             row["quotes"] = [(x, y if top is None else max(y, top), min(end, bottom), *rest)
                              for x, y, end, *rest in row["quotes"]
                              if y < bottom and (top is None or end > top)]
+        if token is not None:
+            # 段6do 追補8: 後で stretch・flex-grow で使用高さが伸びたときに切り直せるよう、切る前後の状態を残す。
+            row.setdefault("_clips", []).append((token, before, clip_state(row)))
+
+
+def clip_state(row):
+    # 段6do 追補8: clip_rows が書き換える項目（位置・装飾・clipped・copy_line）の写し。
+    return {key: (row[key] if key in row else None, key in row)
+            for key in ("y", "fills", "borders", "quotes", "clipped", "copy_line")}
+
+
+def clean_rows(rows):
+    # 段6do 追補8: 切り直し用の写し（_clips）は出力に含めない。
+    for row in rows:
+        row.pop("_clips", None)
+    return rows
+
+
+def reclip_rows(rows, first, stop, token, bottom, top):
+    # 段6do 追補8: アイテム自身のクリップ（token）を取り消して、確定した使用高さ（bottom）で切り直す。
+    # クリップ後に付いた自身の装飾（背景・枠線）は残す。クリップ後に動かされた行は触らない。
+    for row in rows[first:stop]:
+        clips = row.get("_clips")
+        if not clips or clips[-1][0] != token:
+            continue
+        _, before, after = clips.pop()
+        if row.get("y") != after["y"][0]:
+            clips.append((token, before, after))
+            continue
+        # クリップ後に付いた自身の装飾（背景・枠線）は切り直しの対象にせず、あとで先頭へ戻す。
+        extras = {key: [e for e in row.get(key, []) if e not in (after[key][0] or [])]
+                  for key in ("fills", "borders", "quotes")}
+        for key in ("fills", "borders", "quotes"):
+            if before[key][1]:
+                row[key] = list(before[key][0])
+            else:
+                row.pop(key, None)
+        for key in ("y", "clipped", "copy_line"):
+            if before[key][1]:
+                row[key] = before[key][0]
+            else:
+                row.pop(key, None)
+        clip_rows([row], 0, bottom, top=top, token=token)
+        for key, own in extras.items():
+            if own:
+                row[key] = own + row.get(key, [])
 
 
 class Box:
@@ -6811,7 +6858,7 @@ class Document(PageParser):
                     bottom = start + height + box.inset[2] - box.margin[2] - box.border[2]
                     # 追補6: 上端クリップ境界は padding の外縁（同上）。
                     clip_top = top + box.margin[0] + box.border[0]
-                    clip_rows(cur_out, first, bottom, abs_row_ids, top=clip_top)
+                    clip_rows(cur_out, first, bottom, abs_row_ids, top=clip_top, token=frame._replace(item=None))
                     for key in self.anchor_order[box.first_anchor:]:
                         self.anchors[key] = max(clip_top, min(self.anchors[key], bottom))
                     for i in range(box.first_heading, len(self.headings)):
@@ -8564,6 +8611,9 @@ class Document(PageParser):
             if "borders" in row:
                 row["borders"] = [(fl, ft, fr, fb + delta if fb == bottom and fl == x + l and fr == x + width - r
                                    else fb, lines) for fl, ft, fr, fb, lines in row["borders"]]
+        if frame.clip:
+            # 段6do 追補8: overflow:hidden のアイテムは、伸びた後の使用高さで文字・装飾を切り直す。
+            reclip_rows(out, first, stop, frame._replace(item=None), bottom + delta - box.border[2], top + box.margin[0] + box.border[0])
 
     def offset_rows(self, out, first, offset, containing):
         # 段6bc: position:relative は描画位置だけをずらす。y（コピー・検索・一覧の行頭）と
@@ -10616,7 +10666,7 @@ def main():
         if legacy:
             controls = ["legacy"]
         output = (codec, source) if check_https else (
-            doc.lines(width, zoom, viewport_height), doc.targets, controls, doc.anchors, doc.headings,
+            clean_rows(doc.lines(width, zoom, viewport_height)), doc.targets, controls, doc.anchors, doc.headings,
             "".join(doc.title_parts), codec, size, doc.height)
         sys.stdout.buffer.write(json.dumps(output).encode())
         return 0
