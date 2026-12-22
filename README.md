@@ -3656,3 +3656,26 @@ grid の指定幅のはみ出し（段6df）、非 stretch の上下限（段6de
 ### 未対応
 
 - flex の逆向き（`row-reverse` など）の `justify-content: safe center` などは、既存の逆向きの詰め方に従い、safe 固有の始端への寄せは行わない（収まる場合は修飾なしと同じ）。
+
+## 段6dk　aspect-ratio・内在寸法残り補完19（flex justify-content のはみ出し配置）
+
+### 対応範囲
+
+- flex の `justify-content` が、アイテム合計（`gap` を含む）がコンテナの主軸寸法を超えるとき、宣言どおりの位置になる。従来は行・列・逆向きのいずれでも全値が始端詰めと同じで、宣言の区別が実物に現れなかった。
+- 幅 300px の行方向コンテナに外寸 404px のアイテム（`min-width:400px;flex-shrink:0`、枠線 2px）の場合: `flex-start` / `start` / `safe center` / `safe flex-end` / `space-between` は左 0、`center` / `unsafe center` / `space-around` / `space-evenly` は左 -52（両側へはみ出す）、`flex-end` / `end` / `unsafe flex-end` は左 -104（終端側へ寄る）。`space-between` は始端詰め、`space-around` / `space-evenly` は中央揃え相当へ落ちる（Flexbox のフォールバック）。
+- `row-reverse` は主軸始端（右）を基準にした鏡像: `flex-start` / `safe center` / `safe flex-end` / `space-between` は左 -104（右端 300 に一致）、`center` 系は左 -52、`flex-end` 系は左 0。
+- 列方向でも同じ規則が縦に効く（高さ 300px・外寸 404px で `center` が上 -52、`flex-end` が上 -104、`safe center` が上 0）。`column-reverse` は主軸始端（下）基準で、`flex-start` / `safe center` が上 -104、`center` が上 -52、`flex-end` が上 0。
+- 複数アイテムのはみ出しでも、アイテム間隔（`gap` を含む）は宣言どおりに保たれ、全体が上記の規則で動く。
+- 収まる場合（外寸 104px で `center` が左 98、`flex-end` が左 196、逆向き・列方向も既存の位置）とちょうど収まる場合は変わらず、修飾なし・safe・unsafe は一致する。`min-width`・`width`＋`flex-shrink:0`・`width:max-content`＋下限・`width:25em`＋`max-width` のどの書き方でも位置は一致し、文字行の折り返しと高さは段6di の規則どおり位置によらず一致する。
+- `start` / `end` の向きは収まる場合の既存の対応（逆向きでは `flex-start` / `flex-end` と一致）のまま変えない。
+- `@supports` は段6dj の受理範囲のまま（`(justify-content: safe center)` は真、`(justify-content: safe)`・`(justify-content: center safe)` は偽）。不正な宣言はその宣言だけを無視し、前の指定が残る。
+
+### 現行維持
+
+grid の `justify-content`（トラック合計がコンテナ幅を超えても従来どおり左 0。`safe` 付きも修飾なしと同じ）、交差軸（`align-items` / `align-self`）、grid の `justify-items` / `justify-self` の safe（段6dj）、段6de〜6di のはみ出し配置、aspect-ratio・内在寸法・上下限は変えない。上限（MAX_*）と信頼境界は変更しない。画像・動画・サブリソースの取得は始めない。既存試験の期待値の差し替えはない。
+
+### 未対応
+
+- grid の `justify-content` のはみ出し配置、grid のトラック寸法（auto・fr）の算出、表・セル・表の部品の内在幅は対象外のまま（試験で固定）。
+- flex の `justify-content: safe left` / `safe right`（物理方向）は、safe 固有の始端への寄せを行わず修飾なしと同じ。
+- 折り返す列方向 flex（`flex-wrap` 付き・高さ確定）の列ごとの `justify-content`、左端より左の描画・スクロール範囲は扱わない。
