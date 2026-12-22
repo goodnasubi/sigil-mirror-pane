@@ -8642,7 +8642,12 @@ class Document(PageParser):
                                    else fb, lines) for fl, ft, fr, fb, lines in row["borders"]]
         if frame.clip:
             # 段6do 追補8: overflow:hidden のアイテムは、伸びた後の使用高さで文字・装飾を切り直す。
-            reclip_rows(out, first, stop, clip_token(frame), bottom + delta - box.border[2], top + box.margin[0] + box.border[0])
+            clip_bottom = bottom + delta - box.border[2]
+            if frame.heights[2] is not None:
+                # 追補8（再レビュー）: 伸ばす前と同じく max-height（min-height が大きければそちら）を超える内容は切る。
+                limit = round(max(frame.heights[2], frame.heights[1] or 0) * scale)
+                clip_bottom = min(clip_bottom, top + box.inset[0] + limit + box.inset[2] - box.margin[2] - box.border[2])
+            reclip_rows(out, first, stop, clip_token(frame), clip_bottom, top + box.margin[0] + box.border[0])
 
     def offset_rows(self, out, first, offset, containing):
         # 段6bc: position:relative は描画位置だけをずらす。y（コピー・検索・一覧の行頭）と

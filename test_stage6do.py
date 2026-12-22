@@ -495,5 +495,40 @@ class ReclipTokenTests(unittest.TestCase):
         self.assertFalse(next(r for r in rows(html) if r["text"] == "HIDE").get("clipped"))
 
 
+class ReclipKeepsMaxHeightTests(unittest.TestCase):
+    # 追補8（再レビュー）: 切り直しでもアイテムの max-height を超える内容は切る（枠は伸びる既存挙動のまま）。
+    ITEM = "max-height:30px;min-height:0;overflow:hidden;border:2px solid"
+
+    def cases(self, item=None):
+        item = item or f'<div style="{self.ITEM}">A<br>B<br>C</div>'
+        return {
+            "flex": f'<div style="display:flex;height:100px">{item}</div>',
+            "grid": f'<div style="display:grid;grid-template-columns:300px;grid-template-rows:100px">{item}</div>',
+            "column-grow": ('<div style="display:flex;flex-direction:column;height:100px">'
+                            f'{item.replace("max-height", "flex-grow:1;max-height")}</div>'),
+        }
+
+    def test_content_beyond_max_height_stays_clipped(self):
+        for name, html in self.cases().items():
+            with self.subTest(name=name):
+                got = {r["text"]: r.get("clipped") for r in rows(html)}
+                self.assertFalse(got["A"])
+                self.assertTrue(got["B"])
+                self.assertTrue(got["C"])
+                self.assertEqual(next(r for r in rows(html) if r["text"] == "A")["borders"][0][:4][1::2], [0, 100])
+
+    def test_content_within_max_height_but_beyond_natural_height_is_visible(self):
+        child = '<div style="position:relative;top:50px;height:20px">HIDE</div>'
+        item = f'<div style="max-height:80px;min-height:0;overflow:hidden;border:2px solid">{child}</div>'
+        for name, html in self.cases(item).items():
+            with self.subTest(name=name):
+                row = next(r for r in rows(html) if r["text"] == "HIDE")
+                self.assertFalse(row.get("clipped"))
+        too_low = item.replace("max-height:80px", "max-height:60px")
+        for name, html in self.cases(too_low).items():
+            with self.subTest(name=name, case="beyond"):
+                self.assertTrue(next(r for r in rows(html) if r["text"] == "HIDE").get("clipped"))
+
+
 if __name__ == "__main__":
     unittest.main()
