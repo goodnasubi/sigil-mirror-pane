@@ -3843,3 +3843,22 @@ grid の `justify-content` / `align-content`（段6dl）、flex の `justify-con
 
 - `%` の `width`・内在寸法キーワードの `width` の列幅への反映、表・セル・表の部品全体の内在幅、`table-layout:fixed` の `colspan` セルの配分（従来どおり）。
 - 折り返す列方向 flex、左端より左の描画は対象外のまま。
+
+## 段6dt　表幅確定時の自動レイアウトの表セルの width:%
+
+### 対応範囲
+
+- 自動レイアウト（既定の `table-layout:auto`）の表で、表の幅が確定している場合（表の `width` が長さ、または `%` で祖先から確定する場合）、セルの `width` の `%` を表の内寸から換算して列幅へ反映する。単一列セルと `colspan` セルの両方。段6dr（通常の長さ）・段6ds（`colspan`）で取りこぼしていた `%` の続き。
+- 幅 300px の表で `width:50%` のセルの次のセルは左 272（等価な `width:150px`・`min-width:50%` と一致）、`width:25%` は左 256（`width:75px` と一致）。`colspan` セルの `width:50%` も等価な `width:150px` と同じ位置になる。表の `width:80%` の中や入れ子の表（祖先で確定する幅）でも、表の内寸の `%` として換算される。
+- `max-width` で抑え、`min-width` が `max-width` に勝つ規則、指定幅より広い内容・単一列セルの指定幅が勝つこと、同じ列の最大の要求で決まること、`colspan` の配分（段6ds）は、長さの指定と同じ。
+
+### 現行維持
+
+表の幅が確定していない（`auto`・未指定）ときは基準が循環するため、`%` は従来どおり数えない。`table-layout:fixed`、`col` 要素の幅、`min-width` / `max-width` の `%`（段6bx）、内在寸法キーワードの `width`、caption、grid・flex は変えない。上限（MAX_*）と信頼境界は変更しない。
+
+既存試験の期待値の差し替え: 段6dr `test_percent_and_keyword_widths_are_not_counted` の、表の幅 300px・セルの `width:50%` の次のセル（208 → 272）。
+
+### 未対応
+
+- 表の幅が `auto` のときの `%`、内在寸法キーワードの `width` の列幅への反映、表・セル・表の部品全体の内在幅。
+- grid の `%`、折り返す列方向 flex、左端より左の描画は対象外のまま。

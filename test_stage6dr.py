@@ -85,7 +85,8 @@ class UnchangedTests(unittest.TestCase):
         self.assertEqual([got[t] for t in "abc"], [0, 112, 160])
 
     def test_percent_and_keyword_widths_are_not_counted(self):
-        self.assertEqual(xs(table("width:50%", extra=' style="width:300px"'))["b"], 208)
+        # 段6dt: 表の幅が確定していれば % は表の幅から換算される（期待値の差し替え。208 → 272）。表の幅 auto は従来どおり。
+        self.assertEqual(xs(table("width:50%", extra=' style="width:300px"'))["b"], 272)
         self.assertEqual(xs(table("width:50%"))["b"], 48)
         self.assertEqual(xs(table("width:max-content"))["b"], 48)
 
