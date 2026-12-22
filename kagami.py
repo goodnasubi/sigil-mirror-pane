@@ -2332,6 +2332,24 @@ def content_alignment(value):
     return value
 
 
+OVERFLOW_POSITIONS = ("start", "end", "center", "flex-start", "flex-end", "self-start", "self-end", "left", "right")
+
+
+def overflow_alignment(value, table, safe_grid=False):
+    # 段6dj: <overflow-position> <揃え位置>（safe / unsafe 修飾付き）。table は修飾なしの揃え値の表。
+    # 修飾なし・unsafe は同じ位置。safe は、収まる場合は修飾なしと同じで、はみ出す場合だけ始端へ寄せる。
+    # safe_grid（grid の justify-items / justify-self）では、はみ出す箱が左へ出る配置（center・end）だけを
+    # "safe-center" / "safe-end" として持つ（配置時に収まるかを見て決める）。それ以外の揃えは、はみ出しても始端から詰める
+    # 既存の配置で始端へのはみ出しが起きないため、修飾なしと同じ。無効な形は None。
+    words = value.split()
+    if len(words) != 2 or words[0] not in ("safe", "unsafe") or words[1] not in OVERFLOW_POSITIONS or words[1] not in table:
+        return None
+    result = table[words[1]]
+    if safe_grid and words[0] == "safe" and result in ("center", "end"):
+        return "safe-" + result
+    return result
+
+
 GRID_AUTO_RESET = {"grid-auto-flow": ("row", False), "grid-auto-columns": (), "grid-auto-rows": ()}
 AUTO_FLOW_WORD = re.compile(r"auto-flow(?=\s|$)", re.I)
 DENSE_WORD = re.compile(r"dense(?=\s|$)", re.I)
@@ -3005,21 +3023,23 @@ def parse_value(name, value):
         result[name] = value
     elif name == "flex-wrap" and value in FLEX_WRAPS:
         result[name] = value
-    elif name == "justify-content" and value in FLEX_JUSTIFY:
-        result[name] = FLEX_JUSTIFY[value]
+    elif name == "justify-content" and (value in FLEX_JUSTIFY or overflow_alignment(value, FLEX_JUSTIFY)):
+        result[name] = FLEX_JUSTIFY[value] if value in FLEX_JUSTIFY else overflow_alignment(value, FLEX_JUSTIFY)
     elif name == "align-content" and content_alignment(value) in ALIGN_CONTENT:
         result[name] = ALIGN_CONTENT[content_alignment(value)]
-    elif name == "align-items" and value in FLEX_ALIGN:
-        result[name] = FLEX_ALIGN[value]
-    elif name == "align-self" and (value == "auto" or value in FLEX_ALIGN):
-        result[name] = None if value == "auto" else FLEX_ALIGN[value]
+    elif name == "align-items" and (value in FLEX_ALIGN or overflow_alignment(value, FLEX_ALIGN)):
+        result[name] = FLEX_ALIGN[value] if value in FLEX_ALIGN else overflow_alignment(value, FLEX_ALIGN)
+    elif name == "align-self" and (value == "auto" or value in FLEX_ALIGN or overflow_alignment(value, FLEX_ALIGN)):
+        result[name] = (None if value == "auto" else FLEX_ALIGN[value] if value in FLEX_ALIGN
+                        else overflow_alignment(value, FLEX_ALIGN))
     elif name == "grid-auto-flow":
         if (flow := grid_auto_flow(value)) is not None:
             result[name] = flow
-    elif name == "justify-items" and value in GRID_JUSTIFY:
-        result[name] = GRID_JUSTIFY[value]
-    elif name == "justify-self" and (value == "auto" or value in GRID_JUSTIFY):
-        result[name] = None if value == "auto" else GRID_JUSTIFY[value]
+    elif name == "justify-items" and (value in GRID_JUSTIFY or overflow_alignment(value, GRID_JUSTIFY, True)):
+        result[name] = GRID_JUSTIFY[value] if value in GRID_JUSTIFY else overflow_alignment(value, GRID_JUSTIFY, True)
+    elif name == "justify-self" and (value == "auto" or value in GRID_JUSTIFY or overflow_alignment(value, GRID_JUSTIFY, True)):
+        result[name] = (None if value == "auto" else GRID_JUSTIFY[value] if value in GRID_JUSTIFY
+                        else overflow_alignment(value, GRID_JUSTIFY, True))
     elif name == "order" and re.fullmatch(r"[+-]?[0-9]+", value):
         result[name] = max(-2147483648, min(2147483647, int(value)))
     elif name in ("flex-grow", "flex-shrink"):
@@ -8116,8 +8136,9 @@ class Document(PageParser):
                         iw = max(1, size)
                     else:
                         iw = max(1, min(cell_w, size), low)   # 内容幅はセル幅で抑える。min-width が超えるときははみ出す
-                    ix = lefts[col] + {"start": 0, "center": (cell_w - iw) // 2, "end": cell_w - iw,
-                                       "stretch": 0}[align]
+                    ix = lefts[col] + {"start": 0, "center": (cell_w - iw) // 2, "end": cell_w - iw, "stretch": 0,
+                                       # 段6dj: safe は収まるときだけ中央・終端へ寄せ、はみ出すときは始端に置く。
+                                       "safe-center": max(0, (cell_w - iw) // 2), "safe-end": max(0, cell_w - iw)}[align]
                 if isinstance(getattr(frame, "flex", None), GridBox) and (
                         isinstance(frame.flex.columns, Subgrid) or isinstance(frame.flex.rows, Subgrid)):
                     self.subgrids[id(item["neutral"])] = self.subgrid_context(

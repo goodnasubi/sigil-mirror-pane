@@ -70,7 +70,9 @@ class UnchangedTests(unittest.TestCase):
         page = cell("width:max-content", 60, "center", "hello world foo bar baz qux quux corge grault garply")
         # 段6di: 負の位置の文字行も正の位置と同じ折り返しになった（期待値の差し替え。2 行以上に割れる → 1 行）。
         self.assertEqual(len(spots(page)[:-1]), 1)
-        self.assertFalse(supports_matches("(justify-items:safe center)"))
+        # 段6dj: safe / unsafe 揃えを受理するようになった（期待値の差し替え。偽 → 真。不正な形は偽のまま）。
+        self.assertTrue(supports_matches("(justify-items:safe center)"))
+        self.assertFalse(supports_matches("(justify-items:safe)"))
         for tracks in ("auto auto", "1fr 1fr"):
             grid = f'<div style="display:grid;grid-template-columns:{tracks};width:300px">'
             item = '<div style="min-width:{}">A</div><div>B</div></div>'

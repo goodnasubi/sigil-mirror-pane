@@ -3638,3 +3638,21 @@ grid の指定幅のはみ出し（段6df）、非 stretch の上下限（段6de
 ### 未対応
 
 - 左端より左にはみ出した部分の文字は描画範囲外で見えない（箱の位置どおり左端で切れる）。見えるようにする（スクロール範囲を負の側へ広げるなど）ことは扱わない。
+
+## 段6dj　aspect-ratio・内在寸法残り補完18（safe / unsafe 揃え）
+
+### 対応範囲
+
+- `safe` / `unsafe` を前置した揃え宣言を受理する。対象は grid の `justify-items` / `justify-self`、flex・grid の `justify-content`、交差軸の `align-items` / `align-self`（`align-content` の safe / unsafe は段6co で受理済みのまま）。受理する値は各プロパティの既存の揃え値のうち位置を表すもの（`start` / `end` / `center` / `flex-start` / `flex-end` / `self-start` / `self-end` / `left` / `right`）。従来は宣言ごと無視され、収まる場合でも既定の start 位置になっていた。
+- 収まる場合は修飾なしと同じ位置になる（幅 300px のトラックの外寸 104px の箱は `safe center` が左 98、`safe end` が左 196。flex の `justify-content` も同じ）。`unsafe` は常に修飾なしと同じ。start 系への safe は修飾なしの start と同じ。
+- はみ出す場合、grid の `justify-items` / `justify-self` の `safe center` / `safe end` は始端（左）へ寄せ、始端へのはみ出しを避ける（幅 60px のトラックの外寸 204px の箱は左 0〜204）。`unsafe` と修飾なしは従来どおり center が左 -72、end が左 -144。文字行の折り返しと高さは段6di の規則どおり、位置によらず一致する。同じはみ出し幅を `min-width`・`width`・`width:max-content`＋`max-width` で作っても safe の位置は一致する。`justify-self` の個別指定は `justify-items` に優先する（`auto` は `justify-items` に従う）。
+- flex の `justify-content`、grid の `justify-content`、交差軸（`align-items` / `align-self`・grid の縦方向）は、もともと余りがない・負のときは始端から詰める配置で始端へはみ出さないため、safe はその挙動のまま修飾なしと同じ結果になる。
+- `@supports` は追随する（`(justify-items: safe center)` などは真、`(justify-items: safe)`・`safe stretch`・`center safe`・`safe baseline`・`safe space-between` は偽）。不正な宣言はその宣言だけを無視し、前の指定が残る。
+
+### 現行維持
+
+修飾なしの center / end のはみ出し（段6de〜6di）、stretch（段6dd）、aspect-ratio・内在寸法・上下限、`align-content` の safe / unsafe（段6co）は変えない。RTL・writing-mode での始端の扱いは既存の揃え規則に従い、新たに変えない。grid のトラック寸法（auto・fr）の算出、表・セル・表の部品の内在幅、配置時に無効になった式について別規則まで遡るカスケードの再計算、左端より左の描画・スクロール範囲は対象外のまま（試験で固定）。上限（MAX_*）と信頼境界は変更しない。画像・動画・サブリソースの取得は始めない。既存試験の期待値の差し替え: 段6dh の `test_grid` のうち、`@supports (justify-items: safe center)` を偽とする期待を、真とする期待へ変更した（本段で safe / unsafe 揃えを受理するため。`(justify-items: safe)` など不正な形は偽のまま）。
+
+### 未対応
+
+- flex の逆向き（`row-reverse` など）の `justify-content: safe center` などは、既存の逆向きの詰め方に従い、safe 固有の始端への寄せは行わない（収まる場合は修飾なしと同じ）。
