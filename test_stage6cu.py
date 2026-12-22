@@ -69,11 +69,9 @@ class WidthKeywordTests(unittest.TestCase):
         self.assertEqual(outer(wrap.format("auto", "", TEXT)), [0, 0, 320, 22])
 
     def test_other_contexts_treat_the_keyword_as_auto(self):
-        # flex アイテム・grid アイテム・表では、キーワードを auto と同じに扱う（3 つのキーワードとも）。
-        # 行方向 flex では、アイテム自身の幅と次のアイテムの位置が割れないこと。
+        # 表では、キーワードを auto と同じに扱う（3 つのキーワードとも）。
+        # 段6dc: flex アイテム・grid アイテムは内在幅に対応した（期待値の差し替え。test_stage6dc.py で固定）。
         contexts = {
-            "flex": '<div style="display:flex"><div style="{};border:1px solid">hello world</div><div style="border:1px solid">b</div></div><p>x</p>',
-            "grid": '<div style="display:grid;grid-template-columns:300px"><div style="{};border:1px solid">hello world</div></div><p>x</p>',
             "table": '<table style="{};border:1px solid"><tr><td style="border:1px solid">hello world</td></tr></table><p>x</p>',
         }
         for name, html in contexts.items():
@@ -81,8 +79,17 @@ class WidthKeywordTests(unittest.TestCase):
             for kw in ("min-content", "max-content", "fit-content"):
                 with self.subTest(context=name, keyword=kw):
                     self.assertEqual(outer(html.format("width:" + kw)), outer(auto))
-        flex = contexts["flex"]
-        self.assertEqual(coords(flex.format("width:min-content")), coords(flex.format("width:auto")))
+
+    def test_flex_and_grid_items_follow_the_keyword(self):
+        # 段6dc: 行方向 flex では、アイテム自身の幅と次のアイテムの位置が割れない。
+        flex = '<div style="display:flex"><div style="{};border:1px solid">hello world</div><div style="border:1px solid">b</div></div><p>x</p>'
+        grid = '<div style="display:grid;grid-template-columns:300px"><div style="{};border:1px solid">hello world</div></div><p>x</p>'
+        self.assertEqual(outer(flex.format("width:min-content")), [0, 0, 98, 42])
+        self.assertEqual(coords(flex.format("width:min-content")), [(1, 1), (1, 21), (99, 1), (0, 42)])
+        self.assertEqual(outer(flex.format("width:max-content")), outer(flex.format("width:auto")))
+        self.assertEqual(outer(grid.format("width:min-content")), [0, 0, 98, 42])
+        self.assertEqual(outer(grid.format("width:max-content")), [0, 0, 178, 22])
+        self.assertEqual(outer(grid.format("width:fit-content")), [0, 0, 178, 22])
 
     def test_table_cells_and_parts_treat_the_keyword_as_auto(self):
         cell = '<table><tr><td style="{};border:1px solid">hello world</td></tr></table><p>x</p>'

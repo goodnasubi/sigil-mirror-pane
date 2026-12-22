@@ -71,8 +71,7 @@ class IntrinsicTests(unittest.TestCase):
                 self.assertFalse(supports_matches(f"({key}:fit-content({arg}))"))
 
     def test_excluded_boxes(self):
-        for html in ('<div style="display:flex">' + block("display:inline-block;{}") + '</div>',
-                     '<div style="display:grid">' + block("display:inline-block;{}") + '</div>',
-                     '<table style="{}"><tr><td style="border:2px solid">hello world foo</td></tr></table>'):
+        # 段6dc: flex・grid アイテムの内在幅は対応した（test_stage6dc.py）。表は従来どおり auto と同じ。
+        for html in ('<table style="{}"><tr><td style="border:2px solid">hello world foo</td></tr></table>',):
             for css in ("width:min-content", "max-width:fit-content(40cqw)"):
                 self.assertEqual(outer(html.format(css)), outer(html.format("")))
