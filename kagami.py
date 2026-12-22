@@ -2356,6 +2356,27 @@ def overflow_content_lead(mode, free):
     return 0
 
 
+def cross_align_offset(align, delta):
+    # 段6do: 交差軸の align-items / align-self のずらし量。delta は配置領域（行・セル・列）の
+    # 大きさからアイテム外寸を引いた余り。修飾なし・unsafe は、はみ出す（delta < 0）ときも
+    # center は両側・end は終端側へ出し、safe-center / safe-end は始端へ寄せる。
+    # safe-start / safe-center-flip は wrap-reverse で交差軸の始端が反対側にある場合
+    # （収まるときは start / center、はみ出すときは始端＝終端側へ寄せる）。
+    if align == "center":
+        return delta // 2
+    if align == "end":
+        return delta
+    if align == "safe-center":
+        return max(0, delta // 2)
+    if align == "safe-end":
+        return max(0, delta)
+    if align == "safe-start":
+        return min(0, delta)
+    if align == "safe-center-flip":
+        return delta // 2 if delta >= 0 else delta
+    return 0
+
+
 def overflow_alignment(value, table, safe_grid=False, safe_flex=False):
     # 段6dj: <overflow-position> <揃え位置>（safe / unsafe 修飾付き）。table は修飾なしの揃え値の表。
     # 修飾なし・unsafe は同じ位置。safe は、収まる場合は修飾なしと同じで、はみ出す場合だけ始端へ寄せる。
@@ -3053,11 +3074,12 @@ def parse_value(name, value):
         result[name] = ALIGN_CONTENT[content_alignment(value)]
         if value.split() in (["safe", "center"], ["safe", "end"], ["safe", "flex-end"]):
             result[name] = "safe-" + result[name]   # 段6dl: grid が使う。段6dm: flex の折り返し行・列の分布も使う
-    elif name == "align-items" and (value in FLEX_ALIGN or overflow_alignment(value, FLEX_ALIGN)):
-        result[name] = FLEX_ALIGN[value] if value in FLEX_ALIGN else overflow_alignment(value, FLEX_ALIGN)
-    elif name == "align-self" and (value == "auto" or value in FLEX_ALIGN or overflow_alignment(value, FLEX_ALIGN)):
+    elif name == "align-items" and (value in FLEX_ALIGN or overflow_alignment(value, FLEX_ALIGN, True)):
+        # 段6do: safe center / safe flex-end は配置時にはみ出しを見て決める（safe-center / safe-end で保持）。
+        result[name] = FLEX_ALIGN[value] if value in FLEX_ALIGN else overflow_alignment(value, FLEX_ALIGN, True)
+    elif name == "align-self" and (value == "auto" or value in FLEX_ALIGN or overflow_alignment(value, FLEX_ALIGN, True)):
         result[name] = (None if value == "auto" else FLEX_ALIGN[value] if value in FLEX_ALIGN
-                        else overflow_alignment(value, FLEX_ALIGN))
+                        else overflow_alignment(value, FLEX_ALIGN, True))
     elif name == "grid-auto-flow":
         if (flow := grid_auto_flow(value)) is not None:
             result[name] = flow
@@ -7259,7 +7281,9 @@ class Document(PageParser):
         flip = spec.wrap == "wrap-reverse"
 
         def cross(align):
-            return {"start": "end", "end": "start"}.get(align, align) if flip else align
+            # 段6do: wrap-reverse では safe-end の始端寄せ先も反対側になる（safe-start）。
+            return {"start": "end", "end": "start", "safe-end": "safe-start",
+                    "safe-center": "safe-center-flip"}.get(align, align) if flip else align
 
         def autos(item):
             # アイテムの margin:auto の有無（上・右・下・左）。
@@ -7416,7 +7440,7 @@ class Document(PageParser):
                         # 段6cq: 列の中の横方向の margin:auto は列の余りを吸収する（stretch より優先）。
                         ix = left + ((col_w - iw) // 2 if a[1] and a[3] else col_w - iw if a[3] else 0)
                     else:
-                        ix = left + {"start": 0, "center": (col_w - iw) // 2, "end": col_w - iw, "stretch": 0}[align]
+                        ix = left + cross_align_offset(align, col_w - iw)
                     first, bottom, h = column_height(item, ix, iw, iy)
                     placed_column.append([first, len(out), h, bottom - iy, ix, iw, iy])
                     iy = bottom + row_gap
@@ -7467,8 +7491,7 @@ class Document(PageParser):
                         iw, ix = cross_clamp(item, width), x
                     else:
                         iw = min(width, overrides.get(id(item), content_size(item, False) + item["sides"]))
-                        ix = x + {"start": 0, "center": (width - iw) // 2, "end": width - iw,
-                                  "stretch": 0}[align]
+                        ix = x + cross_align_offset(align, width - iw)
                     first, bottom = put(item, ix, iw, iy)
                     h = bottom - iy
                     basis = item["info"].basis
@@ -7590,10 +7613,12 @@ class Document(PageParser):
                         # 交差軸（縦）の margin:auto は余りを吸収する（align-items・stretch より優先）。
                         if delta > 0:
                             dy = delta // 2 if a[0] and a[2] else delta if a[0] else 0
-                    elif delta > 0 and align == "center":
-                        dy = delta // 2
-                    elif delta > 0 and align == "end":
-                        dy = delta
+                    elif align in ("center", "end", "safe-center", "safe-end", "safe-start", "safe-center-flip"):
+                        # 段6do: 折り返さない1行では行の高さがアイテムに合わせて伸びるため、
+                        # はみ出しは確定したコンテナ高さとの差で見る（後続の流れの高さは変えない）。
+                        align_delta = (definite_h - h if not multi and definite_h is not None
+                                       and len(records) == 1 else delta)
+                        dy = cross_align_offset(align, align_delta)
                     elif (delta > 0 and align == "stretch" and item["frame"] is not None
                           and item["frame"].heights[0] is None):
                         self.stretch_paint(out, first, stop, item["frame"], ix, size, top, h, delta, scale, unit)
@@ -8299,10 +8324,9 @@ class Document(PageParser):
             shift = final[r0] - tops[r0]
             if delta > 0 and align == "stretch" and item["frame"] is not None and item["frame"].heights[0] is None:
                 self.stretch_paint(out, first, stop, item["frame"], ix, iw, top, h, delta, scale, unit)
-            elif delta > 0 and align == "center":
-                shift += delta // 2
-            elif delta > 0 and align == "end":
-                shift += delta
+            elif align in ("center", "end", "safe-center", "safe-end"):
+                # 段6do: セル高さを超えるアイテムも宣言どおり（safe は始端寄せ）。
+                shift += cross_align_offset(align, delta)
             if shift:
                 self.move_rows(out, first, 0, shift, stop)
         y = max(start_y, last_bottom)

@@ -150,9 +150,10 @@ class SupportsAndScopeTests(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertEqual(grid(value), expect)
 
-    def test_cross_axis_unchanged(self):
+    def test_cross_axis_follows_stage_6do(self):
+        # 段6do: 交差軸のはみ出しも宣言どおり（center は両側へはみ出す）。
         html = flex("align-items:center", "width:100px;height:400px", 300)
-        self.assertEqual(outer(html)[1], 0)
+        self.assertEqual(outer(html)[1], -52)
 
 
 if __name__ == "__main__":

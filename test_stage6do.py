@@ -1,0 +1,144 @@
+"""段6do　flex/grid align-items・align-self の交差軸はみ出し配置（unsafe は終端・中央へ、safe は始端へ）。"""
+
+import unittest
+
+from kagami import supports_matches
+from test_stage6ck import outer, spots
+from test_stage6dj import LONG, lines
+
+OVER = "height:100px;width:50px"
+
+
+def flex(container, css=OVER):
+    return f'<div style="display:flex;width:300px;height:50px;{container}"><div style="border:2px solid;{css}">x</div></div><p>z</p>'
+
+
+def grid(container, css=OVER):
+    return (f'<div style="display:grid;width:300px;height:50px;grid-template-rows:50px;{container}">'
+            f'<div style="border:2px solid;{css}">x</div></div><p>z</p>')
+
+
+def top(html):
+    return outer(html)[1]
+
+
+class FlexOverflowTests(unittest.TestCase):
+    def test_align_items_overflow(self):
+        # 外寸104px・コンテナ高さ50px。修飾なし・unsafe は終端/中央へはみ出し、safe は始端へ寄る。
+        for value, expect in (("flex-start", 0), ("start", 0), ("safe flex-end", 0), ("safe center", 0),
+                              ("flex-end", -54), ("end", -54), ("self-end", -54), ("unsafe flex-end", -54),
+                              ("center", -27), ("unsafe center", -27), ("stretch", 0), ("baseline", 0)):
+            with self.subTest(value=value):
+                self.assertEqual(top(flex(f"align-items:{value}")), expect)
+
+    def test_align_self_overflow(self):
+        for value, expect in (("flex-end", -54), ("center", -27), ("safe flex-end", 0), ("safe center", 0)):
+            with self.subTest(value=value):
+                self.assertEqual(top(flex("", f"{OVER};align-self:{value}")), expect)
+
+    def test_fits_unchanged(self):
+        for value, expect in (("flex-start", 0), ("flex-end", 26), ("safe flex-end", 26), ("unsafe flex-end", 26),
+                              ("center", 13), ("safe center", 13)):
+            with self.subTest(value=value):
+                self.assertEqual(top(flex(f"align-items:{value}", "height:20px;width:50px")), expect)
+
+    def test_exact_fit_does_not_move(self):
+        for value in ("flex-end", "center", "safe flex-end", "safe center"):
+            with self.subTest(value=value):
+                self.assertEqual(top(flex(f"align-items:{value}", "height:46px;width:50px")), 0)
+
+
+class GridOverflowTests(unittest.TestCase):
+    def test_align_items_overflow(self):
+        for value, expect in (("start", 0), ("safe end", 0), ("safe center", 0),
+                              ("end", -54), ("flex-end", -54), ("unsafe end", -54),
+                              ("center", -27), ("unsafe center", -27)):
+            with self.subTest(value=value):
+                self.assertEqual(top(grid(f"align-items:{value}")), expect)
+
+    def test_align_self_overflow(self):
+        for value, expect in (("end", -54), ("center", -27), ("safe end", 0), ("safe center", 0)):
+            with self.subTest(value=value):
+                self.assertEqual(top(grid("", f"{OVER};align-self:{value}")), expect)
+
+    def test_fits_unchanged(self):
+        for value, expect in (("start", 0), ("end", 26), ("safe end", 26), ("center", 13), ("safe center", 13)):
+            with self.subTest(value=value):
+                self.assertEqual(top(grid(f"align-items:{value}", "height:20px;width:50px")), expect)
+
+
+class MultiItemTests(unittest.TestCase):
+    def test_mixed_heights_move_by_their_own_size(self):
+        items = ('<div style="border:2px solid;height:100px;width:50px">A</div>'
+                 '<div style="border:2px solid;height:20px;width:50px">B</div>')
+        for value, expect in (("flex-end", [-54, 26]), ("center", [-27, 13]), ("safe flex-end", [0, 26])):
+            with self.subTest(value=value):
+                html = f'<div style="display:flex;width:300px;height:50px;align-items:{value}">{items}</div><p>z</p>'
+                borders = {}
+                from test_stage6ck import rows
+                for row in rows(html):
+                    if row["text"] in ("A", "B"):
+                        borders[row["text"]] = row["borders"][0][1]
+                self.assertEqual([borders["A"], borders["B"]], expect)
+
+
+class EquivalenceTests(unittest.TestCase):
+    def test_px_equivalence(self):
+        for css in ("height:100px;width:50px", "min-height:100px;width:50px",
+                    "height:6.25em;max-height:100px;width:50px"):
+            for value, expect in (("flex-end", -54), ("center", -27), ("safe flex-end", 0)):
+                with self.subTest(css=css, value=value):
+                    self.assertEqual(top(flex(f"align-items:{value}", css)), expect)
+
+    def test_text_wrapping_and_width_do_not_depend_on_position(self):
+        def view(value):
+            html = flex(f"align-items:{value}", "height:100px;width:120px").replace(
+                ">x</div></div>", f">{LONG}</div></div>", 1)
+            return lines(html), outer(html)[2]
+        base = view("flex-start")
+        for value in ("flex-end", "center", "safe flex-end"):
+            with self.subTest(value=value):
+                self.assertEqual(view(value)[1], base[1])
+                self.assertEqual(len(view(value)[0]), len(base[0]))
+
+
+class SupportsTests(unittest.TestCase):
+    def test_supports(self):
+        self.assertTrue(supports_matches("(align-items: safe flex-end)"))
+        self.assertTrue(supports_matches("(align-self: safe center)"))
+        self.assertFalse(supports_matches("(align-items: safe bogus)"))
+
+    def test_invalid_declaration_ignored(self):
+        self.assertEqual(top(flex("align-items:safe flex-end;align-items:safe bogus")), 0)
+        self.assertEqual(top(flex("align-items:flex-end;align-items:safe bogus")), -54)
+
+
+class OutOfScopeTests(unittest.TestCase):
+    def test_wrapping_flex_line_unchanged(self):
+        # 折り返す flex は行の高さが最大アイテム高になるため、行内でははみ出さず現行どおり。
+        for value in ("flex-end", "center", "safe flex-end", "safe center"):
+            with self.subTest(value=value):
+                html = (f'<div style="display:flex;flex-wrap:wrap;width:300px;height:50px;align-items:{value}">'
+                        f'<div style="border:2px solid;{OVER}">x</div></div><p>z</p>')
+                self.assertEqual(top(html), 0)
+
+    def test_column_direction_cross_axis_unchanged(self):
+        # 列方向の交差軸（横）はアイテム幅がコンテナ幅で抑えられる現行のまま。
+        for value, expect in (("flex-start", 0), ("flex-end", 246), ("center", 123), ("safe flex-end", 246)):
+            with self.subTest(value=value):
+                html = (f'<div style="display:flex;flex-direction:column;width:300px;height:100px;'
+                        f'align-items:{value}"><div style="border:2px solid;height:20px;width:50px">x</div>'
+                        '</div><p>z</p>')
+                self.assertEqual(outer(html)[0], expect)
+
+    def test_grid_track_and_table_unchanged(self):
+        html = ('<div style="display:grid;width:300px;grid-template-columns:1fr 2fr">'
+                '<div style="border:2px solid">A</div><div style="border:2px solid">B</div></div><p>z</p>')
+        self.assertEqual([x for text, x, _ in spots(html) if text in ("A", "B")], [2, 102])
+        html = ('<table><tr><td style="border:2px solid">AAAAAAAA</td>'
+                '<td style="border:2px solid">B</td></tr></table><p>z</p>')
+        self.assertEqual([x for text, x, _ in spots(html) if text == "B"], [162])
+
+
+if __name__ == "__main__":
+    unittest.main()
