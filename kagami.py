@@ -8633,14 +8633,9 @@ class Document(PageParser):
         box = Box(frame.edges, width, unit, scale)
         t, r, b, l = box.margin
         bottom = top + height - b
-        for row in out[first:stop]:
-            if "fills" in row:
-                row["fills"] = [(fl, ft, fr, fb + delta if fb == bottom and fl == x + l and fr == x + width - r
-                                 else fb, c) for fl, ft, fr, fb, c in row["fills"]]
-            if "borders" in row:
-                row["borders"] = [(fl, ft, fr, fb + delta if fb == bottom and fl == x + l and fr == x + width - r
-                                   else fb, lines) for fl, ft, fr, fb, lines in row["borders"]]
         if frame.clip:
+            # 追補8（再レビュー）: 切り直し（子の装飾の復元）を先に行い、そのあとで枠自身と同じ範囲の装飾を伸ばす
+            # （伸ばした後の装飾を、復元した写しと二重に数えない）。
             # 段6do 追補8: overflow:hidden のアイテムは、伸びた後の使用高さで文字・装飾を切り直す。
             clip_bottom = bottom + delta - box.border[2]
             if frame.heights[2] is not None:
@@ -8648,6 +8643,13 @@ class Document(PageParser):
                 limit = round(max(frame.heights[2], frame.heights[1] or 0) * scale)
                 clip_bottom = min(clip_bottom, top + box.inset[0] + limit + box.inset[2] - box.margin[2] - box.border[2])
             reclip_rows(out, first, stop, clip_token(frame), clip_bottom, top + box.margin[0] + box.border[0])
+        for row in out[first:stop]:
+            if "fills" in row:
+                row["fills"] = [(fl, ft, fr, fb + delta if fb == bottom and fl == x + l and fr == x + width - r
+                                 else fb, c) for fl, ft, fr, fb, c in row["fills"]]
+            if "borders" in row:
+                row["borders"] = [(fl, ft, fr, fb + delta if fb == bottom and fl == x + l and fr == x + width - r
+                                   else fb, lines) for fl, ft, fr, fb, lines in row["borders"]]
 
     def offset_rows(self, out, first, offset, containing):
         # 段6bc: position:relative は描画位置だけをずらす。y（コピー・検索・一覧の行頭）と

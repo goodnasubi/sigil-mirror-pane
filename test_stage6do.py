@@ -530,5 +530,36 @@ class ReclipKeepsMaxHeightTests(unittest.TestCase):
                 self.assertTrue(next(r for r in rows(html) if r["text"] == "HIDE").get("clipped"))
 
 
+class ReclipNoDoubleDecorationTests(unittest.TestCase):
+    # 追補8（再レビュー）: stretch で伸びた子の装飾を、復元した写しと二重に出さない。
+    CHILD = '<div style="height:20px;border:2px solid red;background-color:#ff0000">c</div>'
+
+    def cases(self):
+        item = f'<div style="width:100px;min-height:0;overflow:hidden">{self.CHILD}</div>'
+        return {
+            "flex": f'<div style="display:flex;height:100px">{item}</div>',
+            "grid": f'<div style="display:grid;grid-template-columns:300px;grid-template-rows:100px">{item}</div>',
+            "column-grow": ('<div style="display:flex;flex-direction:column;height:100px">'
+                            f'{item.replace("width:100px", "flex-grow:1;width:100px")}</div>'),
+        }
+
+    def test_the_child_border_and_fill_appear_once(self):
+        for name, html in self.cases().items():
+            with self.subTest(name=name):
+                row = next(r for r in rows(html) if r["text"] == "c")
+                self.assertEqual(len(row["borders"]), 1)
+                self.assertEqual(len(row["fills"]), 1)
+
+    def test_same_as_the_unclipped_item(self):
+        # overflow:hidden を外した場合と、子の装飾の数・座標が一致する。
+        for name, html in self.cases().items():
+            with self.subTest(name=name):
+                plain = html.replace("overflow:hidden", "overflow:visible")
+                row = next(r for r in rows(html) if r["text"] == "c")
+                base = next(r for r in rows(plain) if r["text"] == "c")
+                self.assertEqual(row["borders"], base["borders"])
+                self.assertEqual(row["fills"], base["fills"])
+
+
 if __name__ == "__main__":
     unittest.main()
