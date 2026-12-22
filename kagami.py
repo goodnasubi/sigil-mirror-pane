@@ -3047,8 +3047,8 @@ def parse_value(name, value):
     elif name == "justify-content" and (value in FLEX_JUSTIFY or overflow_alignment(value, FLEX_JUSTIFY, safe_flex=True)):
         # 段6dk: flex の safe center / safe flex-end（safe-center / safe-end）は配置時にはみ出しを見て決める。grid は読み替える。
         result[name] = FLEX_JUSTIFY[value] if value in FLEX_JUSTIFY else overflow_alignment(value, FLEX_JUSTIFY, safe_flex=True)
-        if value.split() == ["safe", "right"]:
-            result[name] = "safe-right"   # 段6dl: grid だけが safe 固有の始端寄せに使う（flex は FlexBox 生成時に right へ戻す）
+        if value.split() in (["safe", "left"], ["safe", "right"]):
+            result[name] = "safe-" + value.split()[1]   # 段6dl: grid の safe-right。段6dn: flex も物理方向の safe を配置時に解く
     elif name == "align-content" and content_alignment(value) in ALIGN_CONTENT:
         result[name] = ALIGN_CONTENT[content_alignment(value)]
         if value.split() in (["safe", "center"], ["safe", "end"], ["safe", "flex-end"]):
@@ -5024,7 +5024,7 @@ class Stylesheet:
                                    and not floating)
                     flex = FlexBox(props.get("flex-direction", "row"), props.get("flex-wrap", "nowrap"),
                                    flex_length("row-gap"), flex_length("column-gap"),
-                                   props.get("justify-content", "start").replace("safe-right", "right"),
+                                   props.get("justify-content", "start"),
                                    props.get("align-items", "stretch"),
                                    props.get("align-content", "normal"), inline_flex)
                 if visible and ((tag in BLOCKS and disp_val in ("grid", "block grid")) or is_inline_grid):
@@ -7239,14 +7239,16 @@ class Document(PageParser):
         justify = spec.justify
         if justify in ("normal", "stretch"):
             justify = "start"
-        if justify in ("left", "right"):
+        if justify in ("left", "right", "safe-left", "safe-right"):
             # left / right は物理方向。主軸の始端・終端へ読み替える（列方向では始端）。
+            # 段6dn: safe 付きは、主軸終端を指す場合だけ safe-end（はみ出すと始端へ寄る）。
+            # 主軸始端を指す場合は収まってもはみ出しても始端で、start と同じ。
             if column:
                 justify = "start"
             elif reverse:
-                justify = "end" if justify == "left" else "start"
+                justify = {"left": "end", "right": "start", "safe-left": "safe-end", "safe-right": "start"}[justify]
             else:
-                justify = "start" if justify == "left" else "end"
+                justify = {"left": "start", "right": "end", "safe-left": "start", "safe-right": "safe-end"}[justify]
         if column and reverse:
             justify = {"start": "end", "end": "start"}.get(justify, justify)
         flipped = column and reverse

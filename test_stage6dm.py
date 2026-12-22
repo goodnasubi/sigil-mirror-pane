@@ -110,14 +110,15 @@ class OverflowTests(unittest.TestCase):
 
 
 class OutOfScopeTests(unittest.TestCase):
-    def test_flex_justify_safe_left_unchanged(self):
-        # 範囲外: flex の justify-content: safe left / safe right は本段でも変えない（段6dk と同じ left / right 扱い）。
+    def test_flex_justify_safe_left_right_follows_stage_6dn(self):
+        # 段6dnで対応: flex の justify-content: safe right ははみ出すと始端へ寄る（safe left は left と同じ）。
         def x(value):
             html = ('<div style="display:flex;width:300px;justify-content:%s"><div style="border:2px solid;'
                     'min-width:400px;flex-shrink:0">x</div></div><p>z</p>' % value)
             return [a for t, a, _ in spots(html) if t == "x"][0]
         self.assertEqual(x("safe left"), x("left"))
-        self.assertEqual(x("safe right"), x("right"))
+        self.assertEqual(x("safe right"), 2)
+        self.assertNotEqual(x("safe right"), x("right"))
 
     def test_nowrap_align_content_ignored(self):
         html = ('<div style="display:flex;width:300px;height:100px;align-content:flex-end">'
