@@ -64,6 +64,16 @@ class StretchBoundsTests(unittest.TestCase):
             with self.subTest(ctx=ctx, rule="intrinsic min over plain max"):
                 self.assertEqual(outer(item(ctx, "min-width:max-content;max-width:50px"))[2], 244)
 
+    def test_negative_calc_upper_bound_acts_like_zero(self):
+        # 解決後に負になる calc の max-width は max-width:0 と同じ（枠線の外寸が残り、0 にはならない）。
+        for ctx in STRETCH:
+            for bound in ("calc(10px - 50%)", "calc(1px - 5px)", "0"):
+                with self.subTest(ctx=ctx, bound=bound):
+                    self.assertEqual(outer(item(ctx, "max-width:" + bound)), outer(item(ctx, "max-width:0")))
+                    self.assertEqual(outer(item(ctx, "max-width:" + bound))[2], 4)
+            with self.subTest(ctx=ctx, rule="min-width wins"):
+                self.assertEqual(outer(item(ctx, "max-width:calc(10px - 50%);min-width:50px"))[2], 54)
+
     def test_align_self_stretch(self):
         for ctx in (COLUMN + ";align-items:flex-start", "display:grid;justify-items:start"):
             with self.subTest(ctx=ctx):

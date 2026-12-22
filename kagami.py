@@ -7260,7 +7260,8 @@ class Document(PageParser):
             if item["frame"] is None:
                 return size
             low, high = limits(item)
-            return max(min(size, high + item["sides"]), low + item["sides"] if low > 0 else 0)
+            # 解決後に負になる calc の max-width は 0 として扱う（max-width:0 と同じく、枠線・padding の外寸が残る）。
+            return max(min(size, max(0, high) + item["sides"]), low + item["sides"] if low > 0 else 0)
 
         def content_size(item, main=True):
             frame, info = item["frame"], item["info"]
@@ -8088,7 +8089,7 @@ class Document(PageParser):
                     if frame.widths[1] is not None:
                         low = max(0, pixels(frame.widths[1], cell_w, scale)) + item["sides"]
                     if frame.widths[2] is not None:
-                        high = pixels(frame.widths[2], cell_w, scale) + item["sides"]
+                        high = max(0, pixels(frame.widths[2], cell_w, scale)) + item["sides"]
                 align = item["info"].justify or spec.justify
                 if align == "stretch" and (frame is None or frame.widths[0] is None):
                     iw, ix = cell_w, lefts[col]
