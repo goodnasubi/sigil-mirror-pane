@@ -3767,3 +3767,20 @@ grid の `justify-content` / `align-content`（段6dl）、flex の `justify-con
 
 - grid のトラック寸法（auto・fr）の算出、表・セル・表の部品の内在幅は対象外のまま。
 - 折り返す列方向 flex の列ごとの `justify-content`、左端より左の描画・スクロール範囲は扱わない。
+
+## 段6dp　aspect-ratio・内在寸法残り補完24（grid 列の内在寸法トラックとアイテムの指定幅）
+
+### 対応範囲
+
+- grid の列トラック `auto` / `min-content` / `max-content` / `fit-content(<長さ>)`（`minmax()` の内在寸法側・`fr` の下限を含む）が、アイテムの `width`・`min-width`・`max-width`（通常の長さ・em など）を数えるようにした。従来は文字の内在幅だけで決まり、指定幅のアイテムが隣の列へはみ出して重なっていた（幅 300px の `auto 1fr` に `width:50px`・枠線 2px のアイテムを置くと、隣のアイテムが左 20 から始まっていた）。
+- アイテムが列へ寄与する外寸は、`width` があれば内容の幅の代わりに `width` ＋枠線・padding、`max-width` があればそれで抑え、`min-width` が `max-width` に勝つ（CSS と同じ）。最小例では auto 列が 54px（`min-width:80px` では 84px）になり、隣のアイテムは左 54（84）から始まる。`min-content` / `max-content` / `fit-content(100px)` 列も同様で、fit-content は上限と最小寸法のうち大きい方になる既存規則どおり。
+- 同じ列に複数のアイテムがあるときは最大の外寸で決まる。`justify-content: start` では固定列が auto 列の直後に置かれる（既定の `normal` で auto 列が余りを吸収する現行の分布は変えない）。同じ外寸を `width`・`min-width`・`em` 等で与えても列幅・文字行の折り返しが一致する。
+
+### 現行維持
+
+`fr` 列（`minmax(<長さ>, <fr>)` を含む）の下限はアイテムの指定幅を数えず、従来どおり内容の最小幅だけで決める。文字だけ・padding だけのアイテムの列幅（半角 10 文字で 164px、padding:20px で 60px）、行方向の auto トラック、fr の配分、gap、`minmax()` の基本形、`@supports` の受理範囲は変えない。`%` の寸法と内在寸法キーワード（`max-content` など）の `width` は、トラック寸法の算出時に基準がないため従来どおり数えない。aspect-ratio・上下限の基準、段6dj〜6do のはみ出し配置、表・セルの挙動は変えない。上限（MAX_*）と信頼境界は変更しない。既存試験の期待値の差し替え: 段6dd〜6dl の「grid のトラック寸法は対象外」を固定していた試験で、`auto auto` 列の `width:96px` の列が 266 → 184 になる箇所（段6dd・6de・6df・6dg・6di・6dj・6dl の `second_column`、段6dd の `width:240px` は 266 → 256）と、段6dh `test_grid` の `auto auto` 列の `min-width:400px`（B が 150 → 400）を差し替えた。段6de・6df の grid 補助関数は、暗黙の auto 列が指定幅に合わせて広がるため、セル（300px）からのはみ出しを調べる試験では列幅を `300px` に固定した（試験の意図は変えていない）。
+
+### 未対応
+
+- `%` の `width` や内在寸法キーワードの `width` を列トラックへ反映すること（基準が配置後に決まるため）。
+- 表・セル・表の部品の内在幅、折り返す列方向 flex、左端より左の描画は対象外のまま。

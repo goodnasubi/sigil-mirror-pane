@@ -123,7 +123,9 @@ class ScopeTests(unittest.TestCase):
                     f'<div style="border:2px solid;{css}">A1 hello world foo</div><div style="border:2px solid">B1</div></div><p>x</p>')
             return next(x for text, x, _ in spots(html) if text == "B1")
 
-        self.assertEqual(second_column("width:min-content"), second_column("width:96px"))
+        # 段6dp: 内在寸法キーワードの width は列トラックへ数えない（従来どおり）。px の width は数える（期待値の差し替え。266 → 184）。
+        self.assertEqual(second_column("width:min-content"), second_column(""))
+        self.assertEqual(second_column("width:96px"), 184)
         table = '<table style="{}"><tr><td style="border:2px solid">hello world foo</td></tr></table>'
         for css in ("width:min-content", "min-width:max-content"):
             with self.subTest(css=css):

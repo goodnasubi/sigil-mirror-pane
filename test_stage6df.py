@@ -16,7 +16,8 @@ def boxed(css, text="x", cont=""):
 
 
 def grid(css, align="start", text="x", columns=""):
-    return boxed(css, text, f"display:grid;justify-items:{align};width:300px;{columns}")
+    # 段6dp: 暗黙の auto 列は指定幅・min-width に合わせて広がるため、セル（300px）からのはみ出しを調べる試験では列幅を固定する。
+    return boxed(css, text, f"display:grid;justify-items:{align};width:300px;{columns or 'grid-template-columns:300px'}")
 
 
 class GridOverflowTests(unittest.TestCase):
@@ -138,7 +139,9 @@ class UnchangedPathTests(unittest.TestCase):
                     f'<div style="border:2px solid;{css}">A1 {TEXT}</div><div style="border:2px solid">B1</div></div><p>x</p>')
             return next(x for text, x, _ in spots(html) if text == "B1")
 
-        self.assertEqual(second_column("width:min-content"), second_column("width:96px"))
+        # 段6dp: 内在寸法キーワードの width は列トラックへ数えない（従来どおり）。px の width は数える（期待値の差し替え。266 → 184）。
+        self.assertEqual(second_column("width:min-content"), second_column(""))
+        self.assertEqual(second_column("width:96px"), 184)
         table = '<table style="{}"><tr><td style="border:2px solid">hello world foo</td></tr></table>'
         for css in ("width:min-content", "min-width:max-content"):
             with self.subTest(css=css):

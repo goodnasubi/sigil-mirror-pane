@@ -8148,11 +8148,33 @@ class Document(PageParser):
         collapsed_cols = col_fit_indices - used_cols
         active_cols = [i for i in range(count) if i not in collapsed_cols]
 
-        def natural(item):
-            return self.natural_width(item["blocks"], 0, 0, item["neutral"]) + item["sides"]
+        def specified(item, size):
+            # 段6dp: 列トラックへ寄与する外寸は、アイテムの width・min-width・max-width（通常の長さ。% と内在寸法
+            # キーワードはトラック寸法の算出時には基準がないので数えない）で決める。width があれば内容の幅に代わり、
+            # min-width が max-width に勝つ。
+            frame = item["frame"]
+            if frame is None or frame.intrinsic:
+                return size
 
-        def floor(item):
-            return min(width, self.natural_width(item["blocks"], 0, 0, item["neutral"], True)) + item["sides"]
+            def length(spec):
+                return None if spec is None or percent_spec(spec) else max(0, pixels(spec, 0, scale))
+
+            sides = item["sides"]
+            if (fixed := length(frame.widths[0])) is not None:
+                size = fixed + sides
+            if (high := length(frame.widths[2])) is not None:
+                size = min(size, high + sides)
+            if (low := length(frame.widths[1])) is not None:
+                size = max(size, low + sides)
+            return size
+
+        def natural(item, count=True):
+            size = self.natural_width(item["blocks"], 0, 0, item["neutral"]) + item["sides"]
+            return specified(item, size) if count else size
+
+        def floor(item, count=True):
+            size = min(width, self.natural_width(item["blocks"], 0, 0, item["neutral"], True)) + item["sides"]
+            return specified(item, size) if count else size
 
         sizes = [0.0] * count
         mins = [0.0] * count
@@ -8173,7 +8195,8 @@ class Document(PageParser):
                 sizes[number_] = max([natural(item) for item in narrow] + [0])
                 auto_grow[number_] = True
             elif track[0] == "fr":
-                mins[number_] = max([floor(item) for item in narrow] + [0])
+                # 段6dp: fr 列の下限は従来どおり内容の最小幅だけ（アイテムの指定幅は数えない。本段の対象は内在寸法の列）。
+                mins[number_] = max([floor(item, False) for item in narrow] + [0])
                 fr[number_] = track[1]
                 sizes[number_] = mins[number_] if track[1] == 0 else 0.0
             elif track[0] == "min-content":
@@ -8202,8 +8225,9 @@ class Document(PageParser):
             elif track[0] == "minmax":
                 lo, hi = track[1], track[2]
                 lo_in = lo[0] in ("auto", "min-content", "max-content")
-                c_min = max([floor(item) for item in narrow] + [0]) if (lo_in or hi[0] == "min-content") else 0
-                c_nat = max([natural(item) for item in narrow] + [0]) if (
+                counted = hi[0] != "fr"   # 段6dp: fr に伸びる列は従来どおり指定幅を数えない
+                c_min = max([floor(item, counted) for item in narrow] + [0]) if (lo_in or hi[0] == "min-content") else 0
+                c_nat = max([natural(item, counted) for item in narrow] + [0]) if (
                     lo[0] in ("auto", "max-content") or hi[0] in ("auto", "max-content")) else 0
                 lo_v = (round(lo[1] * scale) if lo[0] == "len" else
                         round(width * lo[1] / 100) if lo[0] == "pct" else
