@@ -9942,7 +9942,9 @@ class Document(PageParser):
                     spanning.append((column, span, need))
         room = available - (count - 1) * gap
         # 列の幅の指定を先に反映し、固定配置で幅が決まった表以外は、複数列にまたがるセルが収まるよう最後の列を広げる。
-        if not self.column_widths(table, rows, natural, room, size, scale):
+        # 段6dt: 表の幅が確定している自動配置では、セルの width の % を表の内寸から換算する（表の幅 auto は基準が循環するため従来どおり）。
+        basis = width if not table.fixed and own_table_width(table) else None
+        if not self.column_widths(table, rows, natural, room, size, scale, basis):
             for column, span, need in spanning:
                 have = sum(natural[column:column + span]) + (span - 1) * gap
                 natural[column + span - 1] += max(0, need - have)
@@ -9950,7 +9952,7 @@ class Document(PageParser):
                 # 段6ds: またがるセルの指定幅 width / min-width を、またがる列へ均等に配る（足りない分だけ）。
                 self.spread_span_widths(natural, [
                     (column, span, w) for cells in rows for cell, column, span in cells
-                    if span > 1 and (w := self.span_width_chars(cell, room, size, scale)) is not None], gap,
+                    if span > 1 and (w := self.span_width_chars(cell, room, size, scale, basis)) is not None], gap,
                     self.column_limits(table, rows, room, size, scale)[1])
             # 段6bx: またがるセルの拡張後も min-width / max-width を守る。
             self.apply_column_limits(table, rows, natural, room, size, scale)
@@ -10538,21 +10540,22 @@ class Document(PageParser):
             for column in range(len(natural)):
                 natural[column] += share + (column < extra)
 
-    def cell_width_chars(self, cell, room, size, scale):
+    def cell_width_chars(self, cell, room, size, scale, basis=None):
         # 段6dr: 自動配置で列へ寄与するセルの指定幅（字数）。% を含む指定は基準が循環するため数えず、
         # 内在寸法キーワードも数えない（どちらも従来どおり）。max-width で抑え、min-width が max-width に勝つ。
+        # 段6dt: 表の幅が確定している（basis = 表の内寸 px）ときは、width の % を表の幅から換算して数える。
         spec = cell.width
         if isinstance(spec, Relative):
-            if "%" in spec.source:
+            if "%" in spec.source and basis is None:
                 return None
-        elif not isinstance(spec, tuple) or spec[1]:
+        elif not isinstance(spec, tuple) or (spec[1] and basis is None):
             return None
 
-        def chars(value):
-            px = pixels(value, max(0, room) * size, scale, None)
+        def chars(value, base=None):
+            px = pixels(value, max(0, room) * size if base is None else base, scale, None)
             return None if not px else max(1, round(px / size))
 
-        width = chars(spec)
+        width = chars(spec, basis)
         if width is None:
             return None
         high = chars(cell.max_width) if cell.max_width is not None else None
@@ -10563,11 +10566,11 @@ class Document(PageParser):
             width = max(width, low)
         return width
 
-    def span_width_chars(self, cell, room, size, scale):
+    def span_width_chars(self, cell, room, size, scale, basis=None):
         # 段6ds: またがるセル（colspan）の指定幅（字数）。段6dr の cell_width_chars と同じ規則（% ・内在寸法キーワードは数えず、
         # max-width で抑え、min-width が max-width に勝つ）。width を数えられない（なし・0・%・キーワード）ときも、
         # 絶対値の min-width だけは数える（レビュー指摘 P2）。
-        if (w := self.cell_width_chars(cell, room, size, scale)) is not None:
+        if (w := self.cell_width_chars(cell, room, size, scale, basis)) is not None:
             return w
         low = cell.min_width
         if low is None or (isinstance(low, Relative) and "%" in low.source) or (isinstance(low, tuple) and low[1]):
@@ -10602,7 +10605,7 @@ class Document(PageParser):
                     break
                 deficit -= moved
 
-    def column_widths(self, table, rows, natural, room, size, scale):
+    def column_widths(self, table, rows, natural, room, size, scale, basis=None):
         # 段6bt: 列要素・セルの width と table-layout。幅は字数（1 字 = size px）へ丸める。
         def chars(spec):
             px = pixels(spec, max(0, room) * size, scale, None)
@@ -10650,7 +10653,7 @@ class Document(PageParser):
             # 内容が広ければ内容が勝ち、colspan セルの配分は従来どおり）。
             for cells in rows:
                 for cell, column, span in cells:
-                    if span == 1 and (w := self.cell_width_chars(cell, room, size, scale)) is not None:
+                    if span == 1 and (w := self.cell_width_chars(cell, room, size, scale, basis)) is not None:
                         natural[column] = max(natural[column], w)
             # 段6bx: 自動配置でも列・セルの min-width / max-width で寄せる（合計は均さない）。
             self.apply_column_limits(table, rows, natural, room, size, scale)
