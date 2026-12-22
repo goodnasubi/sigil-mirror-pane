@@ -83,12 +83,13 @@ class StretchBoundsTests(unittest.TestCase):
 
 class UnchangedPathTests(unittest.TestCase):
     def test_not_stretching_keeps_the_current_results(self):
-        # 行方向 flex と、stretch でない揃えの列 flex は従来どおり上下限が効く。grid の stretch でない揃えは従来どおり効かない。
+        # 行方向 flex と、stretch でない揃えの列 flex は従来どおり上下限が効く。
         for ctx in ("display:flex", COLUMN + ";align-items:flex-start"):
             with self.subTest(ctx=ctx):
                 self.assertEqual(outer(item(ctx, "max-width:100px")), [0, 0, 104, 64])
                 self.assertEqual(outer(item(ctx, "min-width:200px")), [0, 0, 244, 24])
-        self.assertEqual(outer(item("display:grid;justify-items:start", "max-width:100px")), [0, 0, 244, 24])
+        # 段6de: grid の stretch でない揃えでも通常の長さの上下限が効くようになった（期待値の差し替え。test_stage6de.py で固定）。
+        self.assertEqual(outer(item("display:grid;justify-items:start", "max-width:100px")), [0, 0, 104, 64])
         self.assertEqual(outer(item("display:grid;justify-items:start", "min-width:200px")), [0, 0, 244, 24])
 
     def test_cross_axis_auto_margins_use_the_content_width(self):

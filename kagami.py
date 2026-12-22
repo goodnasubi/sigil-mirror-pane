@@ -4905,7 +4905,8 @@ class Stylesheet:
                 # % や calc の min-width / max-width は配置で幅が決まるまで分からないため、閉じるときの経路へ回す。
                 fixed_limits = all(v is None or plain(v) for v in limits[1:])
                 # flex アイテムの flex-basis（auto 以外）があると主軸の大きさは width と別に決まるため、配置後の幅から求める経路へ回す。
-                if heights[0] is None and plain(wide) and fixed_limits and not (
+                # 段6de: 内在寸法の min-width / max-width は配置で幅が決まるまで分からないため、同じ経路へ回す。
+                if heights[0] is None and plain(wide) and fixed_limits and not (lo_kw or hi_kw) and not (
                         parent.flexc == "flex" and props.get("position") not in ("absolute", "fixed")
                         and props.get("flex-basis") is not None):
                     size = wide[0]
@@ -8084,8 +8085,8 @@ class Document(PageParser):
                 low, high = 0, float("inf")
                 # grid は margin:auto を解釈しない（従来から 0 と同じ）ので、stretch の上下限はそのまま数える。
                 if frame is not None:
-                    # 段6dd: 上下限（通常の長さを含む）は、stretch するときはセル幅を抑える／広げる。stretch でない揃えでは、
-                    # 従来どおり内在寸法を持つアイテムだけが上下限に従う。
+                    # 段6dd・6de: 上下限（通常の長さを含む）は、stretch するときはセル幅を抑える／広げ、stretch でない揃え
+                    # （start・center・end）では内容幅（または width）を抑える／広げる。揃えの位置は上下限を適用した後の幅で決める。
                     if frame.widths[1] is not None:
                         low = max(0, pixels(frame.widths[1], cell_w, scale)) + item["sides"]
                     if frame.widths[2] is not None:
@@ -8099,9 +8100,8 @@ class Document(PageParser):
                         size = pixels(frame.widths[0], cell_w - item["sides"], scale) + item["sides"]
                     else:
                         size = natural(item)
-                    if intrinsic:
-                        size = max(min(size, high), low)
-                    iw = max(1, min(cell_w, size))
+                    size = max(min(size, high), low)
+                    iw = max(1, min(cell_w, size), low)   # min-width がセル幅を超えるときは CSS と同じくはみ出す
                     ix = lefts[col] + {"start": 0, "center": (cell_w - iw) // 2, "end": cell_w - iw,
                                        "stretch": 0}[align]
                 if isinstance(getattr(frame, "flex", None), GridBox) and (
