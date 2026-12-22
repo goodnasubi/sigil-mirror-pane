@@ -3701,3 +3701,26 @@ flex の `justify-content` / `align-content`（flex の `safe right` は従来�
 
 - grid のトラック寸法（auto・fr）の算出、表・セル・表の部品の内在幅は対象外のまま（試験で固定）。
 - flex の `justify-content: safe left` / `safe right`（物理方向）の safe 固有の始端寄せ、折り返す列方向 flex の列ごとの `justify-content`、左端より左の描画・スクロール範囲は扱わない。
+
+## 段6dm　aspect-ratio・内在寸法残り補完21（flex align-content のはみ出し配置）
+
+### 対応範囲
+
+- 折り返す flex（行方向・`flex-wrap` 付き・高さ確定）の `align-content` が、行合計（`row-gap` を含む）がコンテナ高さを超えるとき、宣言どおりの位置になる。従来は全値で 1 行目上 2・2 行目上 86 だった。
+- 幅 300px・高さ 100px のコンテナに外寸 204×84px のアイテム 2 件（行合計 168px、68px はみ出し）の場合（文字位置）: `flex-start` / `start` / `safe center` / `safe flex-end`（`safe end`）/ `space-between` は上 2・86、`center` / `unsafe center` / `space-around` / `space-evenly` は上 -32・52（両側へはみ出す）、`flex-end` / `end` / `unsafe flex-end` は上 -66・18（終端側へ寄る）。行間隔は保たれる。`space-between` は始端詰め、`space-around` / `space-evenly` は中央揃え相当へ落ちる。
+- 列方向（`flex-direction:column;flex-wrap:wrap`、幅 100px・列合計 168px）でも同じ規則が横に効く（`center` が左 -32・52、`flex-end` が左 -66・18、`safe center` / `space-between` が左 2・86）。
+- 1 行だけがはみ出す場合（高さ 100px・高さ 160px のアイテム 1 件）も `center` は外寸の上端が -32、`flex-end` は -64、`safe center` は 0。
+- 収まる場合とちょうど収まる場合は変わらず、修飾なし・safe・unsafe は一致する。`gap` 込みでも行・列の間隔は保たれ、同じ行合計を margin で作った場合と位置が一致する。
+- `@supports` は段6dj の受理範囲のまま。不正な宣言はその宣言だけを無視する。
+
+### 現行維持
+
+grid の `justify-content` / `align-content`（段6dl）、flex の `justify-content`（段6dk）、アイテム自体の揃え（`align-items` / `align-self`）、`row-reverse` / `column-reverse` / `wrap-reverse` の始端の扱い、折り返さない flex の `align-content`（効かない）、aspect-ratio・内在寸法・上下限は変えない。上限（MAX_*）と信頼境界は変更しない。画像・動画・サブリソースの取得は始めない。
+
+**既存試験の期待値の差し替え**: なし。
+
+### 未対応
+
+- grid のトラック寸法（auto・fr）の算出、表・セル・表の部品の内在幅は対象外のまま。
+- flex の `justify-content: safe left` / `safe right`（物理方向）の safe 固有の始端寄せ（試験で修飾なしと同じであることを固定）。
+- 折り返す列方向 flex の列ごとの `justify-content`、左端より左の描画・スクロール範囲は扱わない。
