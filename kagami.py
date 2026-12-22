@@ -9612,6 +9612,13 @@ class Document(PageParser):
                 for column, span, need in spanning:
                     have = sum(natural[column:column + span]) + (span - 1) * gap
                     natural[column + span - 1] += max(0, need - have)
+                if not view.fixed:
+                    # 段6ds: 収縮幅でも、またがるセルの指定幅を、またがる列へ均等に配る（足りない分だけ）。
+                    self.spread_span_widths(natural, [
+                        (column, span, w) for cells in rows for cell, column, span in cells
+                        if span > 1 and (w := self.span_width_chars(
+                            cell, 0, 16 * (self.zoom // 100), self.zoom // 100)) is not None], gap,
+                        self.column_limits(view, rows, 0, 16 * (self.zoom // 100), self.zoom // 100)[1])
                 # 段6bx: 収縮幅でも列・セルの min-width / max-width を数える（% は基準がないため除く）。
                 if count:
                     self.apply_column_limits(view, rows, natural, 0, 16 * (self.zoom // 100), self.zoom // 100)
@@ -9939,6 +9946,12 @@ class Document(PageParser):
             for column, span, need in spanning:
                 have = sum(natural[column:column + span]) + (span - 1) * gap
                 natural[column + span - 1] += max(0, need - have)
+            if not table.fixed:
+                # 段6ds: またがるセルの指定幅 width / min-width を、またがる列へ均等に配る（足りない分だけ）。
+                self.spread_span_widths(natural, [
+                    (column, span, w) for cells in rows for cell, column, span in cells
+                    if span > 1 and (w := self.span_width_chars(cell, room, size, scale)) is not None], gap,
+                    self.column_limits(table, rows, room, size, scale)[1])
             # 段6bx: またがるセルの拡張後も min-width / max-width を守る。
             self.apply_column_limits(table, rows, natural, room, size, scale)
             if not table.fixed and own_table_width(table):
@@ -10549,6 +10562,45 @@ class Document(PageParser):
         if low is not None:
             width = max(width, low)
         return width
+
+    def span_width_chars(self, cell, room, size, scale):
+        # 段6ds: またがるセル（colspan）の指定幅（字数）。段6dr の cell_width_chars と同じ規則（% ・内在寸法キーワードは数えず、
+        # max-width で抑え、min-width が max-width に勝つ）。width を数えられない（なし・0・%・キーワード）ときも、
+        # 絶対値の min-width だけは数える（レビュー指摘 P2）。
+        if (w := self.cell_width_chars(cell, room, size, scale)) is not None:
+            return w
+        low = cell.min_width
+        if low is None or (isinstance(low, Relative) and "%" in low.source) or (isinstance(low, tuple) and low[1]):
+            return None
+        px = pixels(low, max(0, room) * size, scale, None)
+        return None if not px else max(1, round(px / size))
+
+    def spread_span_widths(self, natural, widths, gap, maxs=()):
+        # 段6ds: またがるセルの指定幅に足りない分を、またがる列へ均等に配る（余りは左の列から 1 字ずつ多く）。
+        # またがる列の合計（間隔を含む）がすでに指定幅以上なら動かさない（内容・単一列セルの幅が勝つ）。
+        # 同じ区間（同じ列・同じ span）の要求は最大値に集約し、小さい要求や行順で端数の配り方が変わらないようにする。
+        # 列の max-width に達した列には配らず、不足分は余地のある他の列へ回す（レビュー指摘 P2）。
+        wanted = {}
+        for column, span, w in widths:
+            wanted[column, span] = max(w, wanted.get((column, span), 0))
+        for (column, span), target in sorted(wanted.items(), key=lambda item: (item[0][1], item[0][0])):
+            deficit = target - (sum(natural[column:column + span]) + (span - 1) * gap)
+            while deficit > 0:
+                room = [c for c in range(column, column + span)
+                        if c >= len(maxs) or maxs[c] is None or natural[c] < maxs[c]]
+                if not room:
+                    break
+                share, extra = divmod(deficit, len(room))
+                moved = 0
+                for position, c in enumerate(room):
+                    give = share + (position < extra)
+                    if c < len(maxs) and maxs[c] is not None:
+                        give = min(give, maxs[c] - natural[c])
+                    natural[c] += give
+                    moved += give
+                if not moved:
+                    break
+                deficit -= moved
 
     def column_widths(self, table, rows, natural, room, size, scale):
         # 段6bt: 列要素・セルの width と table-layout。幅は字数（1 字 = size px）へ丸める。

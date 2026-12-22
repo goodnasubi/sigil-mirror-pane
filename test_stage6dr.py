@@ -93,7 +93,8 @@ class UnchangedTests(unittest.TestCase):
         html = ('<table><tr><td colspan="2" style="width:200px">a</td><td>b</td></tr>'
                 '<tr><td>c</td><td>d</td><td>e</td></tr></table>')
         got = xs(html)
-        self.assertEqual((got["b"], got["d"], got["e"]), (64, 32, 64))
+        # 段6ds: colspan セルの指定幅はまたがる列へ配分される（期待値の差し替え。(64, 32, 64) → (208, 112, 208)）。
+        self.assertEqual((got["b"], got["d"], got["e"]), (208, 112, 208))
         got = xs('<table><caption>cap</caption><tr><td style="width:200px">a</td><td>b</td></tr></table>')
         self.assertEqual((got["cap"], got["b"]), (0, 208))
 
