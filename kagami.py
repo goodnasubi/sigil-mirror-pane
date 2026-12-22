@@ -2335,6 +2335,27 @@ def content_alignment(value):
 OVERFLOW_POSITIONS = ("start", "end", "center", "flex-start", "flex-end", "self-start", "self-end", "left", "right")
 
 
+def resolve_content_mode(mode, free):
+    # 段6dm: flex の align-content の safe-center / safe-end を、余り free に応じて修飾なしの揃えへ解く。
+    # 収まる（free >= 0）なら修飾なしと同じ、はみ出す（free < 0）なら始端詰め。はみ出すときの space-between も始端詰め。
+    if mode in ("safe-center", "safe-end"):
+        if free < 0:
+            return "start"
+        return mode[5:]
+    if free < 0 and mode == "between":
+        return "start"
+    return mode
+
+
+def overflow_content_lead(mode, free):
+    # 段6dm: はみ出し（free < 0）のときの先頭へのずらし量。center・around・evenly は両側、end は終端側へはみ出す。
+    if mode == "end":
+        return free
+    if mode in ("center", "around", "evenly"):
+        return int(round(free / 2))
+    return 0
+
+
 def overflow_alignment(value, table, safe_grid=False, safe_flex=False):
     # 段6dj: <overflow-position> <揃え位置>（safe / unsafe 修飾付き）。table は修飾なしの揃え値の表。
     # 修飾なし・unsafe は同じ位置。safe は、収まる場合は修飾なしと同じで、はみ出す場合だけ始端へ寄せる。
@@ -3031,7 +3052,7 @@ def parse_value(name, value):
     elif name == "align-content" and content_alignment(value) in ALIGN_CONTENT:
         result[name] = ALIGN_CONTENT[content_alignment(value)]
         if value.split() in (["safe", "center"], ["safe", "end"], ["safe", "flex-end"]):
-            result[name] = "safe-" + result[name]   # 段6dl: grid だけが使う（flex は FlexBox 生成時に外す）
+            result[name] = "safe-" + result[name]   # 段6dl: grid が使う。段6dm: flex の折り返し行・列の分布も使う
     elif name == "align-items" and (value in FLEX_ALIGN or overflow_alignment(value, FLEX_ALIGN)):
         result[name] = FLEX_ALIGN[value] if value in FLEX_ALIGN else overflow_alignment(value, FLEX_ALIGN)
     elif name == "align-self" and (value == "auto" or value in FLEX_ALIGN or overflow_alignment(value, FLEX_ALIGN)):
@@ -5005,7 +5026,7 @@ class Stylesheet:
                                    flex_length("row-gap"), flex_length("column-gap"),
                                    props.get("justify-content", "start").replace("safe-right", "right"),
                                    props.get("align-items", "stretch"),
-                                   props.get("align-content", "normal").replace("safe-", ""), inline_flex)
+                                   props.get("align-content", "normal"), inline_flex)
                 if visible and ((tag in BLOCKS and disp_val in ("grid", "block grid")) or is_inline_grid):
                     inline_box = is_inline_grid and not parent.flexc and position not in ("absolute", "fixed") and not floating
                     def grid_spec(key, auto=False):
@@ -7350,7 +7371,9 @@ class Document(PageParser):
             total = sum(widths_of) + column_gap * max(0, len(columns) - 1)
             free = width - total
             lead, between = 0, 0.0
-            mode = spec.align_content
+            mode = resolve_content_mode(spec.align_content, free)
+            if free < 0 and columns:
+                lead = overflow_content_lead(mode, free)   # 段6dm: はみ出す列を宣言どおりに配る（列の間隔は保つ）
             if free > 0 and columns:
                 count = len(columns)
                 if mode == "end":
@@ -7528,8 +7551,11 @@ class Document(PageParser):
             if multi and records and definite_h is not None:
                 total = sum(r[1] for r in records) + row_gap * (len(records) - 1)
                 free = definite_h - total
+                if free < 0:
+                    # 段6dm: はみ出す行を宣言どおりに配る（行の間隔は保つ）。
+                    lead = overflow_content_lead(cross(resolve_content_mode(spec.align_content, free)), free)
                 if free > 0:
-                    mode = cross(spec.align_content)
+                    mode = cross(resolve_content_mode(spec.align_content, free))
                     count = len(records)
                     if mode in ("normal", "stretch"):
                         carried = 0
