@@ -2700,7 +2700,17 @@ def fits_available(keyword):
     # 段6dz: セルの width / min-width / max-width のどれかが fit-content（引数なし）か。
     if not keyword:
         return False
-    return any(item == "fit-content" and item.limit is None for item in (keyword if keyword.kind else None, keyword.lo, keyword.hi) if item)
+    def reaches(item):
+        # 配置時に負になる calc() の引数は、直前の指定（previous）へ戻る。戻った先が fit-content（引数なし）の場合も対象にする。
+        while item:
+            if item == "fit-content" and item.limit is None:
+                return True
+            if not isinstance(item.limit, Relative):
+                return False
+            item = item.previous if isinstance(item.previous, (IntrinsicWidth, IntrinsicLimit)) else None
+        return False
+
+    return any(reaches(item) for item in (keyword if keyword.kind else None, keyword.lo, keyword.hi))
 
 
 def cell_intrinsic(style, cell):
@@ -10683,11 +10693,11 @@ class Document(PageParser):
                 cell.measured[least] = self.measure(cell.blocks, True, least)
             return cell.measured[least]
 
-        if item == "min-content":
-            chars = measured(True)
-        elif item == "max-content":
-            chars = measured(False)
-        else:
+        def resolve(item):
+            if item == "min-content":
+                return measured(True)
+            if item == "max-content":
+                return measured(False)
             most, least = measured(False), measured(True)
             limit = item.limit
             if limit is None:
@@ -10699,14 +10709,18 @@ class Document(PageParser):
                     return None
                 px = pixels(limit, max(0, room) * size, scale, None)
                 if px is None or px < 0:
-                    return None
+                    # 段6dz: 負になる calc() は、配置時と同じく直前の内在寸法の指定へ戻る（Codex 指摘）。
+                    previous = item.previous if isinstance(limit, Relative) or isinstance(item.limit, Relative) else None
+                    return resolve(previous) if isinstance(previous, (IntrinsicWidth, IntrinsicLimit)) else None
                 if not keyword.border_box and cell.edges is not None:
                     # 測定値は枠線・余白を含む外寸。content-box の引数（内容幅）は、左右の余白・枠線を加えて外寸にそろえる（Codex 指摘）。
                     box = Box(cell.edges, max(0, room) * size, size, scale)
                     px += box.inset[1] + box.inset[3]
                 available = px / size
-            chars = min(most, max(least, round(available)))
-        return (chars * size / scale, False)
+            return min(most, max(least, round(available)))
+
+        chars = resolve(item)
+        return None if chars is None else (chars * size / scale, False)
 
     def cell_width_chars(self, cell, room, size, scale, basis=None):
         # 段6dr: 自動配置で列へ寄与するセルの指定幅（字数）。% を含む指定は基準が循環するため数えず、

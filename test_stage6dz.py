@@ -105,6 +105,18 @@ class EquivalentLengthTests(unittest.TestCase):
                                  render(name, "width:{0};min-width:{0}".format("88px" if name == "plain" else "56px")))
 
 
+class FallbackTests(unittest.TestCase):
+    def test_negative_calc_falls_back_to_the_previous_fit_content(self):
+        # Codex 指摘: 配置時に負になる calc() の引数は、直前の fit-content（引数なし）へ戻る。戻った先にも利用できる幅を適用する。
+        bad = "fit-content(calc(1% - 100px))"
+        for name in ("plain", "table-width-px"):
+            for prefix, own in (("width:", "width:fit-content"), ("max-width:", "max-width:fit-content"),
+                                ("width:20px;min-width:", "width:20px;min-width:fit-content")):
+                with self.subTest(template=name, style=own):
+                    self.assertEqual(render(name, "%sfit-content;%s%s" % (prefix, prefix.split(";")[-1], bad)), render(name, own))
+                    self.assertNotEqual(render(name, own), render(name, ""))
+
+
 class OtherColumnsTests(unittest.TestCase):
     def test_wider_other_columns_leave_less(self):
         # 他の列に width を与えて優先幅を広げると、残りが減る（最小内容幅で下げ止まる）。
