@@ -119,6 +119,15 @@ class NowrapTests(unittest.TestCase):
         self.assertGreaterEqual(second_x(table("width:min-content", first=box)), got[0][1] + 9 * 16)
 
 
+class KeepAllTests(unittest.TestCase):
+    def test_keep_all_japanese_is_not_split_between_characters(self):
+        # Codex P2: word-break:keep-all の日本語は文字の間で折り返せないので、最小内容幅の途中で区切らない（重ならない）。
+        box = '<span style="word-break:keep-all">あいうえお</span>'
+        got = rows(table("width:min-content", first=box))
+        self.assertEqual(got[0][0], "あいうえお")
+        self.assertGreaterEqual(second_x(table("width:min-content", first=box)), got[0][1] + 5 * 16)
+
+
 class UnchangedTests(unittest.TestCase):
     def test_other_widths_and_layouts(self):
         base = rows(table(""))

@@ -9655,7 +9655,8 @@ class Document(PageParser):
                         count = 0 if cell[0] == "\n" else count + advance(cell, self.zoom // 100)
                     width = max(width, (count + unit - 1) // unit)
                     if least and (cell[0] == "\n" or isinstance(cell[0], InlineGrid)
-                                  or (not cell[4].nowrap and (cell[0].isspace() or ord(cell[0][-1]) > 0x2E80))):
+                                  or (not cell[4].nowrap and (cell[0].isspace()
+                                                              or (cell[4].wrap != "keep" and ord(cell[0][-1]) > 0x2E80)))):
                         count = 0   # 段6du: 空白と全角文字で折り返せる（natural_width の最小幅と同じ規則）
             if not isinstance(block, (Rule, Table, Disclosure, BoxStart)):
                 boxes = block[1][0][3].boxes
