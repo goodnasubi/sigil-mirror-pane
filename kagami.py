@@ -5221,7 +5221,15 @@ class Stylesheet:
                 # 段6bp: 左右 margin:auto の表は、表の幅（収縮幅）に合わせて中央に寄せる。
                 flex = BlockBox(False, "table")
             if tag in TABLE_TAGS or is_table_disp or is_table_struct or table_role is not None:
-                width_kw = intrinsic = None   # 段6cu: 表の width の内在寸法キーワードは従来どおり auto と同じ（未対応。段6cv の min-width / max-width も同じ）。
+                # 段6du: 表要素自体の width: min-content / max-content / fit-content（引数なし）は枠が持つ（div と同じく収縮幅へ変換する）。
+                # セル・caption・表の部品、fit-content(<長さ>)、min-width / max-width の内在寸法キーワードは従来どおり auto と同じ。
+                table_self = tag == "table" or (is_table_disp and tag not in TABLE_TAGS)
+                if (table_self and width_kw and width_kw.limit is None and width_kw.kind
+                        and props.get("table-layout", "auto") != "fixed"):
+                    intrinsic.lo = intrinsic.hi = None
+                else:
+                    intrinsic = None
+                width_kw = None
             out_of_flow = position in ("absolute", "fixed")
             # 段6bv: display: table-row / 行グループの height は、中のセルへ引き継ぐ高さだけの枠にする。
             real_frame = (is_table_struct and heights[0] is not None) or (
@@ -7116,7 +7124,7 @@ class Document(PageParser):
                         sides = box.inset[1] + box.inset[3]
                         natural = width
                         shrink = isinstance(frame.flex, BlockBox) and frame.flex.kind == "table"
-                        keyword = frame.intrinsic if frame.intrinsic and not (isinstance(frame.flex, BlockBox) and frame.flex.kind != "flow-root") else None
+                        keyword = frame.intrinsic if frame.intrinsic and not (isinstance(frame.flex, BlockBox) and frame.flex.kind not in ("flow-root", "table")) else None
                         if keyword:
                             content_px, trim = intrinsic_resolver(
                                 keyword, box, width, scale,
@@ -8749,7 +8757,7 @@ class Document(PageParser):
 
         def plain(depth, figures, block):
             if isinstance(block, Table):
-                return self.measure([(depth, None, figures, None, block)]) * unit
+                return self.measure([(depth, None, figures, None, block)], False, minimum) * unit
             if isinstance(block, (Rule, BoxStart)):
                 return 0
             if isinstance(block, Disclosure):
@@ -8904,7 +8912,7 @@ class Document(PageParser):
         preferred, lo_w, hi_w = frame.widths
         avail = max(1, max_width - sides)
         floor = 1
-        if isinstance(spec, BlockBox) and spec.kind == "inline" and frame.intrinsic:
+        if isinstance(spec, BlockBox) and spec.kind in ("inline", "inline-table") and frame.intrinsic:
             # 入れ子の fit-content でも同じ箱の最小・最大内容幅を繰り返し測らない。
             def measure(least):
                 key = (id(ig), least)
@@ -9576,8 +9584,9 @@ class Document(PageParser):
             self.headings.append((tag, "".join(row["text"] for row in rows), rows[0]["y"]))
         return y
 
-    def measure(self, blocks, nested=False):
+    def measure(self, blocks, nested=False, least=False):
         # セルの内容の自然な幅（折り返さない最長行の幅を標準セル単位に切り上げる）。
+        # 段6du: least のときは最小内容幅（空白と全角文字で折り返せる最長の語の幅。表は列ごとの最小内容幅の合計）。
         best = 0
         for depth, _, figures, _, block in blocks:
             if isinstance(block, (Rule, BoxStart)):
@@ -9595,7 +9604,7 @@ class Document(PageParser):
                 spanning = []
                 for cells in rows:
                     for cell, column, span in cells:
-                        need = self.measure(cell.blocks, True)
+                        need = self.measure(cell.blocks, True, least)
                         if span == 1:
                             natural[column] = max(natural[column], need)
                         else:
@@ -9625,7 +9634,7 @@ class Document(PageParser):
                 width = sum(natural) + (count - 1) * gap if count else 0
                 if block.caption:
                     # 段6bv: キャプションの幅も収縮幅（自然な幅）に数える。
-                    width = max(width, self.measure(block.caption, True))
+                    width = max(width, self.measure(block.caption, True, least))
                 # 段6cg: 入れ子の表の自身の枠（左右の罫線・余白）も収縮幅に数える（数えないと、狭いセルの中で左右の罫線が潰れる）。
                 if nested:
                     unit = 16 * (self.zoom // 100)
@@ -9641,10 +9650,17 @@ class Document(PageParser):
                 default = 24 * self.zoom // 100 if block[0] in HEADINGS else unit
                 for cell in self.cells(block[1], default):
                     if isinstance(cell[0], InlineGrid):
-                        count += self.inline_grid_width(cell[0], self.viewport_width)
+                        count += self.inline_grid_width(cell[0], self.viewport_width, least)
                     else:
                         count = 0 if cell[0] == "\n" else count + advance(cell, self.zoom // 100)
                     width = max(width, (count + unit - 1) // unit)
+                    if least and (cell[0] == "\n" or isinstance(cell[0], InlineGrid)
+                                  or (not cell[4].nowrap
+                                      and ((least == "hard" and cell[4].wrap in (None, "break"))
+                                           or cell[0].isspace()
+                                           or (cell[4].wrap != "keep" and ord(cell[0][-1]) > 0x2E80)))):
+                        # least == "hard": 文字の途中でも折り返せる（既定・break-all）文字は数えず、折り返せない内容だけを残す。
+                        count = 0   # 段6du: 空白と全角文字で折り返せる（natural_width の最小幅と同じ規則）
             if not isinstance(block, (Rule, Table, Disclosure, BoxStart)):
                 boxes = block[1][0][3].boxes
                 padding = sum(box_px(e.margin, 0) + box_px(e.padding, 0) + e.width for frame in boxes
@@ -9967,17 +9983,52 @@ class Document(PageParser):
                  any(cell.min_width is not None
                      for cells in rows for cell, _, span in cells if span == 1)) and
                 self.apply_column_limits(table, rows, natural, room, size, scale, room)):
-            # 狭い列は自然な幅のまま残し、残りの幅を広い列で等しく分ける。
-            rest, left = room, count
-            for w in sorted(natural):
-                if w * left > rest:
-                    break
-                rest, left = rest - w, left - 1
-            cap, extra = divmod(rest, left)
-            for column, w in enumerate(natural):
-                if w > cap:
-                    natural[column] = cap + (extra > 0)
-                    extra -= 1
+            floors = None
+            own = own_frame(table.style) if not table.implicit and not table.fixed else None
+            if own is not None and own.intrinsic:
+                # 段6du: 表自身の width が min-content / max-content / fit-content のときは、縮める下限に列ごとの最小内容幅を使う
+                # （均等に縮めると、折り返せない内容が隣の列と重なる）。合計が room に収まらないときだけ従来の縮小へ落とす。
+                floors = [1] * count
+                for cells in rows:
+                    for cell, column, span in cells:
+                        if span == 1:
+                            floors[column] = max(floors[column], min(self.measure(cell.blocks, True, "hard"), natural[column]))
+                # またがるセルは、またがる列の幅と間隔の合計がそのセルの最小内容幅を下回らないよう、最後の列の下限を広げる。
+                # 列を共有する交差した colspan でも合計が過大にならないよう、右端の列が小さい順に（区間の被覆と同じ貪欲法で）広げる。
+                spans = sorted(((column + span, column, span, cell) for cells in rows for cell, column, span in cells if span > 1),
+                               key=lambda item: item[:3])
+                for end, column, span, cell in spans:
+                    need = min(self.measure(cell.blocks, True, "hard"), available)
+                    have = sum(floors[column:end]) + (span - 1) * gap
+                    if need > have:
+                        floors[end - 1] += need - have
+                if sum(floors) > room:
+                    floors = None
+            if floors is not None:
+                natural_before = list(natural)
+                cap = max(natural)
+                while cap > 1 and sum(max(f, min(w, cap)) for f, w in zip(floors, natural)) > room:
+                    cap -= 1
+                wide = [column for column, w in enumerate(natural) if w > cap and floors[column] <= cap]
+                for column, w in enumerate(natural):
+                    natural[column] = max(floors[column], min(w, cap))
+                extra = room - sum(natural)
+                for column in wide:   # 余りは、縮めた列へ 1 字ずつ（従来の縮小と同じ）
+                    if extra > 0 and natural[column] < natural_before[column]:
+                        natural[column] += 1
+                        extra -= 1
+            else:
+                # 狭い列は自然な幅のまま残し、残りの幅を広い列で等しく分ける。
+                rest, left = room, count
+                for w in sorted(natural):
+                    if w * left > rest:
+                        break
+                    rest, left = rest - w, left - 1
+                cap, extra = divmod(rest, left)
+                for column, w in enumerate(natural):
+                    if w > cap:
+                        natural[column] = cap + (extra > 0)
+                        extra -= 1
         starts = []
         for column, w in enumerate(natural):
             starts.append(starts[-1] + natural[column - 1] + gap if starts else 0)

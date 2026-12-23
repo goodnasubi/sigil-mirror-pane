@@ -155,7 +155,9 @@ class UnchangedPathTests(unittest.TestCase):
         self.assertEqual(second_column("max-width:min-content"), second_column(""))   # 段6dp: キーワードは数えない（従来どおり）
         self.assertEqual(second_column("max-width:96px"), 184)   # 段6dp: px の max-width は数える（期待値の差し替え。266 → 184）
         table = '<table style="{}"><tr><td style="border:2px solid">hello world foo</td></tr></table>'
-        for css in ("width:min-content", "max-width:fit-content(40px)", "min-width:max-content"):
+        # 段6du: 表要素自体の width の内在寸法は対応した（期待値の差し替え。test_stage6du.py で固定）。
+        self.assertNotEqual(outer(table.format("width:min-content")), outer(table.format("")))
+        for css in ("max-width:fit-content(40px)", "min-width:max-content",):
             with self.subTest(css=css):
                 self.assertEqual(outer(table.format(css)), outer(table.format("")))
 

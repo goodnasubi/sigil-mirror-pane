@@ -3862,3 +3862,26 @@ grid の `justify-content` / `align-content`（段6dl）、flex の `justify-con
 
 - 表の幅が `auto` のときの `%`、内在寸法キーワードの `width` の列幅への反映、表・セル・表の部品全体の内在幅。
 - grid の `%`、折り返す列方向 flex、左端より左の描画は対象外のまま。
+
+## 段6du　表要素自体の width: min-content / max-content / fit-content
+
+### 対応範囲
+
+- 自動レイアウト（既定の `table-layout:auto`）の表要素自体（`<table>` と `display:table` / `inline-table`）の `width:min-content` / `max-content` / `fit-content`（引数なし）を、`div` などのブロックと同じ仕組みで、表の幅（列幅の合計）へ反映する。段6cu では表の `width` の内在寸法キーワードを `auto` と同じに丸めていた（無指定・`min-content`・`max-content`・`fit-content` が全て同じ配置）。
+- `min-content`: 表の幅は、各列の最小内容幅（空白と全角文字で折り返せる最長の語。`div` の `min-content` と同じく語の直後の空白を含む）の合計と列間隔になる。等価な長さ指定（最小例では `width:176px`）と同じ配置で、2 列目は無指定より左から始まり、各列は最長語まで縮んで折り返す。
+- `max-content`: 折り返さず各セルが 1 行になる幅（各列の最大内容幅の合計）。利用できる幅を超えるときは、`div` の `max-content` と同じく利用できる幅で抑える。
+- `fit-content`: `min(max-content, 利用できる幅)`。ただし最小内容幅（`min-content`）より狭くならない。
+- `display:table` / `inline-table` の表と、左右 `margin:auto` の表（表の収縮幅の箱）も同じく解決する。`table-layout:fixed` の表は `min-content` でもキーワードを使わず、従来どおり（auto と同じ）。
+- 表を縮める再配分でも、折り返せない内容（`white-space:nowrap`・`word-break:keep-all` の日本語・行内の箱）を持つ列は、その最小内容幅を下限に保つ（均等に縮めると隣の列と重なるため）。通常の文字の途中で折り返せる内容は従来どおり。
+- 最小内容幅の計測のため、`measure()` に最小内容幅の計測（`least`）を加え、`natural_width()` の表の測定（flex アイテムの縮小の下限など）にも使う。`colspan` セル・`width` 指定のあるセル（段6dr〜6dt）・入れ子の表・caption も同じ規則で数える。
+
+### 現行維持
+
+セルの `width` の内在寸法キーワード、caption・表の部品（thead 等）の内在幅、`fit-content(<長さ>)`、`min-width` / `max-width` の内在寸法キーワード、`table-layout:fixed`、`width:auto`・長さ・`%` の表幅は変えない。grid・flex・左端より左の描画も変えない。上限（MAX_*）と信頼境界は変更しない。
+
+既存試験の期待値の差し替え: 段6cu `test_other_contexts_treat_the_keyword_as_auto` の表（`width:min-content` は auto と同じ → 最小内容幅まで縮む [1, 1, 113, 43]。`max-content` / `fit-content` は収まるので auto と同じ）、段6db `test_excluded_boxes`・段6dc `test_table_parts_stay_auto`・段6dd〜6dl（6dd・6de・6df・6dg・6di・6dj・6dl）の「表・セルは対象外」の試験・段6dh `test_table_parts` の表要素自体の `width:min-content`（auto と同じ → 縮む）。表の `min-width` / `max-width` の内在寸法キーワードとセルのキーワードは従来どおり。
+
+### 未対応
+
+- セル・caption・表の部品の内在幅、`fit-content(<長さ>)`、`min-width` / `max-width` の内在寸法キーワード、`table-layout:fixed` への反映。
+- 表のセルは文字単位で折り返すため、`min-content` の表の折り返しは長さ指定（`width:<合計>`）と同じ位置になる（語単位の折り返しは未対応）。

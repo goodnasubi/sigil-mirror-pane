@@ -69,16 +69,15 @@ class WidthKeywordTests(unittest.TestCase):
         self.assertEqual(outer(wrap.format("auto", "", TEXT)), [0, 0, 320, 22])
 
     def test_other_contexts_treat_the_keyword_as_auto(self):
-        # 表では、キーワードを auto と同じに扱う（3 つのキーワードとも）。
         # 段6dc: flex アイテム・grid アイテムは内在幅に対応した（期待値の差し替え。test_stage6dc.py で固定）。
-        contexts = {
-            "table": '<table style="{};border:1px solid"><tr><td style="border:1px solid">hello world</td></tr></table><p>x</p>',
-        }
-        for name, html in contexts.items():
-            auto = html.format("width:auto")
-            for kw in ("min-content", "max-content", "fit-content"):
-                with self.subTest(context=name, keyword=kw):
-                    self.assertEqual(outer(html.format("width:" + kw)), outer(auto))
+        # 段6du: 表要素自体も内在幅に対応した（期待値の差し替え。min-content は最小内容幅まで縮み、
+        # max-content / fit-content は収まるので auto と同じ。test_stage6du.py で固定）。
+        html = '<table style="{};border:1px solid"><tr><td style="border:1px solid">hello world</td></tr></table><p>x</p>'
+        auto = outer(html.format("width:auto"))
+        self.assertEqual(outer(html.format("width:min-content")), [1, 1, 113, 43])
+        for kw in ("max-content", "fit-content"):
+            with self.subTest(keyword=kw):
+                self.assertEqual(outer(html.format("width:" + kw)), auto)
 
     def test_flex_and_grid_items_follow_the_keyword(self):
         # 段6dc: 行方向 flex では、アイテム自身の幅と次のアイテムの位置が割れない。

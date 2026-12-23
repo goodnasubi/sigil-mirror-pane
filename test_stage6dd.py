@@ -117,7 +117,9 @@ class UnchangedPathTests(unittest.TestCase):
         self.assertEqual(second_column("width:max-content"), second_column(""))
         self.assertEqual(second_column("width:240px"), 256)
         table = '<table style="{}"><tr><td style="border:2px solid">hello world foo</td></tr></table>'
-        for css in ("width:min-content", "max-width:fit-content(40px)", "min-width:max-content"):
+        # 段6du: 表要素自体の width の内在寸法は対応した（期待値の差し替え。test_stage6du.py で固定）。
+        self.assertNotEqual(outer(table.format("width:min-content")), outer(table.format("")))
+        for css in ("max-width:fit-content(40px)", "min-width:max-content"):
             with self.subTest(css=css):
                 self.assertEqual(outer(table.format(css)), outer(table.format("")))
 
