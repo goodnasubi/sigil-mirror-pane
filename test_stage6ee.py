@@ -188,6 +188,17 @@ class BorderCollapseTests(unittest.TestCase):
         self.assertEqual(fingerprint(rows(hidden("border-left-style:hidden",
                                                  "border-left-style:hidden"))), (16, (0, 80)))
 
+    def test_collapse_rowspan_stops_at_tbody_boundary(self):
+        def layout(span):
+            html = ('<table style="border-collapse:collapse"><tbody><tr>'
+                    f'<td rowspan="{span}">a</td><td rowspan="{span}">b</td></tr></tbody>'
+                    f'<tbody><tr><td style="max-width:69px">{LONG}</td>'
+                    '<td style="border-left:8px solid">x</td></tr></tbody></table>')
+            return fingerprint(rows(html))
+
+        self.assertEqual(layout(2), layout(1))
+        self.assertEqual(layout(2), (14, (0, 96, 104)))
+
     def test_collapse_huge_rowspan_stays_within_the_existing_rows(self):
         # 罫線解決用グリッドは実在する行の範囲だけに展開する。1 行表で rowspan=1000 の
         # セルを 512 個並べても、メモリ上限に達せず表示できる（レビュー指摘）。

@@ -10757,12 +10757,17 @@ class Document(PageParser):
             paint = table.col_paint[column] if 0 <= column < len(table.col_paint) else None
             return next((w for s, w, _, _ in paint[1] if s == side), 0) if paint else 0
 
-        # rowspan の展開先は実在する行の範囲に限る（残り行数を超える rowspan で
-        # 不要なグリッド要素を大量に作らない。描画側の行範囲の制限と同じ）。
+        # table_grid と同じく、rowspan は所属グループの実在行までに限る。
+        # 列を詰めると行も減るため、罫線解決に使う rows から各グループの終端を求める。
+        group_end = {cells[0][0].group_id: r + 1 for r, cells in enumerate(rows) if cells}
+
+        def spanned_rows(r, cell):
+            return range(r, min(group_end[cell.group_id], r + cell.rowspan))
+
         grid = {}
         for r, cells in enumerate(rows):
             for cell, column, span in cells:
-                for rr in range(r, min(len(rows), r + cell.rowspan)):
+                for rr in spanned_rows(r, cell):
                     for cc in range(column, column + span):
                         grid.setdefault((rr, cc), (cell, column, span))
         for r, cells in enumerate(rows):
@@ -10782,7 +10787,7 @@ class Document(PageParser):
                     # rowspan でまたがる各行の競合相手を調べ、行ごとの解決幅の最大値を
                     # その辺の換算用罫線幅とする（途中の行の太い罫線・hidden も行ごとに効く）。
                     best = 0
-                    for rr in range(r, min(len(rows), r + cell.rowspan)):
+                    for rr in spanned_rows(r, cell):
                         other = grid.get((rr, near))
                         neighbour = other[0] if other and other[0] is not cell and (
                             other[1] + other[2] - 1 == near if side == 3 else other[1] == near) else None
