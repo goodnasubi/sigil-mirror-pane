@@ -3871,6 +3871,7 @@ grid の `justify-content` / `align-content`（段6dl）、flex の `justify-con
 - `min-content`: 表の幅は、各列の最小内容幅（空白と全角文字で折り返せる最長の語。`div` の `min-content` と同じく語の直後の空白を含む）の合計と列間隔になる。等価な長さ指定（最小例では `width:176px`）と同じ配置で、2 列目は無指定より左から始まり、各列は最長語まで縮んで折り返す。
 - `max-content`: 折り返さず各セルが 1 行になる幅（各列の最大内容幅の合計）。利用できる幅を超えるときは、`div` の `max-content` と同じく利用できる幅で抑える。
 - `fit-content`: `min(max-content, 利用できる幅)`。ただし最小内容幅（`min-content`）より狭くならない。
+- `display:table` / `inline-table` の表と、左右 `margin:auto` の表（表の収縮幅の箱）も同じく解決する。`table-layout:fixed` の表は `min-content` でもキーワードを使わず、従来どおり（auto と同じ）。
 - 最小内容幅の計測のため、`measure()` に最小内容幅の計測（`least`）を加え、`natural_width()` の表の測定（flex アイテムの縮小の下限など）にも使う。`colspan` セル・`width` 指定のあるセル（段6dr〜6dt）・入れ子の表・caption も同じ規則で数える。
 
 ### 現行維持

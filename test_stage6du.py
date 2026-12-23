@@ -83,6 +83,26 @@ class StructureTests(unittest.TestCase):
         self.assertEqual([t for t, _, _ in rows(html)], ["aaaa bbbb", "dd ee"])
 
 
+class OtherPathsTests(unittest.TestCase):
+    # Codex P2: display:table / inline-table / 左右 margin:auto の経路でも、表自身の内在幅を解決する。
+    def test_each_placement_path_matches_the_length_equivalent(self):
+        for extra in ("display:inline-table;", "margin:0 auto;"):
+            with self.subTest(extra=extra):
+                self.assertEqual(rows(table(extra + "width:min-content")), rows(table(extra + "width:176px")))
+                self.assertEqual(rows(table(extra + "width:max-content")), rows(table(extra)))
+        html = lambda w: ('<div style="display:table;%s"><div style="display:table-row">'
+                          '<div style="display:table-cell;border:2px solid">aaaa bbbb</div>'
+                          '<div style="display:table-cell;border:2px solid">dd ee</div></div></div>' % w)
+        self.assertEqual(rows(html("width:min-content")), rows(html("width:176px")))
+        self.assertNotEqual(rows(html("width:min-content")), rows(html("")))
+
+    def test_fixed_layout_keeps_the_keyword_as_auto(self):
+        # Codex P2: table-layout:fixed は min-content でも従来どおり（キーワードを使わない）。
+        for keyword in ("min-content", "max-content", "fit-content"):
+            with self.subTest(keyword=keyword):
+                self.assertEqual(rows(table(f"table-layout:fixed;width:{keyword}")), rows(table("table-layout:fixed")))
+
+
 class UnchangedTests(unittest.TestCase):
     def test_other_widths_and_layouts(self):
         base = rows(table(""))

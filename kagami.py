@@ -5224,7 +5224,8 @@ class Stylesheet:
                 # 段6du: 表要素自体の width: min-content / max-content / fit-content（引数なし）は枠が持つ（div と同じく収縮幅へ変換する）。
                 # セル・caption・表の部品、fit-content(<長さ>)、min-width / max-width の内在寸法キーワードは従来どおり auto と同じ。
                 table_self = tag == "table" or (is_table_disp and tag not in TABLE_TAGS)
-                if table_self and width_kw and width_kw.limit is None and width_kw.kind:
+                if (table_self and width_kw and width_kw.limit is None and width_kw.kind
+                        and props.get("table-layout", "auto") != "fixed"):
                     intrinsic.lo = intrinsic.hi = None
                 else:
                     intrinsic = None
@@ -7123,7 +7124,7 @@ class Document(PageParser):
                         sides = box.inset[1] + box.inset[3]
                         natural = width
                         shrink = isinstance(frame.flex, BlockBox) and frame.flex.kind == "table"
-                        keyword = frame.intrinsic if frame.intrinsic and not (isinstance(frame.flex, BlockBox) and frame.flex.kind != "flow-root") else None
+                        keyword = frame.intrinsic if frame.intrinsic and not (isinstance(frame.flex, BlockBox) and frame.flex.kind not in ("flow-root", "table")) else None
                         if keyword:
                             content_px, trim = intrinsic_resolver(
                                 keyword, box, width, scale,
@@ -8911,7 +8912,7 @@ class Document(PageParser):
         preferred, lo_w, hi_w = frame.widths
         avail = max(1, max_width - sides)
         floor = 1
-        if isinstance(spec, BlockBox) and spec.kind == "inline" and frame.intrinsic:
+        if isinstance(spec, BlockBox) and spec.kind in ("inline", "inline-table") and frame.intrinsic:
             # 入れ子の fit-content でも同じ箱の最小・最大内容幅を繰り返し測らない。
             def measure(least):
                 key = (id(ig), least)
