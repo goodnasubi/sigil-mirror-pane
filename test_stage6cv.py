@@ -54,10 +54,10 @@ class MinMaxWidthKeywordTests(unittest.TestCase):
     def test_margin_auto_centers_the_limited_box(self):
         self.assertEqual(outer(block("max-width:max-content;margin:0 auto"))[:3:2], [38, 282])
 
-    def test_tables_and_cells_ignore_the_keywords(self):
+    def test_table_bounds_match_intrinsic_widths(self):
         html = '<table style="{}"><tr><td style="border:1px solid">hello world</td></tr></table><p>x</p>'
-        self.assertEqual(outer(html.format("max-width:min-content")), outer(html.format("")))
-        self.assertEqual(outer(html.format("min-width:max-content")), outer(html.format("")))
+        self.assertEqual(outer(html.format("max-width:min-content")), outer(html.format("width:min-content")))
+        self.assertEqual(outer(html.format("min-width:max-content")), outer(html.format("width:max-content")))
 
 
 class FitContentLengthTests(unittest.TestCase):

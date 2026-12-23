@@ -5221,14 +5221,18 @@ class Stylesheet:
                 # 段6bp: 左右 margin:auto の表は、表の幅（収縮幅）に合わせて中央に寄せる。
                 flex = BlockBox(False, "table")
             if tag in TABLE_TAGS or is_table_disp or is_table_struct or table_role is not None:
-                # 段6du: 表要素自体の width: min-content / max-content / fit-content（引数なし）は枠が持つ（div と同じく収縮幅へ変換する）。
-                # セル・caption・表の部品、fit-content(<長さ>)、min-width / max-width の内在寸法キーワードは従来どおり auto と同じ。
+                # 段6dv: 自動レイアウトの表自身だけ、段6cv の枠で幅と上下限を解決する。
                 table_self = tag == "table" or (is_table_disp and tag not in TABLE_TAGS)
-                if (table_self and width_kw and width_kw.limit is None and width_kw.kind
-                        and props.get("table-layout", "auto") != "fixed"):
-                    intrinsic.lo = intrinsic.hi = None
-                else:
+                if not table_self or props.get("table-layout") == "fixed":
                     intrinsic = None
+                elif intrinsic:
+                    # 引数付き fit-content は width のみ対象。
+                    if lo_kw and lo_kw.limit is not None:
+                        intrinsic.lo = None
+                    if hi_kw and hi_kw.limit is not None:
+                        intrinsic.hi = None
+                    if not (width_kw or intrinsic.lo or intrinsic.hi):
+                        intrinsic = None
                 width_kw = None
             out_of_flow = position in ("absolute", "fixed")
             # 段6bv: display: table-row / 行グループの height は、中のセルへ引き継ぐ高さだけの枠にする。
