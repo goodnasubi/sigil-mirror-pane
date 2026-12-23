@@ -2696,10 +2696,11 @@ def cell_style(style, fixed):
     return style
 
 
-def fits_available(keyword, room=0, scale=1):
+def fits_available(keyword, room=0, scale=1, loose=False):
     # 段6dz: セルの width / min-width / max-width のどれかが、実際に有効な指定として fit-content（引数なし）か。
     # room は表の幅（px）。calc() の引数がその幅で負になるときだけ、配置時と同じく直前の指定（previous）へ戻る
     # （正なら後勝ちのその指定が有効で、上書きされた過去の宣言は数えない）。
+    # loose のときは、calc() の符号に依らず previous の連鎖に fit-content（引数なし）があれば true（配置時の幅で符号が変わる場合の候補）。
     if not keyword:
         return False
 
@@ -2709,9 +2710,10 @@ def fits_available(keyword, room=0, scale=1):
                 return True
             if not isinstance(item.limit, Relative):
                 return False
-            px = pixels(item.limit._replace(cq=keyword.cq), room, scale, None)
-            if px is not None and px >= 0:
-                return False
+            if not loose:
+                px = pixels(item.limit._replace(cq=keyword.cq), room, scale, None)
+                if px is not None and px >= 0:
+                    return False
             item = item.previous if isinstance(item.previous, (IntrinsicWidth, IntrinsicLimit)) else None
         return False
 
@@ -10668,20 +10670,31 @@ class Document(PageParser):
     def fit_cells(self, table, rows, room=0, scale=1):
         # 段6dz: 利用できる幅を表の幅と他の列から決める fit-content（引数なし）のセル（セル, 列）。循環する配置では空。
         # 対象は単一の列だけ（複数の列に同時にあると互いの優先幅が循環する）。colspan のセルがあるとき、表自身の width が内在寸法のとき、
-        # 固定配置のときは従来どおり。
+        # 固定配置のときは従来どおり。実際に有効な指定は表の幅で calc() を評価して判定するが、配置時の列の幅で符号が変わる calc()
+        # （calc(100% - 200px) など）に備え、有効な候補がないときは previous の連鎖に fit-content（引数なし）があるセルを候補にする。
         if table.fixed:
             return []
         own = own_frame(table.style) if not table.implicit else None
         if own is not None and own.intrinsic:
             return []
-        found = []
+        counted, possible, spanning = [], [], False
         for cells in rows:
             for cell, column, span in cells:
                 if fits_available(cell.intrinsic, room, scale):
                     if span != 1:
                         return []
-                    found.append((cell, column))
-        return found if len({column for _, column in found}) == 1 else []
+                    counted.append((cell, column))
+                elif fits_available(cell.intrinsic, room, scale, True):
+                    if span != 1:
+                        spanning = True
+                    possible.append((cell, column))
+        if counted:
+            columns = {column for _, column in counted}
+            pool = counted + [(cell, column) for cell, column in possible if column in columns]
+        else:
+            pool = [] if spanning else possible
+            columns = {column for _, column in pool}
+        return pool if len(columns) == 1 else []
 
     def cell_bound(self, cell, which, room, size, scale):
         # 段6dy: セルの min-width（which="lo"）/ max-width（"hi"）。長さ・% の指定があればそれ、なければ内在寸法キーワード
@@ -10700,30 +10713,34 @@ class Document(PageParser):
             return cell.measured[least]
 
         def resolve(item):
-            if item == "min-content":
-                return measured(True)
-            if item == "max-content":
-                return measured(False)
-            most, least = measured(False), measured(True)
-            limit = item.limit
-            if limit is None:
-                available = (room if cell.fit is None else cell.fit) if room > 0 else most
-            else:
-                if isinstance(limit, Relative):
-                    limit = limit._replace(cq=keyword.cq)
-                if percent_spec(limit) and room <= 0:
-                    return None
-                px = pixels(limit, max(0, room) * size, scale, None)
-                if px is None or px < 0:
-                    # 段6dz: 負になる calc() は、配置時と同じく直前の内在寸法の指定へ戻る（Codex 指摘）。
-                    previous = item.previous if isinstance(limit, Relative) or isinstance(item.limit, Relative) else None
-                    return resolve(previous) if isinstance(previous, (IntrinsicWidth, IntrinsicLimit)) else None
-                if not keyword.border_box and cell.edges is not None:
-                    # 測定値は枠線・余白を含む外寸。content-box の引数（内容幅）は、左右の余白・枠線を加えて外寸にそろえる（Codex 指摘）。
-                    box = Box(cell.edges, max(0, room) * size, size, scale)
-                    px += box.inset[1] + box.inset[3]
-                available = px / size
-            return min(most, max(least, round(available)))
+            # 負になる calc() は配置時と同じく直前の内在寸法の指定へ戻る（ループで解く。連なる宣言の数で再帰しない）。
+            while True:
+                if item == "min-content":
+                    return measured(True)
+                if item == "max-content":
+                    return measured(False)
+                most, least = measured(False), measured(True)
+                limit = item.limit
+                if limit is None:
+                    available = (room if cell.fit is None else cell.fit) if room > 0 else most
+                else:
+                    if isinstance(limit, Relative):
+                        limit = limit._replace(cq=keyword.cq)
+                    if percent_spec(limit) and room <= 0:
+                        return None
+                    px = pixels(limit, max(0, room) * size, scale, None)
+                    if px is None or px < 0:
+                        previous = item.previous if isinstance(item.limit, Relative) else None
+                        if not isinstance(previous, (IntrinsicWidth, IntrinsicLimit)):
+                            return None
+                        item = previous
+                        continue
+                    if not keyword.border_box and cell.edges is not None:
+                        # 測定値は枠線・余白を含む外寸。content-box の引数（内容幅）は、左右の余白・枠線を加えて外寸にそろえる（Codex 指摘）。
+                        box = Box(cell.edges, max(0, room) * size, size, scale)
+                        px += box.inset[1] + box.inset[3]
+                    available = px / size
+                return min(most, max(least, round(available)))
 
         chars = resolve(item)
         return None if chars is None else (chars * size / scale, False)

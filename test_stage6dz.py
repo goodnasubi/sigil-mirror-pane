@@ -131,6 +131,21 @@ class FallbackTests(unittest.TestCase):
                 self.assertNotEqual(without, rows(html.replace("{o}", "").replace("{w}", "")))
 
 
+    def test_the_sign_of_calc_may_depend_on_the_width_it_is_resolved_against(self):
+        # Codex 指摘: 表の幅では正、配置される列の幅では負になる calc()（calc(100% - 200px)）は、配置時に fit-content（引数なし）へ戻る。
+        # 利用できる幅は、配置で有効になる指定に合わせて適用する。
+        for name in ("plain", "th"):
+            with self.subTest(template=name):
+                self.assertEqual(render(name, "width:fit-content;width:fit-content(calc(100% - 200px))"),
+                                 render(name, "width:fit-content"))
+                self.assertNotEqual(render(name, "width:fit-content"), render(name, ""))
+
+    def test_many_fallbacks_do_not_recurse(self):
+        # Codex 指摘: 負になる指定が多数連続しても、再帰せずに（ループで）解く。入力の上限内の文書で表示できなくなってはならない。
+        chain = "max-width:fit-content;" + "max-width:fit-content(calc(1% - 100px));" * 1100
+        self.assertEqual(render("plain", chain), render("plain", "max-width:fit-content"))
+
+
 class OtherColumnsTests(unittest.TestCase):
     def test_wider_other_columns_leave_less(self):
         # 他の列に width を与えて優先幅を広げると、残りが減る（最小内容幅で下げ止まる）。
