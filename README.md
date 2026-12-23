@@ -3885,3 +3885,16 @@ grid の `justify-content` / `align-content`（段6dl）、flex の `justify-con
 
 - セル・caption・表の部品の内在幅、`fit-content(<長さ>)`、`min-width` / `max-width` の内在寸法キーワード、`table-layout:fixed` への反映。
 - 表のセルは文字単位で折り返すため、`min-content` の表の折り返しは長さ指定（`width:<合計>`）と同じ位置になる（語単位の折り返しは未対応）。
+
+## 段6dv　自動レイアウトの表の上下限と width:fit-content(<長さ>)
+
+### 対応範囲
+
+- 自動レイアウトの表自身（`<table>`、`display:table`、`display:inline-table`）の `min-width` / `max-width` に `min-content`、`max-content`、`fit-content` を指定できる。段6du で測る列幅の合計と列間隔から最小・最大内容幅を求め、下限と上限が競合した場合は下限を優先する。
+- `fit-content` の上下限は利用できる幅を、`width:fit-content(<長さ>)` は引数を、最小内容幅から最大内容幅の範囲に収める。引数の長さ・割合と `@supports` の判定は段6cv と共通。`auto`、`fr`、負の長さ、空の括弧などはその宣言だけを無視する。
+- `test_stage6dv.py` に試験を追加。既存の `test_stage6cv.py` は表の上下限を対応するキーワード幅と比較し、`test_stage6du.py` は表の `width:fit-content(100px)` の期待値を無指定から最小内容幅へ変更した。
+
+### 現行維持・未対応
+
+- 表の無指定・`auto`・長さ・割合・引数なしキーワードの幅、長さ・割合の上下限、列幅の配分規則は従来どおり。セル・caption・表の部品、`table-layout:fixed` への反映、表の上下限の引数付き `fit-content()`、高さ側の拡張は対象外。
+- `MAX_*` と信頼境界は変更せず、画像・動画・サブリソースの取得は行わない。

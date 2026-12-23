@@ -168,7 +168,7 @@ class UnchangedTests(unittest.TestCase):
         base = rows(table(""))
         self.assertEqual(rows(table("width:auto")), base)
         self.assertEqual(rows(table("table-layout:fixed;width:max-content")), rows(table("table-layout:fixed")))
-        self.assertEqual(rows(table("width:fit-content(100px)")), base)       # fit-content(<長さ>) は従来どおり
+        self.assertEqual(rows(table("width:fit-content(100px)")), rows(table("width:min-content")))
         self.assertEqual(rows(table("width:176px")), rows(table("width:min-content")))
 
     def test_cell_keywords_caption_and_min_max_keywords_are_unchanged(self):
