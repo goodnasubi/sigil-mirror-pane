@@ -3976,3 +3976,23 @@ grid の `justify-content` / `align-content`（段6dl）、flex の `justify-con
 - caption・表の部品の内在幅、`table-layout:fixed` への反映、高さ側の拡張。
 - 長さの `min-width` と内在寸法キーワードの `max-width` が競合するとき、セルの中身の折り返しはキーワードの上限が勝つ（段6cv・6dy からの既存の挙動で、CSS では `min-width` が勝つ。表自身は段6dw で直し済み）。
 - 複数の列に同時に `fit-content`（引数なし）があるときの、互いの優先幅を使った循環の解決。
+
+## 段6ea　自動レイアウトの表のセルの長さの min-width と内在寸法キーワードの max-width の競合
+
+### 対応範囲
+
+- 自動レイアウト（既定の `table-layout:auto`）の表のセル（`td`・`th`・`display:table-cell`）で、長さ・`%`・`calc()` の `min-width` と、内在寸法キーワードの `max-width`（`min-content` / `max-content` / `fit-content` / `fit-content(<長さ>)`）が競合するとき、CSS どおり `min-width` が勝つ（上限が下限より小さいときは、上限を下限と同じ値として扱う）。セルの中身の折り返しと列幅・次のセルの位置が、等価な長さ指定（`min-width:<長さ>; max-width:<同じ長さ>`）と一致する。
+- 着手前の実測（幅320の包含ブロック、41字の長い列と12字の短い列の2列、枠線2px）: `min-width:160px; max-width:fit-content`（キーワードの解決値は96px）は、列幅・次のセルの位置は下限に従い（x=178。等価な長さ指定と同じ）、セルの中身だけがキーワードの上限の幅（9行）で折り返していた（等価な長さ指定は5行）。`min-content` / `fit-content(40px)` は14行、`max-content`（解決値が下限未満になる短い内容）も同様に中身が上限で折り返していた。ViewerError にはならない。
+- 実装: ブロックの配置で、セル自身の内在寸法の上限（`max-width`）を適用した後に、長さの `min-width` を再び適用する（段6dw が表自身に行っているのと同じ規則をセルへ）。`box-sizing:border-box`・padding・入れ子の表・`display:table` / `inline-table` も同じ経路で一致する。
+
+### 現行維持
+
+- キーワードの解決値が下限以上のときは、従来どおりキーワードの上限が効く（下限と等しい例・下回らない例を、解決した上限値の長さ対照例と一致で固定）。
+- 逆向きの競合（キーワードの `min-width` と長さの `max-width`）、長さ同士・キーワード同士の競合、表自身の上下限（段6dw）、`width` が長さの `min-width` と競合する場合の `width` 側の扱い、`table-layout:fixed`、caption、高さ側、複数の列に同時に `fit-content`（引数なし）があるときの循環は変えない。
+- 既存試験の期待値の差し替えはない（セルの長さの `min-width` と内在寸法キーワードの `max-width` の競合を固定した既存試験はなかった）。
+- `MAX_*` と信頼境界は変更せず、画像・動画・サブリソースの取得は行わない。
+
+### 未対応
+
+- caption・表の部品の内在幅、`table-layout:fixed` への反映、高さ側の拡張。
+- 複数の列に同時に `fit-content`（引数なし）があるときの、互いの優先幅を使った循環の解決。
