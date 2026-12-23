@@ -7210,6 +7210,10 @@ class Document(PageParser):
                                     and minimum is not None):
                                 # 段6dw: 表自身は、数値の min-width を内在寸法の上限（max-width:fit-content(<長さ>) など）より優先する。
                                 content = max(content, pixels(minimum, width, scale))
+                            elif keyword.hi and not keyword.lo and getattr(keyword, "cell", False) and minimum is not None:
+                                # 段6ea: セル自身も同じく、長さの min-width を内在寸法の上限（max-width:fit-content など）より優先する
+                                # （上限が下限より小さいときは、上限を下限と同じ値として扱う）。キーワードの min-width は従来どおり。
+                                content = max(content, pixels(minimum, width, scale))
                         box.width = min(width, content + sides)
                         if not floating and (frame.edges[1].auto or frame.edges[3].auto):
                             # 段6bo: 左右の margin:auto が余り（外寸の幅との差）を吸収する。両側は半分ずつ（中央寄せ）、
