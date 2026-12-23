@@ -91,7 +91,7 @@ class StackedSpanTests(unittest.TestCase):
 
     def table(self, cols, first, count=1):
         rows = "".join(f'<tr><td colspan="2"{first}>r{i}</td>{REST}</tr>' for i in range(count))
-        return f"<table>{cols}{rows}</table>"
+        return f'<table style="border-collapse:collapse">{cols}{rows}</table>'   # 段6eh: 列の罫線は collapse でだけ描く
 
     def test_spanning_cell_gets_the_first_background(self):
         self.assertEqual([f[4] for f in fills(self.table(self.TWO, ""))], ["#00ff00"])
@@ -174,7 +174,8 @@ class ColumnOverCellTests(unittest.TestCase):
 
     def test_separate_and_plain_tables_are_unchanged(self):
         html = col_table("4px solid #f00", "1px solid #000").replace("collapse", "separate")
-        self.assertEqual(sides(html), [[0, 1, 2, 3], [0, 1, 2, 3]])
+        # 段6eh: 期待値の差し替え。separate では列の罫線は描かない（セル自身の罫線だけ）。
+        self.assertEqual(sides(html), [[0, 1, 2, 3]])
 
 
 class TableBorderTests(unittest.TestCase):

@@ -108,7 +108,8 @@ class ColumnPaintTests(unittest.TestCase):
         self.assertEqual(cell["background"], "#00ff00")
 
     def test_column_border_loses_on_sides_the_cell_has(self):
-        html = ('<table><colgroup><col style="border:1px solid #0000ff"></colgroup>'
+        # 段6eh: 列・列グループの罫線は border-collapse: collapse でだけ描く（separate では無視。仕様の差分）。
+        html = ('<table style="border-collapse:collapse"><colgroup><col style="border:1px solid #0000ff"></colgroup>'
                 '<tr><td style="border-left:2px solid #ff0000">a</td></tr></table>')
         sides = {side for _, _, _, _, lines in borders(html) for side, *_ in lines}
         self.assertIn(1, sides)
@@ -247,13 +248,15 @@ class ReviewFixTests(unittest.TestCase):
         self.assertEqual(got, [[], [0, 1, 2, 3]])
 
     def test_group_and_column_paint_are_combined(self):
-        html = ('<table><colgroup style="background-color:#ff0000"><col style="border:1px solid #0000ff"></colgroup>'
+        # 段6eh: 列・列グループの罫線は border-collapse: collapse でだけ描く（separate では無視。仕様の差分）。
+        html = ('<table style="border-collapse:collapse"><colgroup style="background-color:#ff0000"><col style="border:1px solid #0000ff"></colgroup>'
                 '<tr><td>a</td></tr></table>')
         self.assertEqual([f[4] for f in fills(html)], ["#ff0000"])
         self.assertTrue(borders(html))
 
     def test_col_color_and_opacity(self):
-        html = '<table><colgroup><col style="color:#0000ff;border:1px solid"></colgroup><tr><td>a</td></tr></table>'
+        # 段6eh: 列・列グループの罫線は border-collapse: collapse でだけ描く（separate では無視。仕様の差分）。
+        html = '<table style="border-collapse:collapse"><colgroup><col style="color:#0000ff;border:1px solid"></colgroup><tr><td>a</td></tr></table>'
         colors = {c for _, _, _, _, lines in borders(html) for _, _, _, c in lines}
         self.assertEqual(colors, {"#0000ff"})
 

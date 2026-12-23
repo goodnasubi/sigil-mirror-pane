@@ -168,7 +168,8 @@ class StackedColumnTests(unittest.TestCase):
         self.assertEqual(fills(f"<table>{col}<tr><td>c0</td>{cells}</tr></table>"), [])
 
     def test_borders_use_left_right_on_each_cell_and_top_bottom_on_first_and_last(self):
-        got = sides(f"<table>{self.COL}<tr>{ROWS}</tr><tr>{ROWS}</tr><tr>{ROWS}</tr></table>")
+        # 段6eh: 列・列グループの罫線は border-collapse: collapse でだけ描く（separate では無視。仕様の差分）。
+        got = sides(f"<table style='border-collapse:collapse'>{self.COL}<tr>{ROWS}</tr><tr>{ROWS}</tr><tr>{ROWS}</tr></table>")
         # 縦に並ぶ 3 つのセル（c0）: 左右は全て、上は最初、下は最後。
         self.assertEqual(got, [[0, 1, 3], [1, 3], [1, 2, 3]])
 
@@ -232,16 +233,19 @@ class GroupFrameTests(unittest.TestCase):
         return sorted((x, y, sorted(side for side, *_ in lines)) for x, y, _, _, lines in borders(html, **kw))
 
     def test_group_border_encloses_all_columns(self):
-        got = [sorted(side for side, *_ in lines) for *_, lines in borders(f"<table>{self.GROUP}{self.BODY}</table>")]
+        # 段6eh: 列・列グループの罫線は border-collapse: collapse でだけ描く（separate では無視。仕様の差分）。
+        got = [sorted(side for side, *_ in lines) for *_, lines in borders(f"<table style='border-collapse:collapse'>{self.GROUP}{self.BODY}</table>")]
         # 4 セル: 左上は上・左、右上は上・右、左下は下・左、右下は下・右（グループ全体を囲む 1 つの枠）。
         self.assertEqual(sorted(got), [[0, 1], [0, 3], [1, 2], [2, 3]])
 
     def test_single_column_group_gets_all_four_sides(self):
-        html = '<table><colgroup style="border:2px solid #f00"><col></colgroup><tr><td>a</td><td>b</td></tr></table>'
+        # 段6eh: 列・列グループの罫線は border-collapse: collapse でだけ描く（separate では無視。仕様の差分）。
+        html = '<table style="border-collapse:collapse"><colgroup style="border:2px solid #f00"><col></colgroup><tr><td>a</td><td>b</td></tr></table>'
         self.assertEqual(sides(html), [[0, 1, 2, 3]])
 
     def test_column_own_border_wins_over_the_group_on_the_same_side(self):
-        html = ('<table><colgroup style="border:2px solid #f00"><col style="border-top:3px solid #00f"><col></colgroup>'
+        # 段6eh: 列・列グループの罫線は border-collapse: collapse でだけ描く（separate では無視。仕様の差分）。
+        html = ('<table style="border-collapse:collapse"><colgroup style="border:2px solid #f00"><col style="border-top:3px solid #00f"><col></colgroup>'
                 f"{self.BODY}</table>")
         top_lines = [line for b in borders(html) for line in b[4] if line[0] == 0]
         # 最初の行の上辺: 左の列は自身の 3px 青、右の列はグループの 2px 赤。
@@ -254,29 +258,32 @@ class GroupFrameTests(unittest.TestCase):
         self.assertEqual([line[3] for line in got], ["#000000"])
 
     def test_hidden_and_collapsed_parts_get_no_frame(self):
-        hidden = f'<table><colgroup style="border:2px solid #f00;visibility:hidden"><col><col></colgroup>{self.BODY}</table>'
+        # 段6eh: 列・列グループの罫線は border-collapse: collapse でだけ描く（separate では無視。仕様の差分）。
+        hidden = f'<table style="border-collapse:collapse"><colgroup style="border:2px solid #f00;visibility:hidden"><col><col></colgroup>{self.BODY}</table>'
         self.assertEqual(borders(hidden), [])
-        collapsed = ('<table><colgroup style="border:2px solid #f00;visibility:collapse"><col><col></colgroup>'
+        collapsed = ('<table style="border-collapse:collapse"><colgroup style="border:2px solid #f00;visibility:collapse"><col><col></colgroup>'
                      f'<col>{self.BODY}</table>')
         self.assertEqual(borders(collapsed), [])
-        none = f'<table><colgroup style="border:2px solid #f00;display:none"><col><col></colgroup>{self.BODY}</table>'
+        none = f'<table style="border-collapse:collapse"><colgroup style="border:2px solid #f00;display:none"><col><col></colgroup>{self.BODY}</table>'
         self.assertEqual(borders(none), [])
         # 詰めた行にも描かない。枠の上辺は残る最初の行へ移る。
-        row = (f'<table>{self.GROUP}<tr style="visibility:collapse"><td>a</td><td>b</td></tr>'
+        row = (f'<table style="border-collapse:collapse">{self.GROUP}<tr style="visibility:collapse"><td>a</td><td>b</td></tr>'
                '<tr><td>c</td><td>d</td></tr></table>')
         got = sorted(sorted(side for side, *_ in lines) for *_, lines in borders(row))
         self.assertEqual(got, [[0, 1, 2], [0, 2, 3]])
-        hidden_cell = (f'<table>{self.GROUP}<tr><td style="visibility:hidden">a</td><td>b</td></tr></table>')
+        hidden_cell = (f'<table style="border-collapse:collapse">{self.GROUP}<tr><td style="visibility:hidden">a</td><td>b</td></tr></table>')
         self.assertEqual(len(borders(hidden_cell)), 1)
 
     def test_first_column_collapsed_moves_the_left_edge(self):
-        html = ('<table><colgroup style="border:2px solid #f00"><col style="visibility:collapse"><col><col></colgroup>'
+        # 段6eh: 列・列グループの罫線は border-collapse: collapse でだけ描く（separate では無視。仕様の差分）。
+        html = ('<table style="border-collapse:collapse"><colgroup style="border:2px solid #f00"><col style="visibility:collapse"><col><col></colgroup>'
                 "<tr><td>a</td><td>b</td><td>c</td></tr></table>")
         got = sorted(sorted(side for side, *_ in lines) for *_, lines in borders(html))
         self.assertEqual(got, [[0, 1, 2], [0, 2, 3]])
 
     def test_css_column_group(self):
-        html = ('<div style="display:table"><div style="display:table-column-group;border:2px solid #f00">'
+        # 段6eh: 列・列グループの罫線は border-collapse: collapse でだけ描く（separate では無視。仕様の差分）。
+        html = ('<div style="display:table;border-collapse:collapse"><div style="display:table-column-group;border:2px solid #f00">'
                 '<div style="display:table-column"></div><div style="display:table-column"></div></div>'
                 '<div style="display:table-row"><div style="display:table-cell">a</div>'
                 '<div style="display:table-cell">b</div></div></div>')
