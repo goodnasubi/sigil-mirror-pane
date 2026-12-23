@@ -5118,6 +5118,12 @@ class Stylesheet:
                 edges = tuple(edge._replace(margin=0, auto=False) for edge in edges)
                 if edges == EMPTY_EDGES:
                     edges = None
+            # 段6ei: border-collapse: collapse の表自身の padding は適用しない（枠はセルの外縁の罫線と一致する）。
+            # separate では従来どおり表の内側の余白になる。表自身の border・margin は変えない。
+            if edges and (tag == "table" or is_table_disp) and props.get("border-collapse", parent.bcoll) == "collapse":
+                edges = tuple(edge._replace(padding=0) for edge in edges)
+                if edges == EMPTY_EDGES:
+                    edges = None
         if edges and not visible:
             # 子が visible に戻っても、親の枠は幅だけを残す。
             edges = tuple(edge._replace(color="transparent") for edge in edges)

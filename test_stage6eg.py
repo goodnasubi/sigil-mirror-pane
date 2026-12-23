@@ -96,5 +96,6 @@ class RowEdgesTests(unittest.TestCase):
         self.assertEqual(render("td", "", "height:max-content"), render("td", ""))
         html = '<table style="border-collapse:collapse;T"><caption style="C">cap</caption><tr><td>a</td></tr></table>'
         style = "padding:6px;border:4px solid"
-        self.assertEqual(rows(html.replace("T", style).replace("C", "")), [("cap", 10, 10), ("a", 10, 30)])
+        # 段6ei: 期待値の差し替え。collapse の表自身の padding は適用しない（枠線 4px だけが内側へ入る。従来は padding 6px も入っていた）。
+        self.assertEqual(rows(html.replace("T", style).replace("C", "")), [("cap", 4, 4), ("a", 4, 24)])
         self.assertEqual(rows(html.replace("T", "").replace("C", style)), [("cap", 10, 10), ("a", 0, 40)])

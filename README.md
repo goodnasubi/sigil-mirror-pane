@@ -4139,3 +4139,23 @@ grid の `justify-content` / `align-content`（段6dl）、flex の `justify-con
 ### 未対応
 
 - 幅不足時の縦並び表示での、表自身の罫線と列の罫線の競合（従来の近似のまま）。複数行をまたぐセルの途中で変わる行罫線の区間分割、collapse で表自身の padding、列間の文字区切り部分の描画も扱わない。
+
+## 段6ei　collapse の表自身の padding
+
+### 対応範囲
+
+- 仕様（CSS Tables 3・CSS 2.1 の表モデル）では、`border-collapse:collapse` の表の枠はセルの外縁の罫線と一致し、表自身の `padding` は適用されない。HTML の `table`、`display:table` / `inline-table`、入れ子の表のいずれも、`collapse` では表自身の `padding`（上下左右・`%`・`calc()`・負値）を無視する。`padding` なしの対照例と、セルの位置・表の大きさ・罫線の位置・折り返しが一致する（`width`・`height`・`box-sizing:border-box`・表自身の `border`・`margin` との併用を含む）。`border-collapse` は継承するので、継承で `collapse` になった入れ子の表も同じ。
+- 着手前の実測（幅320の包含ブロック、`border:2px solid` のセル2つ、`table-layout` は auto・fixed、`display:table` / `inline-table` / HTML の table）: `padding:10px` を指定すると、`collapse` でも表の中の先頭のセルが左へ 10px、上へ 10px 内側に入り（x が 2 から 12 へ、最後の行の y が 124 から 144 へ）、`separate` と同じ配置になっていた。罫線の本数・種類は対照と同じ。ViewerError にはならない。`separate` は仕様どおり余白が入っていた。
+- `separate` の表自身の `padding`、表自身の `border`・`margin`、caption の `padding`・`border`・`margin`、セル自身の `padding`・`border` は従来どおり。
+
+### 現行維持
+
+- 段6efの内部表要素の margin 無視、段6egの行・行グループの扱い、段6ehの列・列グループの `border` は変更しない。`MAX_*`・信頼境界は変更せず、画像・動画・サブリソースは取得しない。
+
+### 仕様の差分
+
+- `collapse` の表自身の `padding` が配置へ影響しなくなる（表自身の padding が効く近似の解消）。既存試験の期待値の差し替えはない。
+
+### 未対応
+
+- 幅不足時の縦並び表示での、表自身の罫線と列の罫線の競合。複数行をまたぐセルの途中で変わる行罫線の区間分割、列間の文字区切り部分の描画も扱わない。高さ側の内在寸法キーワードの拡張、複数列同時の `fit-content` の循環解決、colspan の上下限換算、固定配置の `width` キーワード、`fit-content(<割合>)`、caption・表の部品の内在幅も扱わない。
