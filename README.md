@@ -3996,3 +3996,22 @@ grid の `justify-content` / `align-content`（段6dl）、flex の `justify-con
 
 - caption・表の部品の内在幅、`table-layout:fixed` への反映、高さ側の拡張。
 - 複数の列に同時に `fit-content`（引数なし）があるときの、互いの優先幅を使った循環の解決。
+
+## 段6eb　自動レイアウトの表のセルの内在寸法キーワードの min-width と長さの max-width の競合（現行維持の固定）
+
+### 対応範囲
+
+- 自動レイアウト（既定の `table-layout:auto`）の表のセル（`td`・`th`・`display:table-cell`）で、内在寸法キーワードの `min-width`（`min-content` / `max-content` / `fit-content` / `fit-content(<長さ>)`）と、長さ・`%`・`calc()` の `max-width` が競合するとき、すでに CSS どおり `min-width` が勝つ（キーワードの解決値が上限より大きいとき、上限は下限と同じ値として扱う）ことを、実測のうえ試験（`test_stage6eb.py`）で固定した。実装（`kagami.py`）は変更していない。
+- 着手前の実測（幅320の包含ブロック、41字の長い列と12字の短い列の2列、枠線2px。値は「長い列の行数 / 次のセルの x」）: `min-width:fit-content; max-width:40px` は 9 行 / 114、等価な長さ指定 `min-width:96px; max-width:40px` も 9 行 / 114（一致）。`min-width:min-content; max-width:40px` は 14 行 / 82。`min-width:fit-content(120px); max-width:60px` は 6 行 / 146 で、`min-width:120px; max-width:60px` と一致。`min-width:max-content; max-width:80px` は全文が1行（次のセルは x=688）で、`max-width` は効かない。上限だけの `max-width:80px` は 11 行 / 98。ViewerError にはならない。
+- 対照例との一致: `min-content` / `fit-content` を解決値（px。雛形ごとに実測）に置き換えた `min-width:<解決値>; max-width:<同じ上限>` と、列幅・折り返し・次のセルの位置が一致する（上限が解決値より小さい例・等しい例・大きい例、上限が長さ・`calc()`・`%` の例、`max-content` は `min-width:max-content` だけの場合と一致）。`td`・`th`・`display:table-cell`、表の `width:100%`・`margin:auto`、`display:inline-table`、入れ子の表、`box-sizing:border-box`、padding、`width` が加わる場合、宣言順が逆の場合で確認。
+- 原因（なぜ既に一致しているか）: 中身の幅は、長さの `min-width` と `max-width` を先に適用し、その後にセル自身のキーワードの `min-width` を適用するため、キーワードの下限が常に上限に勝つ。列幅も段6dy の上下限（下限を優先）で同じ。
+
+### 現行維持
+
+- 段6ea の向き（長さの `min-width` とキーワードの `max-width`）、長さ同士・キーワード同士の競合、表自身の上下限（段6dw）、`width` と上下限の関係、`table-layout:fixed`、caption、高さ側、複数列同時 `fit-content`（引数なし）の循環は変えない（実装を変えていないので、上下限の組み合わせと7種類の雛形の着手前後の比較は同一）。
+- `MAX_*` と信頼境界は変更せず、画像・動画・サブリソースの取得は行わない。既存試験の期待値の差し替えはない。
+
+### 未対応
+
+- caption・表の部品の内在幅、`table-layout:fixed` へのキーワードの反映（`table-layout:fixed` では、セルのキーワードの `min-width` と長さの `min-width` で配置が異なる）、高さ側の拡張。
+- 複数の列に同時に `fit-content`（引数なし）があるときの、互いの優先幅を使った循環の解決。
