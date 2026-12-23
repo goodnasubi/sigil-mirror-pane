@@ -67,9 +67,14 @@ class TableBoundsTests(unittest.TestCase):
         for style in ("width:fit-content(220px)", "max-width:min-content", "min-width:max-content"):
             with self.subTest(style=style):
                 self.assertEqual(rows(table("table-layout:fixed;" + style)), rows(table("table-layout:fixed")))
-                for html in (table().replace("border:", style + ";border:"),
-                             table().replace("<tr>", f'<caption style="{style}">aa bb</caption><tr>')):
-                    self.assertEqual(rows(html), rows(html.replace(style, "")))
+                cell = table().replace("border:", style + ";border:")
+                caption = table().replace("<tr>", f'<caption style="{style}">aa bb</caption><tr>')
+                if style == "max-width:min-content":
+                    # 段6dy: セルの上下限の内在寸法キーワードは対応した（期待値の差し替え。test_stage6dy.py で固定）。
+                    self.assertNotEqual(rows(cell), rows(cell.replace(style, "")))
+                else:
+                    self.assertEqual(rows(cell), rows(cell.replace(style, "")))
+                self.assertEqual(rows(caption), rows(caption.replace(style, "")))
         self.assertEqual(rows(table("width:100%;max-width:68.75%")), rows(table("width:220px")))
         self.assertEqual(rows(table("width:20px;min-width:220px")), rows(table("width:220px")))
         # 段6dw: 表の上下限の fit-content(<長さ>) は対応した（期待値の差し替え。test_stage6dw.py で固定）。

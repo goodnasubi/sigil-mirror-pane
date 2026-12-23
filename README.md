@@ -3934,3 +3934,23 @@ grid の `justify-content` / `align-content`（段6dl）、flex の `justify-con
 
 - セルの `min-width` / `max-width` の内在寸法キーワード、caption・表の部品の内在幅、`table-layout:fixed` への反映、高さ側の拡張。
 - 利用できる幅から他列の優先幅と列間隔を引いた残りを `fit-content`（引数なし）の基準にすること。現状はセルの置かれる列幅（ブロックと同じ定義）を基準にする。
+
+## 段6dy　自動レイアウトの表のセルの min-width / max-width: min-content / max-content / fit-content / fit-content(<長さ>)
+
+### 対応範囲
+
+- 自動レイアウト（既定の `table-layout:auto`）の表のセル（`td`・`th`・`display:table-cell`）自身の `min-width` / `max-width` の `min-content` / `max-content` / `fit-content`（引数なし）/ `fit-content(<長さ>)` を、セルの内容の最小・最大内容幅（段6du・6dx の計測と同じ定義）から長さへ換算し、段6bx・6dr〜6ds の長さの `min-width` / `max-width` と同じ仕組みで列幅の下限・上限へ反映する。従来は auto と同じに丸めていた（実測: 最小例の `aaaa bbbb` のセルで `max-width:min-content` / `max-content` / `fit-content` / `fit-content(100px)` が全て無指定と同じ 1 行・次のセル左 178）。
+- セルの中身の折り返し幅は、段6cv のブロックと同じ仕組み（枠の内在寸法）で解決する。`min-content` は最長語（区切りの空白を含む）、`max-content` は折り返さない幅、`fit-content(<長さ>)` は `min(最大内容幅, max(最小内容幅, 引数))`、`fit-content`（引数なし）はセルを置く列の幅を基準にする。最小例では `max-width:min-content` が `max-width:88px`、`max-width:max-content` が `max-width:160px`、`fit-content(100px)` が `100px` と一致する。
+- `min-width` と `max-width` が競合したら `min-width` が勝つ。`colspan` セルの `min-width`（段6ds の配分）、`width`（長さ・キーワード）の指定がある他のセル・`col` 要素、入れ子の表、表幅が確定している表、左右 `margin:auto`、`display:table` / `inline-table` も、等価な長さの上下限と同じ配置になる。引数の構文・不正値と `@supports` の判定は段6cv と共通（不正な宣言だけを無視）。
+
+### 現行維持
+
+- セルの `width`（`auto`・無指定・長さ・`%`・キーワード。段6dx）、セルの長さ・`%` の `min-width` / `max-width`、表自身のキーワードと上下限（段6du〜6dw）、`table-layout:fixed`（キーワードを数えない）、caption、表の部品（行・行グループ・列）は従来どおり。
+- 既存試験の期待値の差し替え（セルの上下限の内在寸法キーワードを auto と同じとしていた期待）: 段6dv `test_unchanged`（セルの `max-width:min-content`）、段6dw `test_fixed_cells_captions`（セルの `max-width:fit-content(100px)`）、段6dx `test_other_widths_and_bounds`（セルの `max-width:min-content`）、段6dc `test_table_parts_stay_auto`（セルの `max-width:fit-content(40px)`）。`test_stage6dy.py` で固定。広げるだけで効かない `min-width`（内容の最大幅以下のキーワード）は従来と同じ配置のまま。
+- `MAX_*` と信頼境界は変更せず、画像・動画・サブリソースの取得は行わない。
+
+### 未対応
+
+- caption・表の部品の内在幅、`table-layout:fixed` への反映、高さ側の拡張。
+- `fit-content`（引数なし）の基準を「表の利用可能幅から他列の優先幅と列間隔を引いた残り」とすること（現状はセルを置く列の幅）。
+- 列そのものを最小内容幅へ縮めること（段6dr の規則: 指定幅は列を広げるだけ）。

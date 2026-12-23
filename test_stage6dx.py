@@ -102,11 +102,13 @@ class UnchangedTests(unittest.TestCase):
                 self.assertEqual(rows(fixed.replace("{w}", style)), base)
 
     def test_other_widths_and_bounds(self):
-        # 長さの width、width:auto・無指定、セルの min-width / max-width の内在寸法キーワードは従来どおり。
+        # 長さの width、width:auto・無指定は従来どおり。セルの min-width / max-width の内在寸法キーワードは段6dy で対応した
+        # （期待値の差し替え。test_stage6dy.py で固定）。広げるだけで効かない min-width は無指定と同じ。
         self.assertEqual(render("plain", "width:auto"), render("plain", ""))
-        for style in ("min-width:max-content", "max-width:min-content", "min-width:fit-content(20px)"):
+        for style in ("min-width:max-content", "min-width:fit-content(20px)"):
             with self.subTest(style=style):
                 self.assertEqual(render("plain", style), render("plain", ""))
+        self.assertNotEqual(render("plain", "max-width:min-content"), render("plain", ""))
 
     def test_table_itself_and_caption(self):
         html = '<table style="{t}"><caption style="{c}">aaaa bbbb cccc</caption><tr>%s%s</tr></table>' % (CELL.replace("{w}", ""), OTHER)
