@@ -2696,11 +2696,22 @@ def cell_style(style, fixed):
     return style
 
 
-def fits_available(keyword, room=0, scale=1, loose=False):
+def has_fit(keyword):
+    # 段6dz: width / min-width / max-width の指定（previous の連鎖を含む）に fit-content（引数なし）があるか（calc() の符号は見ない）。
+    if not keyword:
+        return False
+    for item in (keyword if keyword.kind else None, keyword.lo, keyword.hi):
+        while item:
+            if item == "fit-content" and item.limit is None:
+                return True
+            item = item.previous if isinstance(item.previous, (IntrinsicWidth, IntrinsicLimit)) else None
+    return False
+
+
+def fits_available(keyword, room=0, scale=1):
     # 段6dz: セルの width / min-width / max-width のどれかが、実際に有効な指定として fit-content（引数なし）か。
-    # room は表の幅（px）。calc() の引数がその幅で負になるときだけ、配置時と同じく直前の指定（previous）へ戻る
-    # （正なら後勝ちのその指定が有効で、上書きされた過去の宣言は数えない）。
-    # loose のときは、calc() の符号に依らず previous の連鎖に fit-content（引数なし）があれば true（配置時の幅で符号が変わる場合の候補）。
+    # room は配置時にセルが受け取る幅（px。配置と同じ基準幅で calc() を評価する）。calc() の引数がその幅で負になるときだけ、
+    # 配置時と同じく直前の指定（previous）へ戻る（正なら後勝ちのその指定が有効で、上書きされた過去の宣言は数えない）。
     if not keyword:
         return False
 
@@ -2710,10 +2721,9 @@ def fits_available(keyword, room=0, scale=1, loose=False):
                 return True
             if not isinstance(item.limit, Relative):
                 return False
-            if not loose:
-                px = pixels(item.limit._replace(cq=keyword.cq), room, scale, None)
-                if px is not None and px >= 0:
-                    return False
+            px = pixels(item.limit._replace(cq=keyword.cq), room, scale, None)
+            if px is not None and px >= 0:
+                return False
             item = item.previous if isinstance(item.previous, (IntrinsicWidth, IntrinsicLimit)) else None
         return False
 
@@ -10034,70 +10044,75 @@ class Document(PageParser):
             return natural
 
         natural = arrange()
+        def settle(natural):
+            # 段6bx: 収まらないときも min-width は下げず、他の列から引く（合計が room を超えることはある）。
+            # min-width: 0 のような実効値のない指定だけのときは apply_column_limits が False を返すので、
+            # その場合は従来の縮小へ落とす（レビュー指摘 P2）。
+            if sum(natural) > room and not (
+                    (any(limit[0] is not None for limit in table.col_limits) or
+                     any(self.cell_bound(cell, "lo", room, size, scale) is not None
+                         for cells in rows for cell, _, span in cells if span == 1)) and
+                    self.apply_column_limits(table, rows, natural, room, size, scale, room)):
+                floors = None
+                own = own_frame(table.style) if not table.implicit and not table.fixed else None
+                if own is not None and own.intrinsic:
+                    # 段6du: 表自身の width が min-content / max-content / fit-content のときは、縮める下限に列ごとの最小内容幅を使う
+                    # （均等に縮めると、折り返せない内容が隣の列と重なる）。合計が room に収まらないときだけ従来の縮小へ落とす。
+                    floors = [1] * count
+                    for cells in rows:
+                        for cell, column, span in cells:
+                            if span == 1:
+                                floors[column] = max(floors[column], min(self.measure(cell.blocks, True, "hard"), natural[column]))
+                    # またがるセルは、またがる列の幅と間隔の合計がそのセルの最小内容幅を下回らないよう、最後の列の下限を広げる。
+                    # 列を共有する交差した colspan でも合計が過大にならないよう、右端の列が小さい順に（区間の被覆と同じ貪欲法で）広げる。
+                    spans = sorted(((column + span, column, span, cell) for cells in rows for cell, column, span in cells if span > 1),
+                                   key=lambda item: item[:3])
+                    for end, column, span, cell in spans:
+                        need = min(self.measure(cell.blocks, True, "hard"), available)
+                        have = sum(floors[column:end]) + (span - 1) * gap
+                        if need > have:
+                            floors[end - 1] += need - have
+                    if sum(floors) > room:
+                        floors = None
+                if floors is not None:
+                    natural_before = list(natural)
+                    cap = max(natural)
+                    while cap > 1 and sum(max(f, min(w, cap)) for f, w in zip(floors, natural)) > room:
+                        cap -= 1
+                    wide = [column for column, w in enumerate(natural) if w > cap and floors[column] <= cap]
+                    for column, w in enumerate(natural):
+                        natural[column] = max(floors[column], min(w, cap))
+                    extra = room - sum(natural)
+                    for column in wide:   # 余りは、縮めた列へ 1 字ずつ（従来の縮小と同じ）
+                        if extra > 0 and natural[column] < natural_before[column]:
+                            natural[column] += 1
+                            extra -= 1
+                else:
+                    # 狭い列は自然な幅のまま残し、残りの幅を広い列で等しく分ける。
+                    rest, left = room, count
+                    for w in sorted(natural):
+                        if w * left > rest:
+                            break
+                        rest, left = rest - w, left - 1
+                    cap, extra = divmod(rest, left)
+                    for column, w in enumerate(natural):
+                        if w > cap:
+                            natural[column] = cap + (extra > 0)
+                            extra -= 1
+            return natural
+
         # 段6dz: セルの width / min-width / max-width の fit-content（引数なし）の「利用できる幅」は、表の幅（room）から対象列以外の列の
         # 優先幅（上で求めた各列の幅。指定幅・上下限・col を反映済み）を引いた残り。列間隔は room から除いてあり、列ごとに 1 回だけ数える。
         # 基準が循環する配置（複数の列に fit-content のセル・colspan のセル・表自身の内在寸法）は従来どおり表の幅（上下限）・列幅（配置）を使う。
-        fit_cells = self.fit_cells(table, rows, max(0, room) * size, scale)
+        # 対象かどうかは、新しい解決の前の配置時の列幅（settle 後）で calc() を評価した、実際に有効な指定で判定する（候補があるときだけ求める）。
+        fit_cells = self.fit_cells(table, rows, lambda: settle(list(natural)), gap, size, scale)
         fit_ids = {id(cell) for cell, _ in fit_cells}
         if fit_cells:
             others = sum(natural) - natural[fit_cells[0][1]]
             for cell, column in fit_cells:
                 cell.fit = room - others
             natural = arrange()
-        # 段6bx: 収まらないときも min-width は下げず、他の列から引く（合計が room を超えることはある）。
-        # min-width: 0 のような実効値のない指定だけのときは apply_column_limits が False を返すので、
-        # その場合は従来の縮小へ落とす（レビュー指摘 P2）。
-        if sum(natural) > room and not (
-                (any(limit[0] is not None for limit in table.col_limits) or
-                 any(self.cell_bound(cell, "lo", room, size, scale) is not None
-                     for cells in rows for cell, _, span in cells if span == 1)) and
-                self.apply_column_limits(table, rows, natural, room, size, scale, room)):
-            floors = None
-            own = own_frame(table.style) if not table.implicit and not table.fixed else None
-            if own is not None and own.intrinsic:
-                # 段6du: 表自身の width が min-content / max-content / fit-content のときは、縮める下限に列ごとの最小内容幅を使う
-                # （均等に縮めると、折り返せない内容が隣の列と重なる）。合計が room に収まらないときだけ従来の縮小へ落とす。
-                floors = [1] * count
-                for cells in rows:
-                    for cell, column, span in cells:
-                        if span == 1:
-                            floors[column] = max(floors[column], min(self.measure(cell.blocks, True, "hard"), natural[column]))
-                # またがるセルは、またがる列の幅と間隔の合計がそのセルの最小内容幅を下回らないよう、最後の列の下限を広げる。
-                # 列を共有する交差した colspan でも合計が過大にならないよう、右端の列が小さい順に（区間の被覆と同じ貪欲法で）広げる。
-                spans = sorted(((column + span, column, span, cell) for cells in rows for cell, column, span in cells if span > 1),
-                               key=lambda item: item[:3])
-                for end, column, span, cell in spans:
-                    need = min(self.measure(cell.blocks, True, "hard"), available)
-                    have = sum(floors[column:end]) + (span - 1) * gap
-                    if need > have:
-                        floors[end - 1] += need - have
-                if sum(floors) > room:
-                    floors = None
-            if floors is not None:
-                natural_before = list(natural)
-                cap = max(natural)
-                while cap > 1 and sum(max(f, min(w, cap)) for f, w in zip(floors, natural)) > room:
-                    cap -= 1
-                wide = [column for column, w in enumerate(natural) if w > cap and floors[column] <= cap]
-                for column, w in enumerate(natural):
-                    natural[column] = max(floors[column], min(w, cap))
-                extra = room - sum(natural)
-                for column in wide:   # 余りは、縮めた列へ 1 字ずつ（従来の縮小と同じ）
-                    if extra > 0 and natural[column] < natural_before[column]:
-                        natural[column] += 1
-                        extra -= 1
-            else:
-                # 狭い列は自然な幅のまま残し、残りの幅を広い列で等しく分ける。
-                rest, left = room, count
-                for w in sorted(natural):
-                    if w * left > rest:
-                        break
-                    rest, left = rest - w, left - 1
-                cap, extra = divmod(rest, left)
-                for column, w in enumerate(natural):
-                    if w > cap:
-                        natural[column] = cap + (extra > 0)
-                        extra -= 1
+        settle(natural)
         fit_px = (fit_cells[0][0].fit if fit_cells else 0) * size if fit_cells else None
         for cell, _ in fit_cells:
             cell.fit = None
@@ -10667,34 +10682,29 @@ class Document(PageParser):
             for column in range(len(natural)):
                 natural[column] += share + (column < extra)
 
-    def fit_cells(self, table, rows, room=0, scale=1):
+    def fit_cells(self, table, rows, settled, gap, size, scale):
         # 段6dz: 利用できる幅を表の幅と他の列から決める fit-content（引数なし）のセル（セル, 列）。循環する配置では空。
         # 対象は単一の列だけ（複数の列に同時にあると互いの優先幅が循環する）。colspan のセルがあるとき、表自身の width が内在寸法のとき、
-        # 固定配置のときは従来どおり。実際に有効な指定は表の幅で calc() を評価して判定するが、配置時の列の幅で符号が変わる calc()
-        # （calc(100% - 200px) など）に備え、有効な候補がないときは previous の連鎖に fit-content（引数なし）があるセルを候補にする。
+        # 固定配置のときは従来どおり。実際に有効な指定は、配置時にセルが受け取る幅（settled() が返す、新しい解決の前の列幅）で
+        # calc() を評価して判定する（calc(100% - 200px) など、基準幅で符号が変わる指定も配置と同じ結果にする）。
         if table.fixed:
             return []
         own = own_frame(table.style) if not table.implicit else None
         if own is not None and own.intrinsic:
             return []
-        counted, possible, spanning = [], [], False
+        found, widths = [], None
         for cells in rows:
             for cell, column, span in cells:
-                if fits_available(cell.intrinsic, room, scale):
+                if not has_fit(cell.intrinsic):
+                    continue
+                if widths is None:
+                    widths = settled()
+                width = (sum(widths[column:column + span]) + (span - 1) * gap) * size
+                if fits_available(cell.intrinsic, width, scale):
                     if span != 1:
                         return []
-                    counted.append((cell, column))
-                elif fits_available(cell.intrinsic, room, scale, True):
-                    if span != 1:
-                        spanning = True
-                    possible.append((cell, column))
-        if counted:
-            columns = {column for _, column in counted}
-            pool = counted + [(cell, column) for cell, column in possible if column in columns]
-        else:
-            pool = [] if spanning else possible
-            columns = {column for _, column in pool}
-        return pool if len(columns) == 1 else []
+                    found.append((cell, column))
+        return found if len({column for _, column in found}) == 1 else []
 
     def cell_bound(self, cell, which, room, size, scale):
         # 段6dy: セルの min-width（which="lo"）/ max-width（"hi"）。長さ・% の指定があればそれ、なければ内在寸法キーワード

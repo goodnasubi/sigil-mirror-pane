@@ -140,6 +140,20 @@ class FallbackTests(unittest.TestCase):
                                  render(name, "width:fit-content"))
                 self.assertNotEqual(render(name, "width:fit-content"), render(name, ""))
 
+    def test_a_fallback_in_another_column_counts_as_circular(self):
+        # Codex 指摘: 別の列のセルが配置時に fit-content（引数なし）へ戻るなら、複数の列で fit-content が有効なので循環として現行維持。
+        def table(second, tag="td"):
+            first = CELL.replace("{w}", "width:fit-content").replace("td", tag)
+            other = OTHER.replace("border", second + ";border").replace("td", tag)
+            return "<table><tr>%s%s</tr></table>" % (first, other)
+        for tag in ("td", "th"):
+            with self.subTest(tag=tag):
+                self.assertEqual(rows(table("width:fit-content;width:fit-content(calc(100% - 200px))", tag)),
+                                 rows(table("width:fit-content", tag)))
+                # 配置時の列の幅でも正のままなら、上書きされた過去の宣言は数えない（単一の列として新しい解決を適用する）。
+                self.assertEqual(rows(table("width:fit-content;width:fit-content(calc(1% + 100px))", tag)),
+                                 rows(table("width:fit-content(calc(1% + 100px))", tag)))
+
     def test_many_fallbacks_do_not_recurse(self):
         # Codex 指摘: 負になる指定が多数連続しても、再帰せずに（ループで）解く。入力の上限内の文書で表示できなくなってはならない。
         chain = "max-width:fit-content;" + "max-width:fit-content(calc(1% - 100px));" * 1100
