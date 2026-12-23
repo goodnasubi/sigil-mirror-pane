@@ -338,7 +338,7 @@ def frame_group(table, start, paint):
     # 段6ca: 列グループの罫線は、グループ全体を囲む枠にする。左は最初の列の左、右は最後の列の右、上は最初の行、下は最後の行。
     # 詰めた列（visibility: collapse）は列として数えない。列要素自身の同じ辺の罫線を優先し、セル自身の罫線は paint_columns が優先する。
     # 段6ce: 列グループの hidden の辺も同じ辺に載せる（列要素自身がその辺に罫線・hidden を持つときは列要素が優先）。
-    if not paint or not (paint[1] or paint[2]):
+    if not paint or not (paint[1] or paint[2]) or not table.collapse:   # 段6eh: separate では罫線を描かない
         return
     columns = [c for c in range(start, len(table.cols)) if c not in table.collapsed]
     if not columns:
@@ -348,10 +348,20 @@ def frame_group(table, start, paint):
         sides = {0, 2} | ({3} if column == first else set()) | ({1} if column == last else set())
         own = table.col_paint[column]
         taken = ({line[0] for line in own[1]} | set(own[2])) if own else set()
-        extra = tuple(line for line in paint[1] if line[0] in sides and line[0] not in taken)
-        hidden = frozenset(side for side in paint[2] if side in sides and side not in taken)
+        # 段6eh: 列と列グループの罫線は、太さ・線種（実線、破線、点線の順）で競合を解決し、同順位なら列が勝つ
+        # （列の hidden はその辺のすべての罫線に勝つ）。列グループのほうが強い辺は、列の罫線に代えて載せる。
+        weight = {"solid": 3, "dashed": 2, "dotted": 1}
+        mine = {line[0]: line for line in own[1]} if own else {}
+        beaten = {side for side, line in mine.items() if side in sides and side not in (own[2] if own else ())
+                  and side not in paint[2]
+                  for group in [next((l for l in paint[1] if l[0] == side), None)]
+                  if group and (group[1], weight.get(group[2], 0)) > (line[1], weight.get(line[2], 0))}
+        extra = tuple(line for line in paint[1] if line[0] in sides and (line[0] not in taken or line[0] in beaten))
+        # 列グループの hidden は、列自身の罫線があってもその辺のすべての罫線に勝つ（列の罫線は消す）。
+        hidden = frozenset(side for side in paint[2] if side in sides)
         if extra or hidden:
-            table.col_paint[column] = (own[0] if own else None, (own[1] if own else ()) + extra,
+            kept = tuple(line for line in (own[1] if own else ()) if line[0] not in beaten and line[0] not in hidden)
+            table.col_paint[column] = (own[0] if own else None, kept + extra,
                                        (own[2] if own else frozenset()) | hidden)
 
 
@@ -425,7 +435,11 @@ def add_columns(table, spec, count, collapsed=False, limits=(None, None)):
     room = MAX_COLS - len(table.cols)
     if room > 0:
         start = len(table.cols)
-        table.col_paint.extend([limits[2] if len(limits) > 2 else None] * min(count, room))
+        # 段6eh: border-collapse: separate では列・列グループの罫線を無視する（背景だけを残す）。
+        paint = limits[2] if len(limits) > 2 else None
+        if not table.collapse:
+            paint = group_background(paint)
+        table.col_paint.extend([paint] * min(count, room))
         table.cols.extend([spec] * min(count, room))
         # 段6bx: min-width / max-width も列ごとに並べる。
         table.col_limits.extend([limits] * min(count, room))
@@ -10153,6 +10167,16 @@ class Document(PageParser):
         # 基準が循環する配置（複数の列に fit-content のセル・colspan のセル・表自身の内在寸法）は従来どおり表の幅（上下限）・列幅（配置）を使う。
         # 対象かどうかは、新しい解決の前の配置時の列幅（settle 後）で calc() を評価した、実際に有効な指定で判定する（候補があるときだけ求める）。
         fit_cells = self.fit_cells(table, rows, lambda: settle(list(natural)), gap, size, scale)
+        # 段6eh: 表自身の罫線（外縁の辺の (太さ, 線種の順位)、hidden の辺、線種の順位表）。列の罫線との競合解決に使う。
+        outer_edges = None
+        if table.collapse and not table.implicit:
+            frame = own_frame(table.style)
+            if frame is not None and frame.edges is not EMPTY_EDGES:
+                order = {"solid": 3, "dashed": 2, "dotted": 1}
+                widths = {side: (e.width, order.get(e.style, 0)) for side, e in enumerate(frame.edges)
+                          if e.width and e.style not in ("none", "hidden")}
+                shut = {side for side, e in enumerate(frame.edges) if e.style == "hidden"}
+                outer_edges = (widths, shut, order) if widths or shut else None
         fit_ids = {id(cell) for cell, _ in fit_cells}
         if fit_cells:
             if table.fixed:
@@ -10267,6 +10291,18 @@ class Document(PageParser):
                             boundary.setdefault((index, c), set()).add(own[1])
                         if c == column and 3 in own:
                             leftown.setdefault((index, c), set()).add(own[3])
+                        if paint and table.collapse and outer_edges:
+                            # 段6eh: 表自身の罫線のほうが強い（太い、同じ太さで線種が上）外縁の辺には、列・列グループの罫線を描かない。
+                            # 同順位なら列が勝つ（表自身の罫線を省く側は従来どおり）。表の hidden の辺は列の罫線も描かない。
+                            kept_lines = tuple(
+                                line for line in paint[1]
+                                if not ((line[0] == 0 and index == 0 or line[0] == 2 and index + cell.rowspan >= len(rows)
+                                         or line[0] == 3 and c == 0 or line[0] == 1 and c == count - 1)
+                                        and (line[0] in outer_edges[1]
+                                             or (line[0] in outer_edges[0]
+                                                 and (line[1], outer_edges[2].get(line[2], 0)) < outer_edges[0][line[0]]))))
+                            if kept_lines != paint[1]:
+                                paint = (paint[0], kept_lines, paint[2]) if paint[0] or kept_lines or paint[2] else None
                         if paint:
                             paints.append((index, cell, x + starts[c] * size, x + (starts[c] + natural[c]) * size, paint,
                                            c, (boundary, leftown, hidden_at) if table.collapse else None, own,
