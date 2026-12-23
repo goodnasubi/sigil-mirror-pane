@@ -10757,10 +10757,12 @@ class Document(PageParser):
             paint = table.col_paint[column] if 0 <= column < len(table.col_paint) else None
             return next((w for s, w, _, _ in paint[1] if s == side), 0) if paint else 0
 
+        # rowspan の展開先は実在する行の範囲に限る（残り行数を超える rowspan で
+        # 不要なグリッド要素を大量に作らない。描画側の行範囲の制限と同じ）。
         grid = {}
         for r, cells in enumerate(rows):
             for cell, column, span in cells:
-                for rr in range(r, r + cell.rowspan):
+                for rr in range(r, min(len(rows), r + cell.rowspan)):
                     for cc in range(column, column + span):
                         grid.setdefault((rr, cc), (cell, column, span))
         for r, cells in enumerate(rows):
@@ -10770,20 +10772,27 @@ class Document(PageParser):
                 resolved = []
                 for side, near, far in ((3, column - 1, 1), (1, column + 1, 3)):
                     edge = column == 0 if side == 3 else column + 1 == count
-                    other = grid.get((r, near))
-                    neighbour = other[0] if other and other[0] is not cell and (
-                        other[1] + other[2] - 1 == near if side == 3 else other[1] == near) else None
                     hidden = (side in cell.hidden or column_hidden(table, column, side)
                               or column_hidden(table, near, far)
-                              or (neighbour is not None and far in neighbour.hidden)
                               or (edge and (side in outer_hidden or side in cell.row_hidden
                                             or side in cell.group_hidden)))
                     widths = [cell.own_sides.get(side, (0,))[0], col_line(column, side), col_line(near, far)]
-                    if neighbour is not None:
-                        widths.append(neighbour.own_sides.get(far, (0,))[0])
                     if edge:
                         widths.append(outer.get(side, 0))
-                    resolved.append(0 if hidden else max(widths))
+                    # rowspan でまたがる各行の競合相手を調べ、行ごとの解決幅の最大値を
+                    # その辺の換算用罫線幅とする（途中の行の太い罫線・hidden も行ごとに効く）。
+                    best = 0
+                    for rr in range(r, min(len(rows), r + cell.rowspan)):
+                        other = grid.get((rr, near))
+                        neighbour = other[0] if other and other[0] is not cell and (
+                            other[1] + other[2] - 1 == near if side == 3 else other[1] == near) else None
+                        if hidden or (neighbour is not None and far in neighbour.hidden):
+                            continue
+                        width = max(widths)
+                        if neighbour is not None:
+                            width = max(width, neighbour.own_sides.get(far, (0,))[0])
+                        best = max(best, width)
+                    resolved.append(best)
                 cell.resolved = tuple(resolved)
 
     def cell_extra(self, cell, room, size, scale):

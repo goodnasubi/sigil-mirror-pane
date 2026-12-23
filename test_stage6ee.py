@@ -13,6 +13,7 @@ box-sizing: border-box は外寸のまま（現行維持）。width 側・captio
 
 import unittest
 
+from kagami import layout
 from test_stage6du import rows
 
 LONG = "aa bb cc dd ee ff gg hh ii jj kk ll mm nn"    # 最小内容幅 48px（3字）、最大内容幅 656px（41字）
@@ -154,6 +155,45 @@ class BorderCollapseTests(unittest.TestCase):
                         '<td style="border:8px solid;border-right-style:hidden;%s">%s</td>'
                         '<td>%s</td></tr></table>' % (w, LONG, SHORT))
                 self.assertEqual(fingerprint(rows(html)), (15, (8, 80)))
+
+    def test_collapse_rowspan_border_comes_from_every_spanned_row(self):
+        # rowspan のセルは、またがる各行の隣接セルと競合解決する。2 行目の隣だけに
+        # 太い罫線があっても、1 行目にある場合と同じ列幅になる（レビュー指摘）。
+        def right(row):
+            cells = ['<td style="border-left:8px solid">x</td>' if row == 1 else '<td>x</td>',
+                     '<td style="border-left:8px solid">y</td>' if row == 2 else '<td>y</td>']
+            return ('<table style="border-collapse:collapse"><tr>'
+                    '<td rowspan="2" style="max-width:69px">%s</td>%s</tr>'
+                    '<tr>%s</tr></table>' % (LONG, cells[0], cells[1]))
+
+        def left(row):
+            cells = ['<td style="border-right:8px solid">x</td>' if row == 1 else '<td>x</td>',
+                     '<td style="border-right:8px solid">y</td>' if row == 2 else '<td>y</td>']
+            return ('<table style="border-collapse:collapse"><tr>'
+                    '%s<td rowspan="2" style="max-width:69px">%s</td></tr>'
+                    '<tr>%s</tr></table>' % (cells[0], LONG, cells[1]))
+
+        self.assertEqual(fingerprint(rows(right(2))), fingerprint(rows(right(1))))
+        self.assertEqual(fingerprint(rows(right(2))), (13, (0, 96, 104)))
+        self.assertEqual(fingerprint(rows(left(2))), fingerprint(rows(left(1))))
+        self.assertEqual(fingerprint(rows(left(2))), (13, (0, 48)))
+        # hidden はその行の区間だけを消す。全ての行で hidden ならその辺は 0 になる。
+        def hidden(first, second):
+            return ('<table style="border-collapse:collapse"><tr>'
+                    '<td rowspan="2" style="border-right:8px solid;max-width:69px">%s</td>'
+                    '<td style="%s">x</td></tr><tr><td style="%s">y</td></tr></table>'
+                    % (LONG, first, second))
+
+        self.assertEqual(fingerprint(rows(hidden("", "border-left-style:hidden"))), (13, (0, 96)))
+        self.assertEqual(fingerprint(rows(hidden("border-left-style:hidden",
+                                                 "border-left-style:hidden"))), (16, (0, 80)))
+
+    def test_collapse_huge_rowspan_stays_within_the_existing_rows(self):
+        # 罫線解決用グリッドは実在する行の範囲だけに展開する。1 行表で rowspan=1000 の
+        # セルを 512 個並べても、メモリ上限に達せず表示できる（レビュー指摘）。
+        document = ('<table style="border-collapse:collapse"><tr>'
+                    + '<td rowspan="1000">x</td>' * 512 + '</tr></table>').encode()
+        self.assertTrue(layout(document, 16384))
 
     def test_collapse_with_padding(self):
         # padding は全幅、枠線は半分を加える。長さ指定と fit-content(<長さ>) が一致する。
