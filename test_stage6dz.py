@@ -200,9 +200,13 @@ class CircularCasesTests(unittest.TestCase):
 
     def test_fixed_layout_and_caption(self):
         html = '<table style="table-layout:fixed"><tr>%s%s</tr></table>' % (CELL, OTHER)
-        for style in ("width:fit-content", "min-width:fit-content", "max-width:fit-content"):
+        self.assertEqual(rows(html.replace("{w}", "width:fit-content")), rows(html.replace("{w}", "")))
+        # 段6ec: 期待値の差し替え。固定配置（width が auto の表は自動配置と同じ）でも min-width / max-width のキーワードは反映され、
+        # 自動配置と同じ配置になる（従来は fit-content の上下限を無視していた）。
+        auto = '<table><tr>%s%s</tr></table>' % (CELL, OTHER)
+        for style in ("min-width:fit-content", "max-width:fit-content"):
             with self.subTest(style=style):
-                self.assertEqual(rows(html.replace("{w}", style)), rows(html.replace("{w}", "")))
+                self.assertEqual(rows(html.replace("{w}", style)), rows(auto.replace("{w}", style)))
         cap = '<table><caption style="{c}">%s</caption><tr>%s%s</tr></table>' % (LONG, CELL.replace("{w}", ""), OTHER)
         for style in ("width:fit-content", "max-width:fit-content"):
             with self.subTest(caption=style):

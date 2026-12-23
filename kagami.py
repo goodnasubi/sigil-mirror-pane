@@ -2691,8 +2691,14 @@ StickyEntry = namedtuple("StickyEntry", "rows top bottom top_px bottom_px xspec 
 # z_index は配置済み要素の整数値。いずれも継承しない。
 def cell_style(style, fixed):
     # 段6dx: table-layout:fixed の表のセルでは、セル自身の width の内在寸法キーワードを数えない（従来どおり）。
+    # 段6ec: min-width / max-width の内在寸法キーワードは残す（固定配置でも、長さの上下限と同じく列幅・中身へ反映する）。
     if fixed and style.boxes and style.boxes[-1].intrinsic and getattr(style.boxes[-1].intrinsic, "cell", False):
-        return style._replace(boxes=style.boxes[:-1] + (style.boxes[-1]._replace(intrinsic=None),))
+        keyword = style.boxes[-1].intrinsic
+        kept = None
+        if keyword.lo or keyword.hi:
+            kept = IntrinsicWidth("")
+            kept.lo, kept.hi, kept.cq, kept.border_box, kept.cell = keyword.lo, keyword.hi, keyword.cq, keyword.border_box, True
+        return style._replace(boxes=style.boxes[:-1] + (style.boxes[-1]._replace(intrinsic=kept),))
     return style
 
 
@@ -10112,7 +10118,18 @@ class Document(PageParser):
         fit_cells = self.fit_cells(table, rows, lambda: settle(list(natural)), gap, size, scale)
         fit_ids = {id(cell) for cell, _ in fit_cells}
         if fit_cells:
-            others = sum(natural) - natural[fit_cells[0][1]]
+            if table.fixed:
+                # 段6ec: 固定配置では、対象の列が広がると他の列が押し縮められる。対象のセル自身の上下限（内在寸法・長さ）を外した列幅
+                # （固定配置の規則どおりの幅）から他の列の幅を求める。
+                saved = [(cell, cell.intrinsic, cell.min_width, cell.max_width) for cell, _ in fit_cells]
+                for cell, *_ in saved:
+                    cell.intrinsic = cell.min_width = cell.max_width = None
+                base = arrange()
+                for cell, keyword, low, high in saved:
+                    cell.intrinsic, cell.min_width, cell.max_width = keyword, low, high
+                others = sum(base) - base[fit_cells[0][1]]
+            else:
+                others = sum(natural) - natural[fit_cells[0][1]]
             for cell, column in fit_cells:
                 cell.fit = room - others
             natural = arrange()
@@ -10689,15 +10706,14 @@ class Document(PageParser):
     def fit_cells(self, table, rows, settled, gap, size, scale):
         # 段6dz: 利用できる幅を表の幅と他の列から決める fit-content（引数なし）のセル（セル, 列）。循環する配置では空。
         # 対象は単一の列だけ（複数の列に同時にあると互いの優先幅が循環する）。colspan のセルがあるとき、表自身の width が内在寸法のとき、
-        # 固定配置のときは従来どおり。実際に有効な指定は、配置時にセルが受け取る幅（settled() が返す、新しい解決の前の列幅）で
+        # 実際に有効な指定は、配置時にセルが受け取る幅（settled() が返す、新しい解決の前の列幅）で
         # calc() を評価して判定する（calc(100% - 200px) など、基準幅で符号が変わる指定も配置と同じ結果にする）。
-        if table.fixed:
-            return []
         own = own_frame(table.style) if not table.implicit else None
         if own is not None and own.intrinsic:
             return []
         found, widths = [], None
-        for cells in rows:
+        # 段6ec: 固定配置では、列幅を決める先頭行のセルだけを数える（2 行目以降のセルは配置時の列幅を基準にする。従来どおり）。
+        for cells in (rows[:1] if table.fixed else rows):
             for cell, column, span in cells:
                 if not has_fit(cell.intrinsic):
                     continue
