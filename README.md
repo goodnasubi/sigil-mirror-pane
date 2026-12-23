@@ -4040,3 +4040,23 @@ grid の `justify-content` / `align-content`（段6dl）、flex の `justify-con
 - caption・表の部品の内在幅、`width` の内在寸法キーワードの固定配置への反映（列幅の決め方の定義が要る）、高さ側の拡張。
 - 2 行目以降のセルのキーワードを列幅へ反映すること（固定配置では先頭行だけが列幅を決める）。
 - 複数の列に同時に `fit-content`（引数なし）があるときの、互いの優先幅を使った循環の解決。
+
+## 段6ed　セルの fit-content(<長さ>) の余白・枠線換算（仕様確認と現行維持の固定）
+
+### 対応範囲
+
+- 表のセル（`td`・`th`・`display:table-cell`）の `min-width` / `max-width: fit-content(<長さ>)` の余白（padding）・枠線（border）換算を仕様で確認し、現行が仕様どおりであることを試験（`test_stage6ed.py`）で固定した。実装（`kagami.py`）は変更していない。
+- 仕様根拠: CSS Sizing 4 §3.2 で `fit-content(<length-percentage>)` は `min(max-content, max(min-content, stretch(<length-percentage>)))`。CSS Box Sizing 3 §3.3 で、`box-sizing` の影響を受ける値には素の `<length-percentage>` だけでなく `fit-content()` のような関数記法の中の値も含まれ、`content-box` では内容寸法、`border-box` では外寸になる。CSS Tables 3 §3.8.2 でも、セルの `width` / `min-width` / `max-width` は `box-sizing` に応じて余白・枠線を差し引いた値で列の内在幅へ入り、外寸は余白・枠線を加えたものになる。
+- 着手時の実測（41字の長い列と12字の短い列の2列、`padding:8px` のセル。値は「結果の行数 / 次のセルの x」）: 自動配置で `max-width:fit-content(64px)` は 12 行 / x=96、`max-width:64px` は 15 行 / x=80、`max-width:80px`（余白16px分だけ大きい長さ）は対象セルの折り返しと次のセルの位置が `fit-content(64px)` と一致する。固定配置（`table-layout:fixed; width:320px`）でも同じ。`min-width:fit-content(128px); max-width:64px` は 8 行 / x=160 で、`min-width:144px; max-width:64px` と一致する。ViewerError にはならない。
+- `box-sizing:border-box` では引数が外寸なので、同じ数値の長さ指定と一致する。余白・枠線がないセルでも同じ数値の長さ指定と一致する。引数が最小内容幅より小さいときは式どおり最小内容幅で止まる（`max-width:fit-content(32px)` は `max-width:min-content` と一致し、`max-width:32px` のような切り詰めはしない）。`calc()` の引数も同じ換算になる。
+- `width` 側の `fit-content(<長さ>)` は段6dx で長さ指定と一致済みであることを切り分けて確認した（固定配置では従来どおり無視される）。セル以外の箱（`div` 等）も仕様どおりで、引数と長さ指定が同じ基準になる。
+
+### 現行維持
+
+- 同じ数値の長さ指定との外寸のずれ自体は残る。原因は `fit-content` 側ではなく、段6by 以来セルの長さの `min-width` / `max-width` を列幅そのもの（padding・border を含む外寸）として扱う近似の側にある。長さ指定側を仕様どおり内容寸法へ換算すると、枠線のあるセルの上下限全般の列幅が変わり影響範囲が大きいため、本段では変えず範囲外として報告する（次段候補）。
+- caption・colspan・固定配置の2行目以降のセル・高さ側・複数列同時 `fit-content`（引数なし）の循環は従来どおり。`MAX_*` と信頼境界は変更せず、画像・動画・サブリソースの取得は行わない。
+
+### 未対応
+
+- セルの長さの `min-width` / `max-width` を `content-box` の内容寸法として換算すること（段6by の近似の解消。影響範囲の切り分けが要る）。
+- caption・表の部品の内在幅、高さ側の拡張、複数の列に同時に `fit-content`（引数なし）があるときの循環の解決。
