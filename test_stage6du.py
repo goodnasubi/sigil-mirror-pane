@@ -106,8 +106,12 @@ class OtherPathsTests(unittest.TestCase):
 class InlineBoxTests(unittest.TestCase):
     def test_inline_block_in_a_cell_is_measured_at_its_minimum(self):
         # Codex P2: セル内の display:inline-block も最小内容幅で測る（長さ指定と同じ配置）。
+        # 行内の箱の最小幅（語）は折り返せないので、列はその幅を下限に保つ（箱は語で折り返し、2列目と重ならない）。
         box = '<span style="display:inline-block">aaaa bbbb</span>'
-        self.assertEqual(rows(table("width:min-content", first=box)), rows(table("width:176px", first=box)))
+        got = rows(table("width:min-content", first=box))
+        self.assertEqual([t for t, _, _ in got[:2]], ["aaaa ", "bbbb"])
+        self.assertLess(second_x(table("width:min-content", first=box)), second_x(table("", first=box)))
+        self.assertGreaterEqual(second_x(table("width:min-content", first=box)), got[0][1] + 5 * 16)
 
 
 class NowrapTests(unittest.TestCase):
@@ -126,6 +130,16 @@ class KeepAllTests(unittest.TestCase):
         got = rows(table("width:min-content", first=box))
         self.assertEqual(got[0][0], "あいうえお")
         self.assertGreaterEqual(second_x(table("width:min-content", first=box)), got[0][1] + 5 * 16)
+
+
+class RedistributionTests(unittest.TestCase):
+    def test_columns_keep_their_minimum_when_shrunk(self):
+        # Codex P2: 列幅の再配分でも列ごとの最小内容幅を下限にする（折り返せない内容が隣の列と重ならない）。
+        box = '<span style="word-break:keep-all">あいうえおかきくけこ</span>'
+        html = table("width:min-content", first=box, second="dd ee ff gg hh ii")
+        got = rows(html)
+        self.assertEqual(got[0][0], "あいうえおかきくけこ")
+        self.assertGreaterEqual(second_x(html, "dd"), got[0][1] + 10 * 16)
 
 
 class UnchangedTests(unittest.TestCase):

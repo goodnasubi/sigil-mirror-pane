@@ -9655,8 +9655,11 @@ class Document(PageParser):
                         count = 0 if cell[0] == "\n" else count + advance(cell, self.zoom // 100)
                     width = max(width, (count + unit - 1) // unit)
                     if least and (cell[0] == "\n" or isinstance(cell[0], InlineGrid)
-                                  or (not cell[4].nowrap and (cell[0].isspace()
-                                                              or (cell[4].wrap != "keep" and ord(cell[0][-1]) > 0x2E80)))):
+                                  or (not cell[4].nowrap
+                                      and ((least == "hard" and cell[4].wrap in (None, "break"))
+                                           or cell[0].isspace()
+                                           or (cell[4].wrap != "keep" and ord(cell[0][-1]) > 0x2E80)))):
+                        # least == "hard": 文字の途中でも折り返せる（既定・break-all）文字は数えず、折り返せない内容だけを残す。
                         count = 0   # 段6du: 空白と全角文字で折り返せる（natural_width の最小幅と同じ規則）
             if not isinstance(block, (Rule, Table, Disclosure, BoxStart)):
                 boxes = block[1][0][3].boxes
@@ -9980,17 +9983,43 @@ class Document(PageParser):
                  any(cell.min_width is not None
                      for cells in rows for cell, _, span in cells if span == 1)) and
                 self.apply_column_limits(table, rows, natural, room, size, scale, room)):
-            # 狭い列は自然な幅のまま残し、残りの幅を広い列で等しく分ける。
-            rest, left = room, count
-            for w in sorted(natural):
-                if w * left > rest:
-                    break
-                rest, left = rest - w, left - 1
-            cap, extra = divmod(rest, left)
-            for column, w in enumerate(natural):
-                if w > cap:
-                    natural[column] = cap + (extra > 0)
-                    extra -= 1
+            floors = None
+            own = own_frame(table.style) if not table.implicit and not table.fixed else None
+            if own is not None and own.intrinsic:
+                # 段6du: 表自身の width が min-content / max-content / fit-content のときは、縮める下限に列ごとの最小内容幅を使う
+                # （均等に縮めると、折り返せない内容が隣の列と重なる）。合計が room に収まらないときだけ従来の縮小へ落とす。
+                floors = [1] * count
+                for cells in rows:
+                    for cell, column, span in cells:
+                        if span == 1:
+                            floors[column] = max(floors[column], min(self.measure(cell.blocks, True, "hard"), natural[column]))
+                if sum(floors) > room:
+                    floors = None
+            if floors is not None:
+                natural_before = list(natural)
+                cap = max(natural)
+                while cap > 1 and sum(max(f, min(w, cap)) for f, w in zip(floors, natural)) > room:
+                    cap -= 1
+                wide = [column for column, w in enumerate(natural) if w > cap and floors[column] <= cap]
+                for column, w in enumerate(natural):
+                    natural[column] = max(floors[column], min(w, cap))
+                extra = room - sum(natural)
+                for column in wide:   # 余りは、縮めた列へ 1 字ずつ（従来の縮小と同じ）
+                    if extra > 0 and natural[column] < natural_before[column]:
+                        natural[column] += 1
+                        extra -= 1
+            else:
+                # 狭い列は自然な幅のまま残し、残りの幅を広い列で等しく分ける。
+                rest, left = room, count
+                for w in sorted(natural):
+                    if w * left > rest:
+                        break
+                    rest, left = rest - w, left - 1
+                cap, extra = divmod(rest, left)
+                for column, w in enumerate(natural):
+                    if w > cap:
+                        natural[column] = cap + (extra > 0)
+                        extra -= 1
         starts = []
         for column, w in enumerate(natural):
             starts.append(starts[-1] + natural[column - 1] + gap if starts else 0)
