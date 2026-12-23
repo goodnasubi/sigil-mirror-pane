@@ -9994,13 +9994,14 @@ class Document(PageParser):
                         if span == 1:
                             floors[column] = max(floors[column], min(self.measure(cell.blocks, True, "hard"), natural[column]))
                 # またがるセルは、またがる列の幅と間隔の合計がそのセルの最小内容幅を下回らないよう、最後の列の下限を広げる。
-                for cells in rows:
-                    for cell, column, span in cells:
-                        if span > 1:
-                            need = min(self.measure(cell.blocks, True, "hard"), available)
-                            have = sum(floors[column:column + span]) + (span - 1) * gap
-                            if need > have:
-                                floors[column + span - 1] += need - have
+                # 列を共有する交差した colspan でも合計が過大にならないよう、右端の列が小さい順に（区間の被覆と同じ貪欲法で）広げる。
+                spans = sorted(((column + span, column, span, cell) for cells in rows for cell, column, span in cells if span > 1),
+                               key=lambda item: item[:3])
+                for end, column, span, cell in spans:
+                    need = min(self.measure(cell.blocks, True, "hard"), available)
+                    have = sum(floors[column:end]) + (span - 1) * gap
+                    if need > have:
+                        floors[end - 1] += need - have
                 if sum(floors) > room:
                     floors = None
             if floors is not None:

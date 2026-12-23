@@ -152,6 +152,17 @@ class SpanRedistributionTests(unittest.TestCase):
         self.assertGreaterEqual(second_x(html, "dd"), got[0][1] + 10 * 16 + 2)
 
 
+    def test_crossing_colspan_cells_share_the_columns(self):
+        # Codex P2: 列を共有する交差した colspan セルでも、下限の合計が過大にならず、どちらも重ならない。
+        html = ('<table style="width:min-content"><tr><td>x</td><td colspan="2" style="border:2px solid;white-space:nowrap">abcdefghijk</td></tr>'
+                '<tr><td colspan="2" style="border:2px solid;white-space:nowrap">klmnopqrstu</td>'
+                '<td style="border:2px solid">dd ee ff gg hh ii</td></tr>'
+                '<tr><td>x</td><td>aaaaaaaaaa</td><td>z</td></tr></table>')
+        got = rows(html)
+        first = next(x for t, x, _ in got if t == "klmnopqrstu")
+        self.assertGreaterEqual(second_x(html, "dd"), first + 11 * 16 + 2)
+
+
 class UnchangedTests(unittest.TestCase):
     def test_other_widths_and_layouts(self):
         base = rows(table(""))
