@@ -142,6 +142,16 @@ class RedistributionTests(unittest.TestCase):
         self.assertGreaterEqual(second_x(html, "dd"), got[0][1] + 10 * 16)
 
 
+class SpanRedistributionTests(unittest.TestCase):
+    def test_colspan_cell_keeps_its_minimum_when_shrunk(self):
+        # Codex P2: 折り返せない colspan セルの最小内容幅も、再配分の下限に含める（隣のセルの罫線と重ならない）。
+        html = ('<table style="width:min-content"><tr><td colspan="2" style="border:2px solid;white-space:nowrap">abcdefghij</td>'
+                '<td style="border:2px solid">dd ee ff gg hh ii</td></tr><tr><td>x</td><td>y</td><td>z</td></tr></table>')
+        got = rows(html)
+        self.assertEqual(got[0][0], "abcdefghij")
+        self.assertGreaterEqual(second_x(html, "dd"), got[0][1] + 10 * 16 + 2)
+
+
 class UnchangedTests(unittest.TestCase):
     def test_other_widths_and_layouts(self):
         base = rows(table(""))
