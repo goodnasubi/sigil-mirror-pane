@@ -4060,3 +4060,23 @@ grid の `justify-content` / `align-content`（段6dl）、flex の `justify-con
 
 - セルの長さの `min-width` / `max-width` を `content-box` の内容寸法として換算すること（段6by の近似の解消。影響範囲の切り分けが要る）。
 - caption・表の部品の内在幅、高さ側の拡張、複数の列に同時に `fit-content`（引数なし）があるときの循環の解決。
+
+## 段6ee　セルの長さの min-width / max-width の content-box 換算
+
+### 対応範囲
+
+- 表のセル（`td`・`th`・`display:table-cell`）の長さ・%・`calc()` の `min-width` / `max-width` を、`content-box` の内容寸法として余白（padding）・枠線（border）を加えて列幅へ換算するようにした（`test_stage6ee.py`）。段6by 以来の「列幅そのもの（外寸）として扱う」近似を解消し、同じ数値の `fit-content(<長さ>)`（段6ed で仕様どおりと確認済み）と列幅・折り返し・次のセルの位置が一致する。自動レイアウト・`table-layout:fixed`、`display:table` / `inline-table`、入れ子の表で対照例と比較して固定した。
+- 仕様根拠: CSS Tables 3 §3.8.2 で、セルの `width` / `min-width` / `max-width` は `box-sizing` に応じて余白・枠線を差し引いた値（offsets-adjusted）で列の内在幅へ入り、外寸は余白・枠線を加えたものになる。CSS Box Sizing 3 §3.3 で `content-box` では内容寸法、`border-box` では外寸になる。
+- `border-collapse: collapse` では、各辺の競合解決後の枠線幅の半分を加える（競合相手は隣のセル・列要素・表自身。`hidden` の辺は 0）。`fit-content(<長さ>)` 側も同じ半分の換算にそろえた（従来は枠線の全幅を加えていた）。`border-collapse: separate` では枠線の全幅を加える。
+- 着手時の実測（41字の長い列と12字の短い列の2列、`padding:8px` のセル。値は「結果の行数 / 次のセルの x」）: 換算前は自動・固定配置とも `max-width:64px` が 15 / 80、`max-width:fit-content(64px)` が 12 / 96、`min-width:128px; max-width:64px` が 8 / 144 で、余白分だけずれていることを確認した。換算後は長さ指定も 12 / 96 と 8 / 160 になり、`fit-content(<同じ長さ>)` と一致する。`width` 側は長さ指定と `fit-content(<長さ>)` が一致済み（段6dx）で現行維持、`box-sizing:border-box` も外寸のまま現行維持であることを切り分けて確認した。ViewerError にはならない。
+- 最小内容幅の床は従来どおり: `fit-content(<長さ>)` は式どおり最小内容幅で止まり、長さ指定は内容幅の上限として切り詰めるため、この場合は両者が一致しない。
+
+### 現行維持・既存試験の期待値の差し替え
+
+- `box-sizing:border-box`（外寸）、余白・枠線のないセル、`width` 側、caption・colspan・固定配置の2行目以降のセル・高さ側・複数列同時 `fit-content`（引数なし）の循環・固定配置の `width` キーワード・`fit-content(<割合>)` は従来どおり。列要素（`col` / `colgroup`）の `min-width` / `max-width` も列幅として従来どおり。`MAX_*` と信頼境界は変更せず、画像・動画・サブリソースの取得は行わない。
+- 既存試験の期待値の差し替えは、仕様の差分（段6by の外寸近似の解消）によるものだけである。段6ed の試験は、余白・枠線分だけ大きい長さ指定（80px / 144px）との一致から、同じ数値の長さ指定（64px / 128px）との一致へ差し替えた。その他の差し替えは PR 本文に列挙する。
+
+### 未対応
+
+- caption・表の部品の内在幅、fixed の `width` キーワード反映、高さ側の拡張、複数列同時 `fit-content`（引数なし）の循環解決、colspan セルの上下限の換算、`fit-content(<割合>)` の % 引数。
+- `border-collapse: collapse` の競合解決で、行・行グループの罫線は `hidden` だけを数える（描画側と同じ範囲）。セルの `margin` は仕様では無視されるが、既存の配置が inset として数えるため、長さ指定と `fit-content(<長さ>)` の対照がずれないよう同じく数える（従来の近似のまま）。

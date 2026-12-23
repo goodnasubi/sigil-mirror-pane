@@ -78,7 +78,7 @@ class UnchangedTests(unittest.TestCase):
     def test_length_widths_and_min_max_percent_are_unchanged(self):
         self.assertEqual(xs(one("width:150px"))["c"], 272)
         self.assertEqual(xs(one("min-width:50%"))["c"], 272)
-        self.assertEqual(xs(one("max-width:50%"))["c"], 144)   # 現行どおり（段6bx）
+        self.assertEqual(xs(one("max-width:50%"))["c"], 160)   # 段6ee: % も内容寸法として枠線を加える
 
     def test_caption_is_unchanged(self):
         html = '<table style="width:300px"><caption>cap</caption><tr><td style="width:50%">a</td><td>c</td></tr></table>'

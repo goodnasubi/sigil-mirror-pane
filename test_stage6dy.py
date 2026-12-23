@@ -90,10 +90,10 @@ class UnchangedTests(unittest.TestCase):
                 self.assertNotEqual(rows(fixed.replace("{w}", style)), base)
 
     def test_width_keywords_and_lengths_are_unchanged(self):
-        # セルの width（段6dx）・長さの min-width / max-width は従来どおり。
+        # セルの width（段6dx）は従来どおり。長さの min-width は段6ee で内容寸法として枠線を加える。
         self.assertEqual(render("plain", "width:min-content"), render("plain", "width:80px"))
         self.assertEqual(render("plain", "max-width:80px")[0][0], "aaaa")
-        self.assertEqual(render("plain", "min-width:200px")[1][1], 210)
+        self.assertEqual(render("plain", "min-width:200px")[1][1], 226)
         self.assertEqual(render("plain", "max-width:none;min-width:auto"), render("plain", ""))
 
     def test_table_itself_and_caption(self):

@@ -31,11 +31,12 @@ TEMPLATES = {
     "three": '<table><tr>%s%s<td style="border:2px solid">mm nn oo</td></tr></table>' % (CELL, OTHER),
 }
 
-# 等価な長さ指定（利用できる幅から決まる幅。width は内容幅、max-width / min-width も同じ換算）。
+# 等価な長さ指定（利用できる幅から決まる幅。width は内容幅、max-width / min-width も段6ee で内容寸法として換算する。
+# padding 雛形は余白・枠線 16px を引いた 80px）。
 NARROW = ("table-width-px", "other-percent", "nested", "three")
 EQUIVALENT = {
     "width": {name: ("52px" if name in NARROW else "100px" if name == "border-box" else "84px") for name in TEMPLATES},
-    "max-width": {name: ("64px" if name in NARROW else "100px" if name == "border-box" else "96px") for name in TEMPLATES},
+    "max-width": {name: ("64px" if name in NARROW else "100px" if name == "border-box" else "80px" if name == "padding" else "96px") for name in TEMPLATES},
 }
 EQUIVALENT["min-width"] = EQUIVALENT["max-width"]
 
