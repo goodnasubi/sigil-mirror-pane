@@ -105,10 +105,11 @@ class UnchangedTests(unittest.TestCase):
         self.assertEqual(len(by_colour(html, "#000000")[0][4]), 4)
         self.assertEqual(len(by_colour(html, "#0000ff")[0][4]), 4)
 
-    def test_non_hidden_css_row_borders_stay_undrawn(self):
+    def test_non_hidden_css_row_borders_win_since_6eg(self):
         html = ('<div style="display:table;border-collapse:collapse"><div style="display:table-row;border:3px solid #f00">'
                 '<div style="display:table-cell;border:1px solid #000">a</div></div></div>')
-        self.assertEqual(by_colour(html, "#ff0000"), [])
+        self.assertCountEqual([side for *_, sides in by_colour(html, "#ff0000") for side in sides], ALL)
+        self.assertEqual(by_colour(html, "#000000"), [])
 
     def test_border_spacing_separate_is_not_merged(self):
         cell = '<td style="border:1px solid #000">a</td>'

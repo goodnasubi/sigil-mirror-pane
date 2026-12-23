@@ -53,11 +53,12 @@ class CssRowHiddenTests(unittest.TestCase):
             self.assertEqual(sides(css_table("border-style:hidden", mode=mode)), [[0, 1, 2, 3]] * 4, mode)
             self.assertEqual(sides(css_table(group="border-style:hidden", mode=mode)), [[0, 1, 2, 3]] * 4, mode)
 
-    def test_non_hidden_row_borders_are_not_drawn(self):
-        # 非 hidden の行・行グループの罫線は、CSS 行ではまだ描かない（未対応）。セルの罫線だけが現行どおり描かれる。
-        for html in (css_table("border:3px solid #f00"), css_table(group="border:3px solid #f00")):
-            self.assertEqual(sides(html), [[0, 1, 2, 3], [0, 1, 2], [1, 2, 3], [1, 2]])
-            self.assertEqual([b for b in borders(html) if any(line[3] == "#ff0000" for line in b[4])], [])
+    def test_non_hidden_row_borders_win_since_6eg(self):
+        # 段6eg: 3px の行（先頭の 2 セル）・行グループ（2 行全体）の外周が 2px のセルに勝つ。
+        for html, expected in ((css_table("border:3px solid #f00"), [0, 0, 1, 2, 2, 3]),
+                               (css_table(group="border:3px solid #f00"), [0, 0, 1, 1, 2, 2, 3, 3])):
+            self.assertCountEqual([side for *_, lines in borders(html) for side, _, _, color in lines
+                                   if color == "#ff0000"], expected)
 
     def test_weaker_hidden_still_wins(self):
         self.assertEqual(sides(css_table("border-bottom:1px hidden #f00")), [[0, 1, 3], [0, 1], [1, 2, 3], [1, 2]])

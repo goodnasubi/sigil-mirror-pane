@@ -4102,3 +4102,19 @@ grid の `justify-content` / `align-content`（段6dl）、flex の `justify-con
 ### 未対応
 
 - 行・行グループの `padding`・`border` の扱い（HTML の `tr`・`tbody` には従来どおり枠が付く。本段の対象外）。
+
+## 段6eg　行・行グループの padding と border
+
+### 対応範囲
+
+- HTML の `tr`・`thead`・`tbody`・`tfoot` と CSS の `table-row`・`table-header-group`・`table-row-group`・`table-footer-group` に `padding` は適用しない。自動配置・固定配置とも、行の余白がセルごとに加算されて列幅・折り返し・位置・行高が変わる近似を解消した。
+- `border-collapse:separate`（既定）では行・行グループの罫線を無視する。`collapse` では通常の表グリッドの行・行グループの外周を競合解決に含める。`hidden` は重なる辺を抑止し、`none` は線を作らない。太さ、線種（実線、破線、点線の順）、同順位ならセル、行、行グループ、列、列グループ、表の順で選ぶ。単一列セルの左右の寸法換算にも、外縁で勝った罫線の半幅を使う。
+
+### 現行維持
+
+- セル自身の余白・罫線、caption・表自身の余白・罫線・margin、段6ef の内部表要素の margin 無視を維持する。`MAX_*`・信頼境界は変更せず、画像・動画・サブリソースは取得しない。
+
+### 未対応
+
+- 幅不足時の縦並び表示、複数行をまたぐセルの途中で変わる行罫線の区間分割、列間の文字区切り部分の描画は従来の近似が残る。別経路で描く列・列グループの罫線が separate でも見える場合と、collapse で表自身の padding が効く挙動も維持した。
+- 高さ側の内在寸法キーワードの拡張、複数列同時の `fit-content` の循環解決、colspan の上下限換算、固定配置の `width` キーワード、`fit-content(<割合>)` の拡張、caption・表の部品の内在幅は扱わない。

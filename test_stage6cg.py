@@ -213,9 +213,10 @@ class UnchangedAndUnsupportedTests(unittest.TestCase):
         self.assertEqual(sides(html), [[0, 1, 2, 3], [0, 1, 2], [1, 2, 3], [1, 2]])
         self.assertEqual(red(table("<tr><td>a</td></tr>", "collapse", RED)), [(0, 0, 320, 24, [0, 1, 2, 3])])
 
-    def test_non_hidden_css_row_borders_stay_undrawn(self):
+    def test_non_hidden_css_row_borders_win_since_6eg(self):
         html = css_table("border:3px solid #f00")
-        self.assertEqual([b for b in borders(html) if any(line[3] == "#ff0000" for line in b[4])], [])
+        self.assertCountEqual([side for *_, lines in borders(html) for side, _, _, color in lines
+                               if color == "#ff0000"], [0, 0, 1, 2, 2, 3])
 
     def test_border_spacing_separate_is_not_merged(self):
         html = table(f"<tr>{CELLS}</tr><tr>{CELLS}</tr>", "separate", "border-spacing:0")
