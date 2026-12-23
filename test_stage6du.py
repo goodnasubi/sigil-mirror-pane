@@ -103,6 +103,13 @@ class OtherPathsTests(unittest.TestCase):
                 self.assertEqual(rows(table(f"table-layout:fixed;width:{keyword}")), rows(table("table-layout:fixed")))
 
 
+class InlineBoxTests(unittest.TestCase):
+    def test_inline_block_in_a_cell_is_measured_at_its_minimum(self):
+        # Codex P2: セル内の display:inline-block も最小内容幅で測る（長さ指定と同じ配置）。
+        box = '<span style="display:inline-block">aaaa bbbb</span>'
+        self.assertEqual(rows(table("width:min-content", first=box)), rows(table("width:176px", first=box)))
+
+
 class UnchangedTests(unittest.TestCase):
     def test_other_widths_and_layouts(self):
         base = rows(table(""))

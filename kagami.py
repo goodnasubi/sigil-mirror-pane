@@ -9650,7 +9650,7 @@ class Document(PageParser):
                 default = 24 * self.zoom // 100 if block[0] in HEADINGS else unit
                 for cell in self.cells(block[1], default):
                     if isinstance(cell[0], InlineGrid):
-                        count += self.inline_grid_width(cell[0], self.viewport_width)
+                        count += self.inline_grid_width(cell[0], self.viewport_width, least)
                     else:
                         count = 0 if cell[0] == "\n" else count + advance(cell, self.zoom // 100)
                     width = max(width, (count + unit - 1) // unit)
