@@ -4154,7 +4154,7 @@ grid の `justify-content` / `align-content`（段6dl）、flex の `justify-con
 
 ### 仕様の差分
 
-- `collapse` の表自身の `padding` が配置へ影響しなくなる（表自身の padding が効く近似の解消）。既存試験の期待値の差し替えはない。
+- `collapse` の表自身の `padding` が配置へ影響しなくなる（表自身の padding が効く近似の解消）。既存試験の期待値は `test_stage6eg.RowEdgesTests.test_preserved_limits_and_boxes` の1件だけ差し替えた（collapse の表自身の padding 6px が内側へ入っていた期待値 10 を、枠線 4px だけの 4 へ）。
 
 ### 未対応
 
