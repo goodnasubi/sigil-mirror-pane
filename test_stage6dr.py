@@ -31,16 +31,17 @@ class CellWidthTests(unittest.TestCase):
 
     def test_px_equivalence_of_ways_to_give_the_same_size(self):
         base = xs(table("width:200px"))
-        for css in ("min-width:200px", "width:12.5em", "width:calc(100px + 100px)",
-                    "width:200px;min-width:10px", "width:300px;max-width:200px"):
+        # 段6ee: min-width / max-width は内容寸法として枠線 4px を加えるため、等価な長さは 196px。
+        for css in ("min-width:196px", "width:12.5em", "width:calc(100px + 100px)",
+                    "width:200px;min-width:10px", "width:300px;max-width:196px"):
             with self.subTest(css=css):
                 self.assertEqual(xs(table(css)), base)
         self.assertEqual(xs(table("width:100px"))["b"], xs(table("min-width:100px"))["b"])
 
     def test_max_width_and_min_width_precedence(self):
         self.assertEqual(xs(table("width:200px;max-width:100px"))["b"], 112)
-        self.assertEqual(xs(table("width:100px;min-width:200px;max-width:20px"))["b"], 208)
-        self.assertEqual(xs(table("min-width:200px;max-width:20px"))["b"], 208)
+        self.assertEqual(xs(table("width:100px;min-width:200px;max-width:20px"))["b"], 224)   # 段6ee: 内容幅 200px + 枠線 4px
+        self.assertEqual(xs(table("min-width:200px;max-width:20px"))["b"], 224)
 
     def test_wider_content_wins_and_column_never_shrinks_below_it(self):
         self.assertEqual(xs(table("width:50px", text=LONG))["b"], 304)

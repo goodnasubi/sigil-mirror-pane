@@ -9,10 +9,10 @@
   値（offsets-adjusted）で列の内在幅へ入り、外寸は余白・枠線を加えたものになる。
 
 つまり content-box の fit-content(64px) は内容幅 64px（外寸は余白・枠線の分だけ広い）が仕様どおりで、
-現行実装（段6dy）もそうなっている。同じ数値の長さ指定 max-width:64px と外寸がずれるのは、Kagami が
-段6by 以来セルの長さの min-width / max-width を列幅そのもの（外寸）として扱う近似を採っているためで、
-fit-content 側の誤りではない。長さ指定側の換算は影響範囲が大きいため本段では変えず（範囲外として報告）、
-ここでは fit-content 側が仕様どおりであることを、余白・枠線分だけ大きい長さ指定との一致で固定する。
+現行実装（段6dy）もそうなっている。同じ数値の長さ指定 max-width:64px と外寸がずれていたのは、Kagami が
+段6by 以来セルの長さの min-width / max-width を列幅そのもの（外寸）として扱う近似を採っていたためで、
+fit-content 側の誤りではない。長さ指定側の換算は段6ee で解消し、本試験の期待値も同じ数値の長さ指定との
+一致へ差し替えた（段6ed 当時は余白・枠線分だけ大きい長さ指定との一致で固定していた）。
 border-box では引数が外寸なので、同じ数値の長さ指定と一致する。width 側（段6dx）も長さ指定と一致済み。
 caption・colspan・固定配置の width キーワード・高さ側は従来どおり。
 """
@@ -63,35 +63,34 @@ def fingerprint(result):
 
 class FitContentLengthTests(unittest.TestCase):
     def test_content_box_argument_is_the_content_width(self):
-        # 引数 64px は内容幅。列幅・折り返し・次のセルの位置は、余白・枠線 16px 分だけ大きい
-        # 長さ指定 80px と一致し、同じ数値の 64px とは一致しない（ずれは長さ指定側の近似による）。
+        # 引数 64px は内容幅。列幅・折り返し・次のセルの位置は、同じ数値の長さ指定 64px と
+        # 一致する（段6ee で長さ指定側も内容寸法として換算するようになった）。
         for name in TEMPLATES:
             with self.subTest(template=name):
                 fit = render(name, "max-width:fit-content(64px)")
-                length = render(name, "max-width:80px")
+                length = render(name, "max-width:64px")
                 # 対象セルの折り返しと次のセルの位置（x=96）が一致する。css-table / inline-table / nested では
                 # 表全体の幅配分で隣の列の折り返しだけが変わるため、対象セルに絞って比べる。
                 self.assertEqual([r for r in fit if r[1] == 8], [r for r in length if r[1] == 8])
                 self.assertIn(96, {x for _, x, _ in fit})
-                self.assertNotEqual(fit, render(name, "max-width:64px"))
 
     def test_minimum_content_box_argument_is_the_content_width(self):
         # 下限が上限に勝つ競合（段6ea・6ebの向き）でも同じ換算になる。
         for name in TEMPLATES:
             with self.subTest(template=name):
                 self.assertEqual(render(name, "min-width:fit-content(128px);max-width:64px"),
-                                 render(name, "min-width:144px;max-width:64px"))
+                                 render(name, "min-width:128px;max-width:64px"))
 
     def test_calc_argument(self):
         for name in ("padding-auto", "padding-fixed"):
             with self.subTest(template=name):
                 self.assertEqual(render(name, "max-width:fit-content(calc(32px + 32px))"),
-                                 render(name, "max-width:80px"))
+                                 render(name, "max-width:64px"))
 
     def test_measured_values(self):
         # 着手時の実測（padding:8px）。ViewerError にはならない。
         self.assertEqual(fingerprint(render("padding-auto", "max-width:fit-content(64px)")), (12, (8, 96)))
-        self.assertEqual(fingerprint(render("padding-auto", "max-width:64px")), (15, (8, 80)))
+        self.assertEqual(fingerprint(render("padding-auto", "max-width:64px")), (12, (8, 96)))
         self.assertEqual(fingerprint(render("padding-fixed", "max-width:fit-content(64px)")), (12, (8, 96)))
         self.assertEqual(fingerprint(render("padding-auto", "min-width:fit-content(128px);max-width:64px")),
                          (8, (8, 160)))
@@ -140,7 +139,7 @@ class UnchangedTests(unittest.TestCase):
         caption = ('<table><caption>cap</caption><tr><td style="padding:8px;{w}">%s</td>'
                    '<td>%s</td></tr></table>' % (LONG, SHORT))
         self.assertEqual(rows(caption.replace("{w}", "max-width:fit-content(64px)")),
-                         rows(caption.replace("{w}", "max-width:80px")))
+                         rows(caption.replace("{w}", "max-width:64px")))
         # colspan セルは列幅の上下限の対象外（従来どおり）。
         span = ('<table><tr><td colspan="2" style="padding:8px;{w}">%s</td></tr>'
                 '<tr><td>x</td><td>y</td></tr></table>' % LONG)

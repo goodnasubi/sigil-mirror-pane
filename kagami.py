@@ -270,6 +270,11 @@ class Cell:
         # 段6dy: セル自身の内在寸法の枠（width / min-width / max-width のキーワード。固定配置・なしは None）。
         self.intrinsic = None
         self.edges = None
+        # 段6ee: 長さの min-width / max-width の content-box 換算に使う、box-sizing と
+        # border-collapse: collapse かどうか、競合解決後の左右の枠線幅（px。配置時に求める）。
+        self.border_box = False
+        self.collapse = False
+        self.resolved = None
         self.measured = {}
         # 段6dz: fit-content（引数なし）の利用できる幅（字数）。表の列幅を決める間だけ表が設定する（なければ表の幅）。
         self.fit = None
@@ -2736,10 +2741,17 @@ def fits_available(keyword, room=0, scale=1):
     return any(reaches(item) for item in (keyword if keyword.kind else None, keyword.lo, keyword.hi))
 
 
-def cell_intrinsic(style, cell):
+def cell_intrinsic(style, cell, collapse=False):
     # 段6dy: セル自身の枠の内在寸法と枠線・余白（セルの列幅の上下限に使う）を、セルへ写す。
-    if style.boxes and style.boxes[-1].intrinsic and getattr(style.boxes[-1].intrinsic, "cell", False):
-        cell.intrinsic, cell.edges = style.boxes[-1].intrinsic, style.boxes[-1].edges
+    # 段6ee: 内在寸法キーワードがなくても、長さの min-width / max-width の換算のため枠線・余白と
+    # box-sizing・border-collapse を写す（祖先の枠は数えない）。
+    cell.border_box = style.bsizing == "border-box"
+    cell.collapse = collapse
+    if len(style.boxes) > style.container:
+        frame = style.boxes[-1]
+        cell.edges = frame.edges if frame.edges is not EMPTY_EDGES else None
+        if frame.intrinsic and getattr(frame.intrinsic, "cell", False):
+            cell.intrinsic = frame.intrinsic
 
 
 Frame = namedtuple("Frame", "edges widths heights clip background float clear offset position z_index flex item ratio intrinsic content_bounds",
@@ -5815,7 +5827,7 @@ class Document(PageParser):
                             ct.implicit_row = True
                         style = cell_style(style, table.fixed)
                         cell = Cell(False, 1, 1, style.visible, style.valign)
-                        cell_intrinsic(style, cell)
+                        cell_intrinsic(style, cell, table.collapse)
                         cell.width = style.cwid
                         cell.min_width, cell.max_width = style.cmin, style.cmax
                         cell.hide_empty = style.ecells == "hide"
@@ -5984,7 +5996,7 @@ class Document(PageParser):
                 cell = Cell(tag == "th", colspan(values.get("colspan")),
                             colspan(values.get("rowspan")), style.visible, style.valign)
                 self.stack[-1] = (tag, style._replace(valign=None), pre)
-                cell_intrinsic(style, cell)
+                cell_intrinsic(style, cell, self.tables[-1].collapse)
                 cell.width = style.cwid if style.cwid is not None else legacy_width(values.get("width"))
                 cell.min_width, cell.max_width = style.cmin, style.cmax
                 cell.hide_empty = style.ecells == "hide"
@@ -9683,6 +9695,7 @@ class Document(PageParser):
                             natural[column] = max(natural[column], need)
                         else:
                             spanning.append((column, span, need))
+                self.resolve_cell_borders(view, rows)   # 段6ee: collapse の競合解決後の枠線幅
                 for column in range(count):
                     natural[column] = max(natural[column], self.column_chars(view, column, rows[0] if rows else ()))
                 if not view.fixed:
@@ -10588,6 +10601,7 @@ class Document(PageParser):
         return max(1, round(px / (16 * scale))) if px else 0
 
     def column_limits(self, table, rows, room, size, scale):
+        self.resolve_cell_borders(table, rows)   # 段6ee: collapse の競合解決後の枠線幅
         # 段6bx: 列ごとの min-width / max-width（字数）。列要素とセルから集める。
         # 固定配置では先頭行のセルだけ、自動配置では全行の単一列セルを見る。colspan のセルは見ない。
         def chars(spec):
@@ -10726,12 +10740,84 @@ class Document(PageParser):
                     found.append((cell, column))
         return found if len({column for _, column in found}) == 1 else []
 
-    def cell_bound(self, cell, which, room, size, scale):
+    def resolve_cell_borders(self, table, rows):
+        # 段6ee: border-collapse: collapse で、単一列セルの左右の競合解決後の枠線幅（px）を求めてセルへ残す。
+        # 競合相手は隣のセル・列要素・表自身（端の列）。hidden の辺があればその境界は 0。線種・色の優先は
+        # 幅が同じなら結果の幅に影響しないため、幅の最大値だけを見る。行・行グループの罫線は hidden だけ数える
+        # （描画側も同じ範囲）。colspan セルは対象外（従来どおり）。
+        if not table.collapse:
+            return
+        count = max((column + span for cells in rows for _, column, span in cells), default=0)
+        frame = own_frame(table.style) if not table.implicit else None
+        outer = {side: e.width for side, e in enumerate(frame.edges)
+                 if e.width and e.style not in ("none", "hidden")} if frame is not None else {}
+        outer_hidden = {side for side, e in enumerate(frame.edges) if e.style == "hidden"} if frame is not None else set()
+
+        def col_line(column, side):
+            paint = table.col_paint[column] if 0 <= column < len(table.col_paint) else None
+            return next((w for s, w, _, _ in paint[1] if s == side), 0) if paint else 0
+
+        grid = {}
+        for r, cells in enumerate(rows):
+            for cell, column, span in cells:
+                for rr in range(r, r + cell.rowspan):
+                    for cc in range(column, column + span):
+                        grid.setdefault((rr, cc), (cell, column, span))
+        for r, cells in enumerate(rows):
+            for cell, column, span in cells:
+                if span != 1:
+                    continue
+                resolved = []
+                for side, near, far in ((3, column - 1, 1), (1, column + 1, 3)):
+                    edge = column == 0 if side == 3 else column + 1 == count
+                    other = grid.get((r, near))
+                    neighbour = other[0] if other and other[0] is not cell and (
+                        other[1] + other[2] - 1 == near if side == 3 else other[1] == near) else None
+                    hidden = (side in cell.hidden or column_hidden(table, column, side)
+                              or column_hidden(table, near, far)
+                              or (neighbour is not None and far in neighbour.hidden)
+                              or (edge and (side in outer_hidden or side in cell.row_hidden
+                                            or side in cell.group_hidden)))
+                    widths = [cell.own_sides.get(side, (0,))[0], col_line(column, side), col_line(near, far)]
+                    if neighbour is not None:
+                        widths.append(neighbour.own_sides.get(far, (0,))[0])
+                    if edge:
+                        widths.append(outer.get(side, 0))
+                    resolved.append(0 if hidden else max(widths))
+                cell.resolved = tuple(resolved)
+
+    def cell_extra(self, cell, room, size, scale):
+        # 段6ee: content-box の内容寸法へ加える左右の余白・枠線（px、拡大率を掛ける前）。
+        # border-box では指定が外寸なので加えない。collapse では競合解決後の枠線幅の半分ずつ
+        # （解決前は自身の枠線の半分）。余白・枠線の比例縮小は配置（Box）と同じ扱いにそろえる。
+        # セルの margin は仕様では無視されるが、既存の配置が inset として数えるため、長さ指定と
+        # fit-content(<長さ>) の対照がずれないよう同じく数える（従来の近似のまま）。
+        if cell.border_box:
+            return 0
+        padding = border = 0
+        if cell.edges is not None:
+            box = Box(cell.edges, max(0, room) * size, size, scale)
+            border = (box.border[1] + box.border[3]) / scale
+            padding = (box.inset[1] + box.inset[3]) / scale - border
+        if cell.collapse:
+            border = sum(cell.resolved) / 2 if cell.resolved is not None else border / 2
+        return padding + border
+
+    def cell_bound(self, cell, which, room, size, scale, outer=True):
         # 段6dy: セルの min-width（which="lo"）/ max-width（"hi"）。長さ・% の指定があればそれ、なければ内在寸法キーワード
         # （min-content / max-content / fit-content / fit-content(<長さ>)）を、セルの内容の最小・最大内容幅から長さへ換算して返す。
+        # 段6ee: 長さ・%・calc() の指定は content-box の内容寸法として、余白・枠線を加えた列幅（外寸）へ換算する
+        # （CSS Tables 3 §3.8.2 の offsets-adjusted。border-box は外寸のまま）。colspan セル（outer=False）は従来どおり。
         spec = cell.min_width if which == "lo" else cell.max_width
         if spec is not None:
-            return spec
+            extra = self.cell_extra(cell, room, size, scale) if outer else 0
+            if not extra:
+                return spec
+            if isinstance(spec, Relative):
+                return Relative(f"calc(max(0px, {spec.source}) + {extra}px)", spec.cq)
+            if spec[1]:
+                return Relative(f"calc(max(0px, {spec[0]}%) + {extra}px)")
+            return max(0, spec[0]) + extra, False
         keyword = cell.intrinsic
         item = getattr(keyword, which, None) if keyword else None
         if not item:
@@ -10765,8 +10851,12 @@ class Document(PageParser):
                             return None
                         item = previous
                         continue
-                    if not keyword.border_box and cell.edges is not None:
+                    if not keyword.border_box and outer:
                         # 測定値は枠線・余白を含む外寸。content-box の引数（内容幅）は、左右の余白・枠線を加えて外寸にそろえる（Codex 指摘）。
+                        # 段6ee: 長さ指定と同じ換算（collapse は競合解決後の枠線幅の半分）。
+                        px += self.cell_extra(cell, room, size, scale) * scale
+                    elif not keyword.border_box and cell.edges is not None:
+                        # colspan セルは従来どおり（対象外）。
                         box = Box(cell.edges, max(0, room) * size, size, scale)
                         px += box.inset[1] + box.inset[3]
                     available = px / size
@@ -10775,7 +10865,7 @@ class Document(PageParser):
         chars = resolve(item)
         return None if chars is None else (chars * size / scale, False)
 
-    def cell_width_chars(self, cell, room, size, scale, basis=None):
+    def cell_width_chars(self, cell, room, size, scale, basis=None, outer=True):
         # 段6dr: 自動配置で列へ寄与するセルの指定幅（字数）。% を含む指定は基準が循環するため数えず、
         # 内在寸法キーワードも数えない（どちらも従来どおり）。max-width で抑え、min-width が max-width に勝つ。
         # 段6dt: 表の幅が確定している（basis = 表の内寸 px）ときは、width の % を表の幅から換算して数える。
@@ -10793,8 +10883,8 @@ class Document(PageParser):
         width = chars(spec, basis)
         if width is None:
             return None
-        high = chars(self.cell_bound(cell, "hi", room, size, scale)) if self.cell_bound(cell, "hi", room, size, scale) is not None else None
-        low = chars(self.cell_bound(cell, "lo", room, size, scale)) if self.cell_bound(cell, "lo", room, size, scale) is not None else None
+        high = chars(self.cell_bound(cell, "hi", room, size, scale, outer)) if self.cell_bound(cell, "hi", room, size, scale, outer) is not None else None
+        low = chars(self.cell_bound(cell, "lo", room, size, scale, outer)) if self.cell_bound(cell, "lo", room, size, scale, outer) is not None else None
         if high is not None:
             width = min(width, high)
         if low is not None:
@@ -10805,9 +10895,9 @@ class Document(PageParser):
         # 段6ds: またがるセル（colspan）の指定幅（字数）。段6dr の cell_width_chars と同じ規則（% ・内在寸法キーワードは数えず、
         # max-width で抑え、min-width が max-width に勝つ）。width を数えられない（なし・0・%・キーワード）ときも、
         # 絶対値の min-width だけは数える（レビュー指摘 P2）。
-        if (w := self.cell_width_chars(cell, room, size, scale, basis)) is not None:
+        if (w := self.cell_width_chars(cell, room, size, scale, basis, outer=False)) is not None:
             return w
-        low = self.cell_bound(cell, "lo", room, size, scale)
+        low = self.cell_bound(cell, "lo", room, size, scale, outer=False)
         if low is None or (isinstance(low, Relative) and "%" in low.source) or (isinstance(low, tuple) and low[1]):
             return None
         px = pixels(low, max(0, room) * size, scale, None)
@@ -10841,6 +10931,7 @@ class Document(PageParser):
                 deficit -= moved
 
     def column_widths(self, table, rows, natural, room, size, scale, basis=None):
+        self.resolve_cell_borders(table, rows)   # 段6ee: collapse の競合解決後の枠線幅
         # 段6bt: 列要素・セルの width と table-layout。幅は字数（1 字 = size px）へ丸める。
         def chars(spec):
             px = pixels(spec, max(0, room) * size, scale, None)

@@ -109,8 +109,9 @@ class UnchangedTests(unittest.TestCase):
                      % (style, LONG))
         own = rows('<table style="%s"><tr><td>%s</td><td>x</td></tr></table>' % (style, LONG))
         caption = rows('<table><caption style="%s">%s</caption><tr><td>x</td></tr></table>' % (style, LONG))
-        # 段6ec: 期待値の差し替え。固定配置でも先頭行のセルのキーワードが反映され（fit-content は固定配置の列幅 137px 相当）、
-        # 等価な長さ指定 min-width:137px; max-width:40px と一致する（従来は 42 行 / x48 でキーワードの下限が無視されていた）。
+        # 段6ec: 期待値の差し替え。固定配置でも先頭行のセルのキーワードが反映され、
+        # 等価な長さ指定（段6ee の内容寸法換算で min-width:140px 相当）; max-width:40px と一致する
+        # （従来は 42 行 / x48 でキーワードの下限が無視されていた）。
         self.assertEqual(fingerprint(fixed), (7, (2, 160)))
         self.assertEqual(fingerprint(own), (4, (0, 304)))
         self.assertEqual(fingerprint(caption), (22, (0,)))

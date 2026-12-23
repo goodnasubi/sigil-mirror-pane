@@ -28,9 +28,11 @@ TEMPLATES = {
     "inline-table": ('<table style="table-layout:fixed;width:300px;display:inline-table"><tr>%s%s</tr></table>' % (CELL, OTHER)),
 }
 # 各雛形で、max-width:<キーワード> と同じ配置になる長さ（px）。着手時に実測（fit-content は固定配置の列幅）。
+# 段6ee: 長さ指定は内容寸法として換算するため、等価な長さは列幅から余白・枠線を引いた値になる
+# （plain 等は枠線 4px、padding は余白・枠線 16px、border-box は外寸のまま）。
 RESOLVED = {
-    "min-content": {"border-box": 64, "default": 56},
-    "fit-content": {"border-box": 144, "default": 137},
+    "min-content": {"border-box": 64, "padding": 48, "default": 60},
+    "fit-content": {"border-box": 144, "padding": 128, "default": 140},
 }
 
 
@@ -82,8 +84,9 @@ class KeywordBoundsTests(unittest.TestCase):
             with self.subTest(template=name):
                 self.assertEqual(render(name, "min-width:fit-content(120px);max-width:60px"),
                                  render(name, "min-width:120px;max-width:60px"))
-                if name not in ("border-box", "padding"):
-                    # fit-content(<長さ>) の引数は内容幅（段6dy）なので、余白・枠線のあるセルの max-width は長さと外寸がずれる（自動配置と同じ）。
+                if name != "border-box":
+                    # fit-content(<長さ>) の引数も長さ指定も内容幅（段6dy・6ee）なので、余白・枠線のあるセルでも一致する。
+                    # border-box では引数 60px が外寸で最小内容幅より小さいため、式どおり最小内容幅で止まり一致しない。
                     self.assertEqual(render(name, "max-width:fit-content(60px)"), render(name, "max-width:60px"))
 
     def test_max_content(self):
@@ -128,7 +131,7 @@ class UnchangedTests(unittest.TestCase):
         auto = '<table><tr>%s%s</tr></table>' % (CELL, OTHER)
         self.assertEqual(fingerprint(rows(auto.replace("{w}", "max-width:min-content"))), (15, (2, 82)))
         fixed = TEMPLATES["plain"]
-        self.assertEqual(fingerprint(rows(fixed.replace("{w}", "max-width:40px"))), (42, (2, 50)))
+        self.assertEqual(fingerprint(rows(fixed.replace("{w}", "max-width:40px"))), (22, (2, 66)))   # 段6ee: 内容幅 40px + 枠線 4px
         self.assertEqual(fingerprint(rows(fixed.replace("{w}", "min-width:96px;max-width:40px"))), (11, (2, 114)))
 
 
