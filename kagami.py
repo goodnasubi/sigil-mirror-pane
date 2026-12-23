@@ -269,6 +269,7 @@ class Cell:
         self.max_width = None
         # 段6dy: セル自身の内在寸法の枠（width / min-width / max-width のキーワード。固定配置・なしは None）。
         self.intrinsic = None
+        self.edges = None
         self.measured = {}
         # 段6bz: セル自身の背景と、罫線のある辺。
         self.own_bg = None
@@ -2691,11 +2692,10 @@ def cell_style(style, fixed):
     return style
 
 
-def cell_intrinsic(style):
-    # 段6dy: セル自身の枠の内在寸法（セルの列幅の上下限に使う）。
+def cell_intrinsic(style, cell):
+    # 段6dy: セル自身の枠の内在寸法と枠線・余白（セルの列幅の上下限に使う）を、セルへ写す。
     if style.boxes and style.boxes[-1].intrinsic and getattr(style.boxes[-1].intrinsic, "cell", False):
-        return style.boxes[-1].intrinsic
-    return None
+        cell.intrinsic, cell.edges = style.boxes[-1].intrinsic, style.boxes[-1].edges
 
 
 Frame = namedtuple("Frame", "edges widths heights clip background float clear offset position z_index flex item ratio intrinsic content_bounds",
@@ -5771,7 +5771,7 @@ class Document(PageParser):
                             ct.implicit_row = True
                         style = cell_style(style, table.fixed)
                         cell = Cell(False, 1, 1, style.visible, style.valign)
-                        cell.intrinsic = cell_intrinsic(style)
+                        cell_intrinsic(style, cell)
                         cell.width = style.cwid
                         cell.min_width, cell.max_width = style.cmin, style.cmax
                         cell.hide_empty = style.ecells == "hide"
@@ -5940,7 +5940,7 @@ class Document(PageParser):
                 cell = Cell(tag == "th", colspan(values.get("colspan")),
                             colspan(values.get("rowspan")), style.visible, style.valign)
                 self.stack[-1] = (tag, style._replace(valign=None), pre)
-                cell.intrinsic = cell_intrinsic(style)
+                cell_intrinsic(style, cell)
                 cell.width = style.cwid if style.cwid is not None else legacy_width(values.get("width"))
                 cell.min_width, cell.max_width = style.cmin, style.cmax
                 cell.hide_empty = style.ecells == "hide"
@@ -10650,6 +10650,10 @@ class Document(PageParser):
                 px = pixels(limit, max(0, room) * size, scale, None)
                 if px is None or px < 0:
                     return None
+                if not keyword.border_box and cell.edges is not None:
+                    # 測定値は枠線・余白を含む外寸。content-box の引数（内容幅）は、左右の余白・枠線を加えて外寸にそろえる（Codex 指摘）。
+                    box = Box(cell.edges, max(0, room) * size, size, scale)
+                    px += box.inset[1] + box.inset[3]
                 available = px / size
             chars = min(most, max(least, round(available)))
         return (chars * size / scale, False)

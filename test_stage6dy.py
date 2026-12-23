@@ -107,16 +107,21 @@ class UnchangedTests(unittest.TestCase):
 
 
 class BoxSizingTests(unittest.TestCase):
-    def test_border_box_cell_matches_the_block(self):
-        style = "box-sizing:border-box;padding:10px;border:2px solid"
+    def test_cell_matches_the_block_with_padding_and_border(self):
+        # Codex P2: content-box の fit-content(<長さ>) の引数（内容幅）は、列の外寸（測定値）へ左右の padding・border を加えて比べる。
+        # box-sizing:border-box では引数が外幅。どちらも、1 つだけのセルは同じ指定のブロックと折り返しが一致する。
         text = "aaaa bbbb cccc"
-        cell = '<table><tr><td style="%s;{w}">%s</td><td>dd</td></tr></table>' % (style, text)
-        block = '<div style="%s;{w}">%s</div>' % (style, text)
-        for width in ("max-width:fit-content(120px)", "max-width:min-content", "width:20px;min-width:fit-content(120px)"):
-            with self.subTest(width=width):
-                cell_lines = [t for t, x, y in rows(cell.replace("{w}", width)) if t.strip() and t != "dd"]
-                block_lines = [t for t, x, y in rows(block.replace("{w}", width))]
-                self.assertEqual(cell_lines, block_lines)
+        for sizing in ("", ";box-sizing:border-box"):
+            style = "padding:30px;border:2px solid" + sizing
+            cell = '<table><tr><td style="%s;{w}">%s</td></tr></table>' % (style, text)
+            block = '<div style="%s;{w}">%s</div>' % (style, text)
+            for width in ("max-width:fit-content(160px)", "max-width:fit-content(100px)", "max-width:min-content",
+                          "max-width:max-content", "width:20px;min-width:fit-content(160px)",
+                          "width:20px;min-width:fit-content(300px)", "width:20px;min-width:max-content"):
+                with self.subTest(sizing=sizing, width=width):
+                    cell_lines = [t for t, x, y in rows(cell.replace("{w}", width))]
+                    block_lines = [t for t, x, y in rows(block.replace("{w}", width))]
+                    self.assertEqual(cell_lines, block_lines)
 
 
 if __name__ == "__main__":
