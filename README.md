@@ -4080,3 +4080,25 @@ grid の `justify-content` / `align-content`（段6dl）、flex の `justify-con
 
 - caption・表の部品の内在幅、fixed の `width` キーワード反映、高さ側の拡張、複数列同時 `fit-content`（引数なし）の循環解決、colspan セルの上下限の換算、`fit-content(<割合>)` の % 引数。
 - `border-collapse: collapse` の競合解決で、行・行グループの罫線は `hidden` だけを数える（描画側と同じ範囲）。セルの `margin` は仕様では無視されるが、既存の配置が inset として数えるため、長さ指定と `fit-content(<長さ>)` の対照がずれないよう同じく数える（従来の近似のまま）。
+
+## 段6ef　表のセル・行・行グループの margin を仕様どおり無視する
+
+### 対応範囲
+
+- CSS Tables 3 では、表の内部要素（セル・行・行グループ・列・列グループ）の `margin` は適用されない。`td`・`th`（`display` を指定しないもの）の `margin` を inset として数えていた近似を解消し、`display:table-cell` と同じく無視する。列幅・中身の折り返し・次のセルの位置・行の高さが、margin なしの対照例と一致する。
+- 着手前の実測（`border:2px solid` の先頭セルに 41 字の長い文、隣に短い文のセル。値は「結果の行数 / 次のセルの x / 最後の行の y」）: 自動配置・固定配置・`border-collapse:collapse` のいずれも、`margin:8px` で先頭セルの左端が x2 から x10 へ、行の高さが 42 から 50 へずれ、`margin:0 20px` では x22 になった。`max-width:80px`・`max-width:fit-content(80px)`・`width:100px` と組み合わせると、次のセルの位置が x96 から x112 へ動いた（長さ指定と `fit-content(<同じ長さ>)` は同じ向きにずれていて、対照どおり揃っていた）。`display:table-cell` のセルは従来から margin を無視していた。`margin:5%`・`margin:-4px` は従来から影響がなかった。ViewerError にはならない。
+- 同じ処理に起因する行・行グループ（HTML の `tr`・`thead`・`tbody`・`tfoot`）の `margin`（`margin:12px` で幅が 304 から 280、先頭が x12 へずれていた）も、本段で無視にそろえた。`display:table-row` 系・列（`col`・`colgroup`）は従来から無視されていた。
+- `margin` の上下左右・`%`・`calc()`・`auto`・負値、`padding`・`border` との併用、`box-sizing:border-box`、`border-collapse:separate` / `collapse`、`table-layout:fixed`、`display:table` / `inline-table`、入れ子の表、`width` / `min-width` / `max-width` の長さ指定・`fit-content(<長さ>)`・`min-content` との組み合わせを、margin なしの対照例と全て一致することで試験に固定した（`test_stage6ef.py`）。
+
+### 現行維持
+
+- caption の `margin`・表自身の `margin` は、通常のブロック・箱として従来どおり効く。`display` を指定したセル（`display:block` の `td` など）は表のセルではなく、ブロックの `margin` が従来どおり効く。
+- 高さ側の内在寸法キーワード、colspan、固定配置の `width` キーワード、複数列同時 `fit-content`（引数なし）の循環、`fit-content(<割合>)` は変更しない。`MAX_*`・信頼境界は変更せず、画像・動画・サブリソースの取得は行わない。
+
+### 仕様の差分
+
+- `td`・`th`・`tr`・`thead`・`tbody`・`tfoot` の `margin` が、列幅・折り返し・位置・高さへ影響しなくなった（margin の inset 近似の解消）。既存試験の期待値は差し替えていない（margin を指定した表の既存試験は全て通る）。
+
+### 未対応
+
+- 行・行グループの `padding`・`border` の扱い（HTML の `tr`・`tbody` には従来どおり枠が付く。本段の対象外）。
