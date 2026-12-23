@@ -117,6 +117,20 @@ class FallbackTests(unittest.TestCase):
                     self.assertNotEqual(render(name, own), render(name, ""))
 
 
+    def test_an_overridden_fit_content_is_not_counted(self):
+        # Codex 指摘: calc() が正でフォールバックしないとき、後勝ちで上書きされた過去の fit-content は、実際に有効な指定ではない。
+        # 別の列にあっても複数列の循環と判定せず、過去の宣言があるかないかで配置を変えない。
+        for prefix in ("width:", "max-width:"):
+            with self.subTest(prefix=prefix):
+                other = OTHER.replace("border", "{o}border")
+                html = '<table><tr>%s%s</tr></table>' % (CELL.replace("{w}", prefix + "fit-content"), other)
+                good = prefix + "fit-content(calc(1% + 100px))"
+                with_old = rows(html.replace("{o}", "%sfit-content;%s;" % (prefix, good)))
+                without = rows(html.replace("{o}", good + ";"))
+                self.assertEqual(with_old, without)
+                self.assertNotEqual(without, rows(html.replace("{o}", "").replace("{w}", "")))
+
+
 class OtherColumnsTests(unittest.TestCase):
     def test_wider_other_columns_leave_less(self):
         # 他の列に width を与えて優先幅を広げると、残りが減る（最小内容幅で下げ止まる）。

@@ -2696,16 +2696,21 @@ def cell_style(style, fixed):
     return style
 
 
-def fits_available(keyword):
-    # 段6dz: セルの width / min-width / max-width のどれかが fit-content（引数なし）か。
+def fits_available(keyword, room=0, scale=1):
+    # 段6dz: セルの width / min-width / max-width のどれかが、実際に有効な指定として fit-content（引数なし）か。
+    # room は表の幅（px）。calc() の引数がその幅で負になるときだけ、配置時と同じく直前の指定（previous）へ戻る
+    # （正なら後勝ちのその指定が有効で、上書きされた過去の宣言は数えない）。
     if not keyword:
         return False
+
     def reaches(item):
-        # 配置時に負になる calc() の引数は、直前の指定（previous）へ戻る。戻った先が fit-content（引数なし）の場合も対象にする。
         while item:
             if item == "fit-content" and item.limit is None:
                 return True
             if not isinstance(item.limit, Relative):
+                return False
+            px = pixels(item.limit._replace(cq=keyword.cq), room, scale, None)
+            if px is not None and px >= 0:
                 return False
             item = item.previous if isinstance(item.previous, (IntrinsicWidth, IntrinsicLimit)) else None
         return False
@@ -10030,7 +10035,8 @@ class Document(PageParser):
         # 段6dz: セルの width / min-width / max-width の fit-content（引数なし）の「利用できる幅」は、表の幅（room）から対象列以外の列の
         # 優先幅（上で求めた各列の幅。指定幅・上下限・col を反映済み）を引いた残り。列間隔は room から除いてあり、列ごとに 1 回だけ数える。
         # 基準が循環する配置（複数の列に fit-content のセル・colspan のセル・表自身の内在寸法）は従来どおり表の幅（上下限）・列幅（配置）を使う。
-        fit_cells = self.fit_cells(table, rows)
+        fit_cells = self.fit_cells(table, rows, max(0, room) * size, scale)
+        fit_ids = {id(cell) for cell, _ in fit_cells}
         if fit_cells:
             others = sum(natural) - natural[fit_cells[0][1]]
             for cell, column in fit_cells:
@@ -10134,7 +10140,7 @@ class Document(PageParser):
                     edges.append(x + (left - (gap + 1) // 2) * size)
                 start = len(out)
                 before = self.box_count
-                if fit_px is not None and cell.intrinsic is not None and fits_available(cell.intrinsic):
+                if fit_px is not None and id(cell) in fit_ids:
                     cell.intrinsic.fit = fit_px
                 cell_bottom = self.place(cell.blocks, x + left * size,
                                          (right - left) * size, y, out,
@@ -10659,7 +10665,7 @@ class Document(PageParser):
             for column in range(len(natural)):
                 natural[column] += share + (column < extra)
 
-    def fit_cells(self, table, rows):
+    def fit_cells(self, table, rows, room=0, scale=1):
         # 段6dz: 利用できる幅を表の幅と他の列から決める fit-content（引数なし）のセル（セル, 列）。循環する配置では空。
         # 対象は単一の列だけ（複数の列に同時にあると互いの優先幅が循環する）。colspan のセルがあるとき、表自身の width が内在寸法のとき、
         # 固定配置のときは従来どおり。
@@ -10671,7 +10677,7 @@ class Document(PageParser):
         found = []
         for cells in rows:
             for cell, column, span in cells:
-                if fits_available(cell.intrinsic):
+                if fits_available(cell.intrinsic, room, scale):
                     if span != 1:
                         return []
                     found.append((cell, column))
