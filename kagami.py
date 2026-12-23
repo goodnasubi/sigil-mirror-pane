@@ -5078,7 +5078,11 @@ class Stylesheet:
         # 段6bx: 非ブロック要素の display: table / inline-table も表自身の枠を持つ。
         is_table_disp = (disp_val in ("table", "block table", "inline-table", "inline table")
                          and tag not in ("html", "body") and tag not in TABLE_TAGS)
+        # 段6ef: セル（td・th・display: table-cell）の margin は CSS Tables 3 では適用されない。td・th は display を指定しない限り
+        # セルなので、table_role を持たなくても同じく無視する（display: block などを指定した td・th はセルではない）。
         is_table_cell = table_role == "td"
+        # 行・行グループ（tr・thead・tbody・tfoot）の margin も同じく適用されない（display: table-row 系は従来から無視）。
+        ignores_margin = is_table_cell or (disp_val is None and (tag in CELLS or tag in ROW_PARTS))
         is_table_caption = table_role == "caption"
         is_table_struct = table_role is not None and not is_table_cell and not is_table_caption
         if is_table_struct:
@@ -5088,7 +5092,7 @@ class Stylesheet:
                               (tag in BLOCKS and (tag not in TABLE_TAGS or tag == "table"))
                               or is_table_cell or is_table_caption or is_table_disp,
                               is_table_cell or is_table_disp or tag == "table" or tag in CELLS)
-            if is_table_cell and edges:
+            if ignores_margin and edges:
                 edges = tuple(edge._replace(margin=0, auto=False) for edge in edges)
                 if edges == EMPTY_EDGES:
                     edges = None
