@@ -161,9 +161,10 @@ class UnchangedTests(unittest.TestCase):
         self.assertEqual(spots(f"<table><tr><td>{inner}</td><td>b</td></tr></table>"),
                          [("xyz", 0, 0), ("b", 64, 0), ("│", 48, 0)])
 
-    def test_non_hidden_css_row_borders_stay_undrawn(self):
+    def test_non_hidden_css_row_borders_win_since_6eg(self):
         html = css_table("border:3px solid #f00")
-        self.assertEqual([b for b in borders(html) if any(line[3] == "#ff0000" for line in b[4])], [])
+        self.assertCountEqual([side for *_, lines in borders(html) for side, _, _, color in lines
+                               if color == "#ff0000"], [0, 0, 1, 2, 2, 3])
 
     def test_border_spacing_separate_is_not_merged(self):
         cells = f'<td style="{SOLID}">a</td><td style="{SOLID}">b</td>'

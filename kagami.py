@@ -240,6 +240,8 @@ class Table:
         self.implicit = False
         self.col_hide = set()
         self.derived = {}
+        self.row_borders = []
+        self.row_winners = {}
         self.own_widths = (None, None, None)
         self.own_heights = (None, None, None)
 
@@ -283,6 +285,7 @@ class Cell:
         self.own_sides = {}
         self.hidden = frozenset()
         # 段6ce: 行・行グループ自身の hidden の辺と、行グループの番号（HTML の tr・thead・tbody・tfoot）。
+        self.row_lines = self.group_lines = ()
         self.row_hidden = frozenset()
         self.group_hidden = frozenset()
         self.group_id = 0
@@ -776,7 +779,7 @@ def valid_display(value):
 Rule = namedtuple("Rule", "style identifiers")
 Style = namedtuple("Style", "color size background displayed visible reduced script weight italic align decoration leading family boxes inline lang "
                    "indent letter word transform opacity ink paper container definite enlarged flexc valign table_role "
-                   "tlay bcoll bspace cwid cside ecells disp cmin cmax bsizing obg cpaint space owrap wbreak tover ltype lpos rhid",
+                   "tlay bcoll bspace cwid cside ecells disp cmin cmax bsizing obg cpaint space owrap wbreak tover ltype lpos row_paint",
                    defaults=(None, None, 0, 0, "none", 1, "#000000", "#ffffff", 0, None, False, False, None, None,
                              None, None, None, None, None, None, None, None, None, "content-box", None, None,
                              None, None, None, None, None, None, None))
@@ -5081,11 +5084,16 @@ class Stylesheet:
         # 段6ef: セル（td・th・display: table-cell）の margin は CSS Tables 3 では適用されない。td・th は display を指定しない限り
         # セルなので、table_role を持たなくても同じく無視する（display: block などを指定した td・th はセルではない）。
         is_table_cell = table_role == "td"
-        # 行・行グループ（tr・thead・tbody・tfoot）の margin も同じく適用されない（display: table-row 系は従来から無視）。
-        ignores_margin = is_table_cell or (disp_val is None and (tag in CELLS or tag in ROW_PARTS))
+        ignores_margin = is_table_cell or (disp_val is None and tag in CELLS)
+        # 段6eg: 行・行グループは通常の箱を作らず、collapse 用の罫線だけを保持する。
+        is_row = table_role in ROW_PARTS or (
+            tag in ROW_PARTS and (disp_val is None or TABLE_PART_DISPLAYS.get(disp_val) in ROW_PARTS))
+        row_paint = None
+        if is_row and visible:
+            row_paint = paint_spec(None, box_edges(props, color, parent, opacity, cq, keep_hidden=True))
         is_table_caption = table_role == "caption"
         is_table_struct = table_role is not None and not is_table_cell and not is_table_caption
-        if is_table_struct:
+        if is_table_struct or is_row:
             edges = None
         else:
             edges = box_edges(props, color, parent, opacity, cq,
@@ -5361,9 +5369,7 @@ class Stylesheet:
                      (props.get("text-overflow") if props.get("overflow") in ("hidden", "clip") else None)
                      if display != "inline" or "text-overflow" in props else parent.tover,
                      props.get("list-style-type", parent.ltype), props.get("list-style-position", parent.lpos),
-                     # 段6ce: HTML の行・行グループ自身の border-style: hidden の辺（継承しない）。
-                     frozenset(i for i, side in enumerate(SIDES) if props.get(("style", side)) == "hidden")
-                     if tag in ("tr", "thead", "tbody", "tfoot") or table_role in ("tr", "thead", "tbody", "tfoot") else None)
+                     row_paint)
 
 
 class Disclosure:
@@ -5790,7 +5796,7 @@ class Document(PageParser):
                         cell.hide_empty = style.ecells == "hide"
                         # 段6bw: 表の外側の祖先の枠は、通常のセルと同じく数えない。
                         cell.fixed_height = fixed_height(style.boxes[ct.base_boxes_len:])
-                        self.row_hidden_sides(cell)
+                        self.row_border_sides(cell)
                         table.current_row.append(cell)
                         self.enter_container(cell.blocks)
                         self.css_parts.append((len(self.stack) - 1, "anon_td", ct, True))
@@ -5844,7 +5850,7 @@ class Document(PageParser):
                         cell.fixed_height = fixed_height(trimmed.boxes)
                         cell.attr_height = frame_height(trimmed.boxes) or None
                         self.stack[-1] = (tag, trimmed, pre)
-                        self.row_hidden_sides(cell)
+                        self.row_border_sides(cell)
                         style = trimmed
                         self.enter_container(cell.blocks)
                         self.css_parts.append((len(self.stack) - 1, "td", ct, True))
@@ -6006,7 +6012,7 @@ class Document(PageParser):
                 cell.hide_empty = style.ecells == "hide"
                 cell.own_bg, cell.own_sides = style.obg, own_sides(style)
                 cell.hidden = hidden_sides(style)
-                self.row_hidden_sides(cell)
+                self.row_border_sides(cell)
                 cell.fixed_height = fixed_height(style.boxes)
                 # 段6bw: 最低限の高さ。CSS の height（空のセルでも行を伸ばす）があればそれを使い、なければ height 属性（td・th と、その行の tr）。
                 wanted = frame_height(style.boxes)
@@ -6468,7 +6474,7 @@ class Document(PageParser):
                         ct.implicit_row = True
                     cell = Cell(False, 1, 1, cur_style.visible, None)
                     cell.hide_empty = cur_style.ecells == "hide"
-                    self.row_hidden_sides(cell, False)
+                    self.row_border_sides(cell, False)
                     table.current_row.append(cell)
                     self.enter_container(cell.blocks)
                     self.current = None
@@ -6510,8 +6516,8 @@ class Document(PageParser):
             return None
         return self.css.style("span", {}, style, props, self.css.container_sizes(state.context))
 
-    def row_hidden_sides(self, cell, own=True):
-        # 段6ce: HTML の td・th を含む tr・行グループの border-style: hidden の辺（最も近い行・行グループだけ）。
+    def row_border_sides(self, cell, own=True):
+        # 段6ce: HTML の td・th を含む tr・行グループの罫線（最も近い行・行グループだけ）。
         # 段6cf: display: table-row 系の CSS 行・行グループも同じ扱い。
         cell.group_id = self.tables[-1].group_id
         row = group = False
@@ -6523,9 +6529,13 @@ class Document(PageParser):
             if tag == "table" or style.disp in ("table", "block table", "inline-table", "inline table"):
                 break
             if role == "tr" and not row:
-                row, cell.row_hidden = True, style.rhid or frozenset()
+                row = True
+                if style.row_paint:
+                    _, cell.row_lines, cell.row_hidden = style.row_paint
             elif role in ("thead", "tbody", "tfoot") and not group:
-                group, cell.group_hidden = True, style.rhid or frozenset()
+                group = True
+                if style.row_paint:
+                    _, cell.group_lines, cell.group_hidden = style.row_paint
 
     def list_item(self, style, value, type_text=None):
         # 段6cc: li のマーカー。種類は list-style-type（継承。指定がなければ ul・menu は「・」、ol は「1. 」）。
@@ -9806,6 +9816,11 @@ class Document(PageParser):
                         return value + (extra if i == last_row else share * (i + 1))
                 return value
 
+            if extra > 0 and table.row_borders:
+                offsets = {top: share * i for i, top in enumerate(row_ys)}
+                offsets[row_bottoms[-1]] = extra
+                table.row_borders = [(l, t + offsets.get(t, 0), r, b + offsets.get(b, 0), lines)
+                                     for l, t, r, b, lines in table.row_borders]
             table.omit = [(side, (shifted(low) - start) if side in (1, 3) else low - x,
                            (shifted(high) - start) if side in (1, 3) else high - x)
                           for side, low, high in table.omit]
@@ -9829,7 +9844,7 @@ class Document(PageParser):
         # （これらは paints に入らない）。罫線は左右を各セルに、上を最初の行、下を最後の行に描く。
         row_ys, row_bottoms = rows
         last = len(row_ys) - 1
-        fills, borders = [], []
+        fills, borders = [], list(table.row_borders)
         for index, cell, left, right, (background, lines, *_), column, links, own, ends in paints:
             end = min(last, index + cell.rowspan - 1)
 
@@ -9856,6 +9871,9 @@ class Document(PageParser):
                 mine = own[side]
                 return (line[1], weight0.get(line[2], 0)) > (mine[0], weight0.get(mine[1], 0))
 
+            # 段6eg: 行・行グループがセルに勝った辺は、列もその勝者と比べる。
+            if id(cell) in table.row_winners:
+                own = {**own, **table.row_winners[id(cell)]}
             kept = [(side, w * size_scale, st, col) for side, w, st, col in lines
                     if (side not in own or (links is not None and not stacked
                                             and (side in (0, 2) or (side == 3 and column == ends[0])
@@ -9922,6 +9940,8 @@ class Document(PageParser):
         step = size * 5 // 4
         available = max(1, width // size)
         real = table
+        real.row_borders = []
+        real.row_winners = {}
         if top_caption:
             y = self.place(table.caption, x, width, y, out, True)
         ordered = sorted(table.rows, key=lambda row: {"thead": -1, "tfoot": 1}.get(row[0], 0))
@@ -10322,8 +10342,9 @@ class Document(PageParser):
             y = bottom + row_gap
         y = y - row_gap if rows else y
         if table.collapse:
-            real.omit, real.derived = self.merge_borders(table, placed, rows, geo, row_ys, row_bottoms, {
-                c: (x + starts[c] * size, x + (starts[c] + natural[c]) * size) for c in range(len(natural))})
+            col_x = {c: (x + starts[c] * size, x + (starts[c] + natural[c]) * size) for c in range(len(natural))}
+            real.omit, real.derived, real.row_borders, real.row_winners = self.merge_borders(
+                table, placed, rows, geo, row_ys, row_bottoms, col_x)
         return y, (row_tops, row_ys, row_bottoms, spanned, paints)
 
     @staticmethod
@@ -10342,8 +10363,7 @@ class Document(PageParser):
         #   1. 太い罫線が勝つ。 2. 同じ太さなら線種（solid > dashed > dotted）。
         #   3. なお同じなら色が違っても左・上のセルが勝つ（CSS 2.1 の同種の要素どうしの規則。色だけが違う場合も含む）。
         # 負けた側は、重なる区間だけを省く（辺の一部だけが重なるときは、重ならない区間を別の線に分けて残す）。
-        # 表自身の罫線と外縁のセルの辺は、表の罫線を編集できないため、表のほうが太い（または同じ太さ・線種・色）ときだけセルの辺を省く。
-        # 表のほうが細いとき、同じ太さで色だけが違うときは両方を残す（未対応）。
+        # 表自身の罫線に外縁の辺が勝つ区間は omit で表の描画から除く。
         order = {"solid": 3, "dashed": 2, "dotted": 1}
 
         def rank(line):
@@ -10398,6 +10418,22 @@ class Document(PageParser):
             cell = item["cell"]
             row0, row1 = item["rows"]
             col0, col1 = item["cols"]
+            # 段6eg: 同幅・同線種ではセル > 行 > 行グループ。別のセルとの競合にも出所を残す。
+            item["priority"] = {}
+            first, last = group_rows.get(cell.group_id, (row0, row1))
+            for priority, candidates in ((0, cell.group_lines), (1, cell.row_lines)):
+                for side, width, style, color in candidates:
+                    if (side == 3 and col0 != 0) or (side == 1 and col1 + 1 != count):
+                        continue
+                    if priority == 0 and ((side == 0 and row0 != first) or (side == 2 and row1 != last)):
+                        continue
+                    line = (side, width * zoom, style, color)
+                    current = item["lines"].get(side)
+                    if current and (rank(current), item["priority"].get(side, 2)) >= (rank(line), priority):
+                        continue
+                    item["lines"][side] = line
+                    item["priority"][side] = priority
+                    item["segments"][side] = [item["extent"][side]]
             derived = set()
             if col_hidden(col0, 3) or col_hidden(col0 - 1, 1):
                 derived.add(3)
@@ -10446,7 +10482,7 @@ class Document(PageParser):
             # 段6cg: セル自身の左右の辺（左辺はその列の左、右辺はその列の右）より列の罫線が強い（太い、または同じ太さで線種が上）とき、
             # セルの辺を列の罫線に置き換える（セルの辺を省き、列の罫線を paint_columns が描く）。同順位ではセルが勝つ。
             line = item["lines"].get(side)
-            if line is None or item["ref"] is None:
+            if line is None:
                 return
             column = item["cols"][1] if side == 1 else item["cols"][0]
             mine = column_line(column, side)
@@ -10482,7 +10518,10 @@ class Document(PageParser):
             a, b = first["lines"].get(side_first), second["lines"].get(side_second)
             if a is None or b is None:
                 return
-            loser, side = (first, side_first) if rank(b) > rank(a) else (second, side_second)
+            if (rank(b), second["priority"].get(side_second, 2)) > (rank(a), first["priority"].get(side_first, 2)):
+                loser, side = first, side_first
+            else:
+                loser, side = second, side_second
             for low_a, high_a in list(first["segments"][side_first]):
                 for low_b, high_b in list(second["segments"][side_second]):
                     low, high = max(low_a, low_b), min(high_a, high_b)
@@ -10553,7 +10592,19 @@ class Document(PageParser):
                                 omit.append((side, -(1 << 30) if c == 0 else low, (1 << 30) if c + 1 == count else high))
                         elif line is None or rank(mine) > rank(line):
                             omit.append(widen(*item["extent"][side]))
+        row_borders = []
+        row_winners = {}
         for item in items:
+            # 行の辺は短いセルの枠ではなく行全体の高さに合わせる。セルに枠がなくても描く。
+            left, right = geo[id(item["cell"])]
+            top, bottom = item["extent"][3]
+            for side in item["priority"]:
+                line = item["lines"][side]
+                row_winners.setdefault(id(item["cell"]), {})[side] = (line[1] // zoom, line[2], line[3])
+                for a, b in item["segments"][side]:
+                    row_borders.append((left, a, right, b, [line]) if side in (1, 3)
+                                       else (a, top, b, bottom, [line]))
+                item["segments"][side] = []
             if item["ref"] is None:
                 continue
             run, at = item["ref"]
@@ -10578,7 +10629,8 @@ class Document(PageParser):
                 merged[-1] = (entry[0], merged[-1][1], max(merged[-1][2], entry[2]))
             else:
                 merged.append(entry)
-        return merged, {id(item["cell"]): set(item["hidden"] - item["cell"].hidden) for item in items}
+        derived = {id(item["cell"]): set(item["hidden"] - item["cell"].hidden) for item in items}
+        return merged, derived, row_borders, row_winners
 
     def table_gaps(self, table):
         # 段6bt: border-spacing（separate のときだけ）。横は列の間隔（字数。最小 1）、縦は行の間の高さ。
@@ -10747,8 +10799,8 @@ class Document(PageParser):
     def resolve_cell_borders(self, table, rows):
         # 段6ee: border-collapse: collapse で、単一列セルの左右の競合解決後の枠線幅（px）を求めてセルへ残す。
         # 競合相手は隣のセル・列要素・表自身（端の列）。hidden の辺があればその境界は 0。線種・色の優先は
-        # 幅が同じなら結果の幅に影響しないため、幅の最大値だけを見る。行・行グループの罫線は hidden だけ数える
-        # （描画側も同じ範囲）。colspan セルは対象外（従来どおり）。
+        # 幅が同じなら結果の幅に影響しないため、幅の最大値だけを見る。段6eg: 外縁では行・行グループも含む。
+        # colspan セルは対象外（従来どおり）。
         if not table.collapse:
             return
         count = max((column + span for cells in rows for _, column, span in cells), default=0)
@@ -10801,6 +10853,7 @@ class Document(PageParser):
                     widths = [cell.own_sides.get(side, (0,))[0], col_line(column, side), col_line(near, far)]
                     if edge:
                         widths.append(outer.get(side, 0))
+                        widths.extend(w for s, w, _, _ in cell.row_lines + cell.group_lines if s == side)
                     # rowspan でまたがる各行の競合相手を調べ、行ごとの解決幅の最大値を
                     # その辺の換算用罫線幅とする（途中の行の太い罫線・hidden も行ごとに効く）。
                     best = 0
