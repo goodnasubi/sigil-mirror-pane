@@ -7143,6 +7143,10 @@ class Document(PageParser):
                                 content = max(0 if trim and keyword.hi.limit else 1, min(content, high))
                             if keyword.lo and (low := content_px(keyword.lo)) is not None:
                                 content = max(content, low)
+                            if (isinstance(blocks[position][4], Table) and own_frame(blocks[position][4].style) is frame
+                                    and minimum is not None):
+                                # 段6dw: 表自身は、数値の min-width を内在寸法の上限（max-width:fit-content(<長さ>) など）より優先する。
+                                content = max(content, pixels(minimum, width, scale))
                         box.width = min(width, content + sides)
                         if not floating and (frame.edges[1].auto or frame.edges[3].auto):
                             # 段6bo: 左右の margin:auto が余り（外寸の幅との差）を吸収する。両側は半分ずつ（中央寄せ）、

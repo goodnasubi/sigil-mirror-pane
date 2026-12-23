@@ -37,6 +37,18 @@ class BoundTests(unittest.TestCase):
         self.assertEqual(rows(table("width:400px;min-width:fit-content(100px);max-width:220px")),
                          rows(table("width:220px")))
 
+    def test_numeric_min_width_beats_the_keyword_upper_bound(self):
+        # Codex P2: 数値の min-width は max-width の内在寸法（fit-content(<長さ>)・引数なしキーワード）より優先する。
+        for template in (table("{}"), table("{};margin:0 auto")):
+            with self.subTest(template=template):
+                def render(style):
+                    return rows(template.format(style))
+
+                expected = render("width:400px;min-width:260px;max-width:220px")
+                for upper in ("fit-content(220px)", "min-content"):
+                    self.assertEqual(render(f"width:400px;min-width:260px;max-width:{upper}"), expected)
+                self.assertEqual(render("width:400px;min-width:fit-content(260px);max-width:220px"), expected)
+
     def test_invalid_and_supports(self):
         for prop in ("min-width", "max-width"):
             self.assertTrue(supports_matches(f"({prop}: fit-content(100px))"))
