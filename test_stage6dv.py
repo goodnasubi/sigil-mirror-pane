@@ -72,4 +72,5 @@ class TableBoundsTests(unittest.TestCase):
                     self.assertEqual(rows(html), rows(html.replace(style, "")))
         self.assertEqual(rows(table("width:100%;max-width:68.75%")), rows(table("width:220px")))
         self.assertEqual(rows(table("width:20px;min-width:220px")), rows(table("width:220px")))
-        self.assertEqual(rows(table("max-width:fit-content(220px)")), rows(table()))
+        # 段6dw: 表の上下限の fit-content(<長さ>) は対応した（期待値の差し替え。test_stage6dw.py で固定）。
+        self.assertEqual(rows(table("width:400px;max-width:fit-content(220px)")), rows(table("width:220px")))

@@ -5225,14 +5225,7 @@ class Stylesheet:
                 table_self = tag == "table" or (is_table_disp and tag not in TABLE_TAGS)
                 if not table_self or props.get("table-layout") == "fixed":
                     intrinsic = None
-                elif intrinsic:
-                    # 引数付き fit-content は width のみ対象。
-                    if lo_kw and lo_kw.limit is not None:
-                        intrinsic.lo = None
-                    if hi_kw and hi_kw.limit is not None:
-                        intrinsic.hi = None
-                    if not (width_kw or intrinsic.lo or intrinsic.hi):
-                        intrinsic = None
+                # 段6dw: 表自身の min-width / max-width の fit-content(<長さ>) も、width と同じく段6cv の枠で解決する。
                 width_kw = None
             out_of_flow = position in ("absolute", "fixed")
             # 段6bv: display: table-row / 行グループの height は、中のセルへ引き継ぐ高さだけの枠にする。
