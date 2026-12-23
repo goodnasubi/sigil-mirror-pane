@@ -267,6 +267,9 @@ class Cell:
         # 段6bx: セルの min-width / max-width。
         self.min_width = None
         self.max_width = None
+        # 段6dy: セル自身の内在寸法の枠（width / min-width / max-width のキーワード。固定配置・なしは None）。
+        self.intrinsic = None
+        self.measured = {}
         # 段6bz: セル自身の背景と、罫線のある辺。
         self.own_bg = None
         self.own_sides = {}
@@ -2686,6 +2689,13 @@ def cell_style(style, fixed):
     if fixed and style.boxes and style.boxes[-1].intrinsic and getattr(style.boxes[-1].intrinsic, "cell", False):
         return style._replace(boxes=style.boxes[:-1] + (style.boxes[-1]._replace(intrinsic=None),))
     return style
+
+
+def cell_intrinsic(style):
+    # 段6dy: セル自身の枠の内在寸法（セルの列幅の上下限に使う）。
+    if style.boxes and style.boxes[-1].intrinsic and getattr(style.boxes[-1].intrinsic, "cell", False):
+        return style.boxes[-1].intrinsic
+    return None
 
 
 Frame = namedtuple("Frame", "edges widths heights clip background float clear offset position z_index flex item ratio intrinsic content_bounds",
@@ -5230,10 +5240,9 @@ class Stylesheet:
             if tag in TABLE_TAGS or is_table_disp or is_table_struct or table_role is not None:
                 # 段6dv: 自動レイアウトの表自身だけ、段6cv の枠で幅と上下限を解決する。
                 table_self = tag == "table" or (is_table_disp and tag not in TABLE_TAGS)
-                if (tag in CELLS or table_role == "td") and width_kw:
-                    # 段6dx: セル自身の width の内在寸法キーワード（fit-content(<長さ>) を含む）だけ枠が持つ。上下限は対象外。
-                    # 組み立て済みの枠（border_box などを含む）を使い、上下限だけ外す。
-                    intrinsic.lo = intrinsic.hi = None
+                if (tag in CELLS or table_role == "td") and intrinsic:
+                    # 段6dx・6dy: セル自身の width / min-width / max-width の内在寸法キーワード（fit-content(<長さ>) を含む）は
+                    # 枠が持つ（組み立て済みの枠をそのまま使う。border_box などを含む）。
                     intrinsic.cell = True
                 elif not table_self or props.get("table-layout") == "fixed":
                     intrinsic = None
@@ -5762,6 +5771,7 @@ class Document(PageParser):
                             ct.implicit_row = True
                         style = cell_style(style, table.fixed)
                         cell = Cell(False, 1, 1, style.visible, style.valign)
+                        cell.intrinsic = cell_intrinsic(style)
                         cell.width = style.cwid
                         cell.min_width, cell.max_width = style.cmin, style.cmax
                         cell.hide_empty = style.ecells == "hide"
@@ -5930,6 +5940,7 @@ class Document(PageParser):
                 cell = Cell(tag == "th", colspan(values.get("colspan")),
                             colspan(values.get("rowspan")), style.visible, style.valign)
                 self.stack[-1] = (tag, style._replace(valign=None), pre)
+                cell.intrinsic = cell_intrinsic(style)
                 cell.width = style.cwid if style.cwid is not None else legacy_width(values.get("width"))
                 cell.min_width, cell.max_width = style.cmin, style.cmax
                 cell.hide_empty = style.ecells == "hide"
@@ -9995,7 +10006,7 @@ class Document(PageParser):
         # その場合は従来の縮小へ落とす（レビュー指摘 P2）。
         if sum(natural) > room and not (
                 (any(limit[0] is not None for limit in table.col_limits) or
-                 any(cell.min_width is not None
+                 any(self.cell_bound(cell, "lo", room, size, scale) is not None
                      for cells in rows for cell, _, span in cells if span == 1)) and
                 self.apply_column_limits(table, rows, natural, room, size, scale, room)):
             floors = None
@@ -10517,7 +10528,7 @@ class Document(PageParser):
         for cells in (rows[:1] if table.fixed else rows):
             for cell, column, span in cells:
                 if span == 1:
-                    merge(column, cell.min_width, cell.max_width)
+                    merge(column, self.cell_bound(cell, "lo", room, size, scale), self.cell_bound(cell, "hi", room, size, scale))
         return mins, maxs
 
     def apply_column_limits(self, table, rows, natural, room, size, scale, target=None, fill=False):
@@ -10606,6 +10617,43 @@ class Document(PageParser):
             for column in range(len(natural)):
                 natural[column] += share + (column < extra)
 
+    def cell_bound(self, cell, which, room, size, scale):
+        # 段6dy: セルの min-width（which="lo"）/ max-width（"hi"）。長さ・% の指定があればそれ、なければ内在寸法キーワード
+        # （min-content / max-content / fit-content / fit-content(<長さ>)）を、セルの内容の最小・最大内容幅から長さへ換算して返す。
+        spec = cell.min_width if which == "lo" else cell.max_width
+        if spec is not None:
+            return spec
+        keyword = cell.intrinsic
+        item = getattr(keyword, which, None) if keyword else None
+        if not item:
+            return None
+
+        def measured(least):
+            if least not in cell.measured:
+                cell.measured[least] = self.measure(cell.blocks, True, least)
+            return cell.measured[least]
+
+        if item == "min-content":
+            chars = measured(True)
+        elif item == "max-content":
+            chars = measured(False)
+        else:
+            most, least = measured(False), measured(True)
+            limit = item.limit
+            if limit is None:
+                available = room if room > 0 else most
+            else:
+                if isinstance(limit, Relative):
+                    limit = limit._replace(cq=keyword.cq)
+                if percent_spec(limit) and room <= 0:
+                    return None
+                px = pixels(limit, max(0, room) * size, scale, None)
+                if px is None or px < 0:
+                    return None
+                available = px / size
+            chars = min(most, max(least, round(available)))
+        return (chars * size / scale, False)
+
     def cell_width_chars(self, cell, room, size, scale, basis=None):
         # 段6dr: 自動配置で列へ寄与するセルの指定幅（字数）。% を含む指定は基準が循環するため数えず、
         # 内在寸法キーワードも数えない（どちらも従来どおり）。max-width で抑え、min-width が max-width に勝つ。
@@ -10624,8 +10672,8 @@ class Document(PageParser):
         width = chars(spec, basis)
         if width is None:
             return None
-        high = chars(cell.max_width) if cell.max_width is not None else None
-        low = chars(cell.min_width) if cell.min_width is not None else None
+        high = chars(self.cell_bound(cell, "hi", room, size, scale)) if self.cell_bound(cell, "hi", room, size, scale) is not None else None
+        low = chars(self.cell_bound(cell, "lo", room, size, scale)) if self.cell_bound(cell, "lo", room, size, scale) is not None else None
         if high is not None:
             width = min(width, high)
         if low is not None:
@@ -10638,7 +10686,7 @@ class Document(PageParser):
         # 絶対値の min-width だけは数える（レビュー指摘 P2）。
         if (w := self.cell_width_chars(cell, room, size, scale, basis)) is not None:
             return w
-        low = cell.min_width
+        low = self.cell_bound(cell, "lo", room, size, scale)
         if low is None or (isinstance(low, Relative) and "%" in low.source) or (isinstance(low, tuple) and low[1]):
             return None
         px = pixels(low, max(0, room) * size, scale, None)
