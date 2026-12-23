@@ -91,13 +91,15 @@ class WidthKeywordTests(unittest.TestCase):
         self.assertEqual(outer(grid.format("width:fit-content")), [0, 0, 178, 22])
 
     def test_table_cells_and_parts_treat_the_keyword_as_auto(self):
+        # 段6dx: セルの width の内在寸法キーワードは対応した（期待値の差し替え）。等価な長さ指定と同じ配置になる
+        # （min-content は最長語＋区切りの空白 6 字 = 96px、max-content・fit-content は折り返さない 11 字 = 176px。test_stage6dx.py で固定）。
         cell = '<table><tr><td style="{};border:1px solid">hello world</td></tr></table><p>x</p>'
         for tag in ("td", "th"):
             html = cell.replace("td", tag)
-            for kw in ("min-content", "max-content", "fit-content"):
+            for kw, length in (("min-content", "96px"), ("max-content", "176px"), ("fit-content", "176px")):
                 with self.subTest(tag=tag, keyword=kw):
                     self.assertEqual(rows(html.format("width:" + kw))[0]["borders"][0][:4],
-                                     rows(html.format("width:auto"))[0]["borders"][0][:4])
+                                     rows(html.format("width:" + length))[0]["borders"][0][:4])
 
     def test_col_and_colgroup_treat_the_keyword_as_auto(self):
         html = '<table><colgroup><col style="{}"></colgroup><tr><td style="border:1px solid">hello world</td></tr></table><p>x</p>'

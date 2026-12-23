@@ -241,6 +241,10 @@ class ExcludedBoxTests(unittest.TestCase):
                      '<table><tr><td style="{};border:2px solid">hello world foo</td></tr></table>'):
             for css in ("width:min-content", "min-width:max-content", "max-width:fit-content(40px)"):
                 with self.subTest(html=html[:40], css=css):
+                    if css == "width:min-content" and "<tr><td style=\"{}" in html:
+                        # 段6dx: セル自身の width の内在寸法キーワードは対応した（期待値の差し替え。test_stage6dx.py で固定）。
+                        self.assertNotEqual(outer(html.format(css)), outer(html.format("")))
+                        continue
                     if css in ("width:min-content", "max-width:fit-content(40px)") and "<tr><td style=\"{}" not in html:
                         # 段6du・6dw: 表要素自体の width・max-width:fit-content(<長さ>) は対応した（期待値の差し替え。test_stage6du.py・test_stage6dw.py で固定）。
                         self.assertNotEqual(outer(html.format(css)), outer(html.format("")))

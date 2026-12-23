@@ -82,10 +82,12 @@ class UnchangedTests(unittest.TestCase):
     def test_table_parts(self):
         page = '<table><tbody><tr><td style="border:2px solid">hello world foo</td></tr></tbody></table>'
         expected = outer(page)
-        for tag in ("tbody", "tr", "td"):
+        for tag in ("tbody", "tr"):
             styled = f"<style>{tag}{{width:min-content}}</style>" + page
             self.assertEqual(outer(styled), expected, tag)
-        # 段6du: 表要素自体の width の内在寸法は対応した（期待値の差し替え。test_stage6du.py で固定）。部品・セルは従来どおり。
+        # 段6du・6dx: 表要素自体・セルの width の内在寸法は対応した（期待値の差し替え。test_stage6du.py・test_stage6dx.py で固定）。
+        # 行・行グループは従来どおり。
+        self.assertNotEqual(outer("<style>td{width:min-content}</style>" + page), expected)
         self.assertNotEqual(outer("<style>table{width:min-content}</style>" + page), expected)
 
 
