@@ -5232,8 +5232,7 @@ class Stylesheet:
                 table_self = tag == "table" or (is_table_disp and tag not in TABLE_TAGS)
                 if (tag in CELLS or table_role == "td") and width_kw:
                     # 段6dx: セル自身の width の内在寸法キーワード（fit-content(<長さ>) を含む）だけ枠が持つ。上下限は対象外。
-                    intrinsic = IntrinsicWidth(width_kw)
-                    intrinsic.limit, intrinsic.previous, intrinsic.cq = width_kw.limit, width_kw.previous, cq
+                    # 組み立て済みの枠（border_box などを含む）を使い、上下限だけ外す。
                     intrinsic.lo = intrinsic.hi = None
                     intrinsic.cell = True
                 elif not table_self or props.get("table-layout") == "fixed":

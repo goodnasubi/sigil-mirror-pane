@@ -66,6 +66,22 @@ class KeywordTests(unittest.TestCase):
         self.assertEqual(render_span("width:fit-content(100px)"), render_span("width:104px"))
 
 
+class BoxSizingTests(unittest.TestCase):
+    def test_border_box_cell_matches_the_block(self):
+        # Codex P2: box-sizing:border-box のセルでも、fit-content(<長さ>) の引数は padding・border を含む外幅（ブロックと同じ）。
+        style = "box-sizing:border-box;padding:10px;border:2px solid"
+        text = "aaaa bbbb cccc"
+        cell = '<table><tr><td style="%s;{w}">%s</td><td>dd</td></tr></table>' % (style, text)
+        block = '<div style="%s;{w}">%s</div>' % (style, text)
+
+        for width in ("fit-content(120px)", "min-content", "max-content"):
+            with self.subTest(width=width):
+                # セルの文章の折り返しは、同じ指定のブロックと一致する（先頭の文字列の並び）。
+                cell_lines = [t for t, x, y in rows(cell.replace("{w}", "width:" + width)) if t.strip() and t != "dd"]
+                block_lines = [t for t, x, y in rows(block.replace("{w}", "width:" + width))]
+                self.assertEqual(cell_lines, block_lines)
+
+
 class InvalidAndSupportsTests(unittest.TestCase):
     def test_invalid_arguments_are_ignored(self):
         for arg in ("auto", "1fr", "-1px", "", "10", "2px 3px"):
