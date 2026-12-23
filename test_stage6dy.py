@@ -82,10 +82,12 @@ class UnchangedTests(unittest.TestCase):
     def test_fixed_layout_ignores_the_keywords(self):
         fixed = TEMPLATES["plain"].replace("<table>", '<table style="table-layout:fixed;width:300px">')
         base = rows(fixed.replace("{w}", ""))
-        for style in ("min-width:max-content", "max-width:min-content", "max-width:fit-content(100px)",
-                      "min-width:fit-content"):
+        # 段6ec: 期待値の差し替え。固定配置でもセルの min-width / max-width のキーワードは反映される（test_stage6ec）。
+        # fit-content の下限は固定配置の列幅と一致するので配置は変わらず、他のキーワードは列幅を動かす。
+        self.assertEqual(rows(fixed.replace("{w}", "min-width:fit-content")), base)
+        for style in ("min-width:max-content", "max-width:min-content", "max-width:fit-content(100px)"):
             with self.subTest(style=style):
-                self.assertEqual(rows(fixed.replace("{w}", style)), base)
+                self.assertNotEqual(rows(fixed.replace("{w}", style)), base)
 
     def test_width_keywords_and_lengths_are_unchanged(self):
         # セルの width（段6dx）・長さの min-width / max-width は従来どおり。

@@ -4015,3 +4015,28 @@ grid の `justify-content` / `align-content`（段6dl）、flex の `justify-con
 
 - caption・表の部品の内在幅、`table-layout:fixed` へのキーワードの反映（`table-layout:fixed` では、セルのキーワードの `min-width` と長さの `min-width` で配置が異なる）、高さ側の拡張。
 - 複数の列に同時に `fit-content`（引数なし）があるときの、互いの優先幅を使った循環の解決。
+
+## 段6ec　table-layout:fixed の表の先頭行のセルの内在寸法キーワード（min-width / max-width）
+
+### 対応範囲
+
+- `table-layout:fixed` の表（`display:table` を含む）の先頭行のセル（`td`・`th`・`display:table-cell`）の `min-width` / `max-width` の内在寸法キーワード（`min-content` / `max-content` / `fit-content` / `fit-content(<長さ>)`）を、長さの `min-width` / `max-width`（段6bx）と同じく、列幅とセルの中身の折り返しへ反映する。等価な長さ指定（キーワードの解決値）の対照例と、列幅・折り返し・次のセルの位置が一致する。段6ea・6ebの競合規則（`min-width` が勝つ）も固定配置で同じ。
+- 着手前の実測（幅320の包含ブロック、`table-layout:fixed; width:300px`、41字の長い列と12字の短い列の2列、枠線2px。値は「結果の行数 / 次のセルの x」）: `min-width:fit-content; max-width:40px` は 42 行 / x48（キーワードの下限が無視され、上限だけが効いていた）、`min-width:max-content` は 7 行 / x160（無指定と同じ）、`max-width:min-content` も 7 行 / x160（無指定と同じ）。等価な長さ指定 `min-width:96px; max-width:40px` は 10 行 / x112、`max-width:56px` は列幅・折り返しが狭まる。ViewerError にはならない。
+- 実装: 固定配置のセルから外していた内在寸法のうち、`width` のキーワードだけを外し（従来どおり auto と同じ）、`min-width` / `max-width` のキーワードは残す（`cell_style`）。`fit-content`（引数なし）の「利用できる幅」は、段6dz の規則（表の幅から他の列の幅を引いた残り）を先頭行のセルに適用する。固定配置では、対象の列が広がると他の列が押し縮められるので、対象のセル自身の上下限（内在寸法・長さ）を外した固定配置の列幅から他の列の幅を求める。結果として、`fit-content` は固定配置の列幅（雛形によらず、幅320の例で 137px 相当）になり、`min-width:fit-content` だけでは配置が変わらず、`min-width:fit-content; max-width:40px` は `min-width:137px; max-width:40px` と一致する。
+- `table-layout:fixed` で表の `width` が auto のときは自動配置と同じ扱い（従来から）で、キーワードも自動配置と同じ配置になる。
+
+### 現行維持
+
+- `width` の内在寸法キーワード（段6dx）は、固定配置では従来どおり auto と同じ。2 行目以降のセルのキーワードは、列幅を決めず（長さと同じく）セルの中身の幅だけに効く。表自身の上下限、caption、高さ側、複数の列に同時に `fit-content`（引数なし）がある循環は変えない。
+- 自動レイアウトは変えない。上下限・`width` の組み合わせ（29種）と、自動配置・固定配置それぞれ7種類の雛形を着手前後で総当たり比較し（667通り）、変わったのは固定配置のキーワードの `min-width` / `max-width` を含む 49 通り（7雛形 × 7指定）だけだった。
+- `MAX_*` と信頼境界は変更せず、画像・動画・サブリソースの取得は行わない。
+
+### 仕様の差分・既存試験の期待値の差し替え
+
+- 固定配置のセルの `min-width` / `max-width` の内在寸法キーワードが反映される（従来は無視）。差し替えた既存試験: 段6dy `test_fixed_layout_ignores_the_keywords`（`min-width:fit-content` 以外は配置が変わる）、段6dz `test_fixed_layout_and_caption`（表の `width` が auto の固定配置は自動配置と同じ配置）、段6eb `test_fixed_layout_own_table_and_caption`（`min-width:fit-content; max-width:40px` が 42 行 / x48 から 7 行 / x160 へ。`min-width:137px; max-width:40px` と一致）。
+
+### 未対応
+
+- caption・表の部品の内在幅、`width` の内在寸法キーワードの固定配置への反映（列幅の決め方の定義が要る）、高さ側の拡張。
+- 2 行目以降のセルのキーワードを列幅へ反映すること（固定配置では先頭行だけが列幅を決める）。
+- 複数の列に同時に `fit-content`（引数なし）があるときの、互いの優先幅を使った循環の解決。
