@@ -75,5 +75,5 @@ class IntrinsicTests(unittest.TestCase):
         # 段6du: 表要素自体の width の内在寸法は対応した（期待値の差し替え。min-content は縮む。test_stage6du.py で固定）。
         for html in ('<table style="{}"><tr><td style="border:2px solid">hello world foo</td></tr></table>',):
             self.assertNotEqual(outer(html.format("width:min-content")), outer(html.format("")))
-            for css in ("max-width:fit-content(40cqw)",):
-                self.assertEqual(outer(html.format(css)), outer(html.format("")))
+            # 段6dw: 表自身の max-width:fit-content(<長さ>) も対応した（期待値の差し替え。test_stage6dw.py で固定）。
+            self.assertNotEqual(outer(html.format("max-width:fit-content(40cqw)")), outer(html.format("")))
