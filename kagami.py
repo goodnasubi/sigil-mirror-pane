@@ -10759,7 +10759,20 @@ class Document(PageParser):
 
         # table_grid と同じく、rowspan は所属グループの実在行までに限る。
         # 列を詰めると行も減るため、罫線解決に使う rows から各グループの終端を求める。
-        group_end = {cells[0][0].group_id: r + 1 for r, cells in enumerate(rows) if cells}
+        # 空の行（セルのない tr）もグループの実在行として数える。rows は table_grid の行（thead / tfoot を並べ替えた順）で、
+        # 列を詰めた結果セルが全部消えた行だけが除かれているので、table.rows の行と順に突き合わせて所属グループを求める。
+        group_end = {}
+        position = 0
+        for _, gid, cells in sorted(table.rows, key=lambda row: {"thead": -1, "tfoot": 1}.get(row[0], 0)):
+            if position >= len(rows):
+                break
+            if cells and not (rows[position] and any(rows[position][0][0] is cell for cell in cells)):
+                continue     # 詰めた列のセルだけの行（rows から除かれている）
+            group_end[gid] = position + 1
+            position += 1
+        for r, cells in enumerate(rows):
+            for cell, _, _ in cells:
+                group_end[cell.group_id] = max(group_end.get(cell.group_id, 0), r + 1)
 
         def spanned_rows(r, cell):
             return range(r, min(group_end[cell.group_id], r + cell.rowspan))

@@ -199,6 +199,30 @@ class BorderCollapseTests(unittest.TestCase):
         self.assertEqual(layout(2), layout(1))
         self.assertEqual(layout(2), (14, (0, 96, 104)))
 
+    def test_collapse_rowspan_counts_empty_rows_of_the_group(self):
+        # レビュー指摘: グループ末尾の空行（セルのない tr）も、rowspan が覆う実在の行として罫線の競合に数える。
+        # 空行の区間では隣接セルがなく、自身の右 8px の罫線が残る（2 行目に通常の隣接セルがある形と同じ x=96）。
+        def table(second, tail="", head=""):
+            return ('<table style="border-collapse:collapse">%s<tbody>'
+                    f'<tr><td rowspan="2" style="border-right:8px solid;max-width:69px">{LONG}</td>'
+                    '<td style="border-left-style:hidden">x</td></tr>'
+                    f'{second}</tbody>{tail}</table>' % head)
+
+        trailing = fingerprint(rows(table("<tr></tr>")))
+        self.assertEqual(trailing[1], fingerprint(rows(table("<tr><td>y</td></tr>")))[1])   # 行数は y の行の分だけ違う
+        self.assertEqual(trailing[1], (0, 96))
+        # 次のグループの直前の空行・後ろに別グループが続く形も同じ。
+        self.assertEqual(fingerprint(rows(table("<tr></tr>", "<tbody><tr><td>z</td></tr></tbody>")))[1], trailing[1])
+        # グループの途中（空行の後に hidden の隣接セルがある行が続く）でも、末尾の空行を足しても変わらない。
+        middle = ('<table style="border-collapse:collapse"><tbody>'
+                  f'<tr><td rowspan="3" style="border-right:8px solid;max-width:69px">{LONG}</td>'
+                  '<td style="border-left-style:hidden">x</td></tr><tr></tr>'
+                  '<tr><td style="border-left-style:hidden">y</td></tr>%s</tbody></table>')
+        self.assertEqual(fingerprint(rows(middle % "")), fingerprint(rows(middle % "<tr></tr>")))
+        # thead が先頭に並べ替えられる形。
+        self.assertEqual(fingerprint(rows(table("<tr></tr>", "", "<thead><tr><td>h</td><td>h</td></tr></thead>")))[1],
+                         fingerprint(rows(table("<tr><td>y</td></tr>", "", "<thead><tr><td>h</td><td>h</td></tr></thead>")))[1])
+
     def test_collapse_huge_rowspan_stays_within_the_existing_rows(self):
         # 罫線解決用グリッドは実在する行の範囲だけに展開する。1 行表で rowspan=1000 の
         # セルを 512 個並べても、メモリ上限に達せず表示できる（レビュー指摘）。
