@@ -110,6 +110,15 @@ class InlineBoxTests(unittest.TestCase):
         self.assertEqual(rows(table("width:min-content", first=box)), rows(table("width:176px", first=box)))
 
 
+class NowrapTests(unittest.TestCase):
+    def test_nowrap_text_is_not_split_at_spaces(self):
+        # Codex P2: white-space:nowrap の文字列は空白で折り返せないので、最小内容幅を過小評価しない（重ならない）。
+        box = '<span style="white-space:nowrap">aaaa bbbb</span>'
+        got = rows(table("width:min-content", first=box))
+        self.assertEqual(got[0][0], "aaaa bbbb")
+        self.assertGreaterEqual(second_x(table("width:min-content", first=box)), got[0][1] + 9 * 16)
+
+
 class UnchangedTests(unittest.TestCase):
     def test_other_widths_and_layouts(self):
         base = rows(table(""))
