@@ -3914,3 +3914,23 @@ grid の `justify-content` / `align-content`（段6dl）、flex の `justify-con
 - 表の無指定・`auto`・長さ・割合・引数なしキーワード・`width:fit-content(<長さ>)` の幅、長さ・割合・引数なしキーワードの上下限、`table-layout:fixed`、caption、セルの幅は変えない。
 - 未対応: セル・caption・表の部品の内在幅、`table-layout:fixed` への反映、高さ側の拡張。
 - `MAX_*` と信頼境界は変更せず、画像・動画・サブリソースの取得は行わない。
+
+## 段6dx　自動レイアウトの表のセルの width: min-content / max-content / fit-content / fit-content(<長さ>)
+
+### 対応範囲
+
+- 自動レイアウト（既定の `table-layout:auto`）の表のセル（`td`・`th`・`display:table-cell`）自身の `width:min-content` / `max-content` / `fit-content`（引数なし）/ `fit-content(<長さ>)` を、`div` などのブロックと同じ仕組み（段6cu・6cv）で解決する。従来は auto と同じに丸めていた（実測: 最小例の `aaaa bbbb` のセルで、4 種類とも無指定と同じ 1 行・次のセル左 178）。
+- 解決した幅は、セルの `width` に等価な長さを与えた場合（段6dr）と同じ配置になる。`min-content` は最長語（区切りの空白を含む）、`max-content`・`fit-content` は折り返さない幅、`fit-content(<長さ>)` は `min(最大内容幅, max(最小内容幅, 引数))`。最小例では `min-content` が `width:80px`（`aaaa` と `bbbb` の 2 行）、`max-content` が `width:148px`、`fit-content(100px)` が `width:104px`（`aaaa b`・`bbb`）と一致する（枠線 2px の分だけ外寸が広い）。
+- 引数の構文・不正値（`auto`・`fr`・負の値・単位なしの数・空の括弧・複数の値）と `@supports` の判定は段6cv と共通。不正な宣言だけを無視し、後続の規則を壊さない。
+- `colspan` セル、`th`、`col` 要素・他のセルの `width`、セルの長さの `min-width` / `max-width`、入れ子の表、表幅が確定している表、左右 `margin:auto`、`display:table` / `inline-table` でも、等価な長さ指定と同じ配置になる。列の幅は段6dr〜6du と同じく内容の幅より縮まない。
+
+### 現行維持
+
+- セルの `width:auto`・無指定・長さ・`%`、セルの `min-width` / `max-width` の内在寸法キーワード、表自身のキーワードと上下限（段6du〜6dw）、`table-layout:fixed`（キーワードを数えない）、caption、表の部品（行・行グループ・列）は従来どおり。
+- 既存試験の期待値の差し替え（セルの `width` の内在寸法キーワードを auto と同じとしていた期待）: 段6cu `test_table_cells_and_parts_treat_the_keyword_as_auto`（等価な長さ指定と一致へ）、段6du `test_cell_keywords_caption_and_min_max_keywords_are_unchanged`、段6dc `test_table_parts_stay_auto`、段6dh `test_table_parts`（セルの `width:min-content` は変わるようになった。行・行グループ・caption・上下限キーワードは従来どおり）。`test_stage6dx.py` で固定。
+- `MAX_*` と信頼境界は変更せず、画像・動画・サブリソースの取得は行わない。
+
+### 未対応
+
+- セルの `min-width` / `max-width` の内在寸法キーワード、caption・表の部品の内在幅、`table-layout:fixed` への反映、高さ側の拡張。
+- 利用できる幅から他列の優先幅と列間隔を引いた残りを `fit-content`（引数なし）の基準にすること。現状はセルの置かれる列幅（ブロックと同じ定義）を基準にする。

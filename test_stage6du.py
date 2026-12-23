@@ -173,7 +173,9 @@ class UnchangedTests(unittest.TestCase):
 
     def test_cell_keywords_caption_and_min_max_keywords_are_unchanged(self):
         cell = ('<table><tr><td style="border:2px solid;width:min-content">aaaa bbbb</td><td>dd ee</td></tr></table>')
-        self.assertEqual(rows(cell), rows(cell.replace("width:min-content", "")))
+        # 段6dx: セルの width の内在寸法キーワードは対応した（期待値の差し替え。test_stage6dx.py で固定）。
+        self.assertNotEqual(rows(cell), rows(cell.replace("width:min-content", "")))
+        self.assertEqual(rows(cell), rows(cell.replace("width:min-content", "width:80px")))
         caption = '<table style="width:max-content"><caption>caption text long</caption><tr><td>a</td><td>b</td></tr></table>'
         self.assertEqual(rows(caption)[0], ("caption text long", 0, 0))
         limit = table("min-width:min-content;max-width:max-content")

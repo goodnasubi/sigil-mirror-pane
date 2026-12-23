@@ -2681,6 +2681,13 @@ StickyEntry = namedtuple("StickyEntry", "rows top bottom top_px bottom_px xspec 
 # float は "left"・"right"、clear は "left"・"right"・"both"、offset は position の
 # (top, right, bottom, left)、position は "relative"・"absolute"・"fixed"・"sticky"、
 # z_index は配置済み要素の整数値。いずれも継承しない。
+def cell_style(style, fixed):
+    # 段6dx: table-layout:fixed の表のセルでは、セル自身の width の内在寸法キーワードを数えない（従来どおり）。
+    if fixed and style.boxes and style.boxes[-1].intrinsic and getattr(style.boxes[-1].intrinsic, "cell", False):
+        return style._replace(boxes=style.boxes[:-1] + (style.boxes[-1]._replace(intrinsic=None),))
+    return style
+
+
 Frame = namedtuple("Frame", "edges widths heights clip background float clear offset position z_index flex item ratio intrinsic content_bounds",
                    defaults=(None,) * 10)
 EMPTY_EDGES = (Edge(0, 0, 0, "none", "transparent"),) * 4
@@ -5223,7 +5230,13 @@ class Stylesheet:
             if tag in TABLE_TAGS or is_table_disp or is_table_struct or table_role is not None:
                 # 段6dv: 自動レイアウトの表自身だけ、段6cv の枠で幅と上下限を解決する。
                 table_self = tag == "table" or (is_table_disp and tag not in TABLE_TAGS)
-                if not table_self or props.get("table-layout") == "fixed":
+                if (tag in CELLS or table_role == "td") and width_kw:
+                    # 段6dx: セル自身の width の内在寸法キーワード（fit-content(<長さ>) を含む）だけ枠が持つ。上下限は対象外。
+                    intrinsic = IntrinsicWidth(width_kw)
+                    intrinsic.limit, intrinsic.previous, intrinsic.cq = width_kw.limit, width_kw.previous, cq
+                    intrinsic.lo = intrinsic.hi = None
+                    intrinsic.cell = True
+                elif not table_self or props.get("table-layout") == "fixed":
                     intrinsic = None
                 # 段6dw: 表自身の min-width / max-width の fit-content(<長さ>) も、width と同じく段6cv の枠で解決する。
                 width_kw = None
@@ -5748,6 +5761,7 @@ class Document(PageParser):
                             if style.displayed:
                                 table.rows.append((table.group, table.group_id, table.current_row))
                             ct.implicit_row = True
+                        style = cell_style(style, table.fixed)
                         cell = Cell(False, 1, 1, style.visible, style.valign)
                         cell.width = style.cwid
                         cell.min_width, cell.max_width = style.cmin, style.cmax
@@ -5913,6 +5927,7 @@ class Document(PageParser):
                     table.rows.append((table.group, table.group_id, table.current_row))
             elif tag in CELLS:
                 values = dict(attrs)
+                style = cell_style(style, self.tables[-1].fixed)
                 cell = Cell(tag == "th", colspan(values.get("colspan")),
                             colspan(values.get("rowspan")), style.visible, style.valign)
                 self.stack[-1] = (tag, style._replace(valign=None), pre)
