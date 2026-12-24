@@ -259,7 +259,7 @@ class CssTable:
         self.implicit_row = False
 
 
-StackedCell = namedtuple("StackedCell", "rowspan own_bg")
+StackedCell = namedtuple("StackedCell", "rowspan own_bg overlay")
 
 
 class Cell:
@@ -286,6 +286,7 @@ class Cell:
         self.fit = None
         # 段6bz: セル自身の背景と、罫線のある辺。
         self.own_bg = None
+        self.overlay = None
         self.own_sides = {}
         self.hidden = frozenset()
         # 段6ce: 行・行グループ自身の hidden の辺と、行グループの番号（HTML の tr・thead・tbody・tfoot）。
@@ -805,10 +806,10 @@ def valid_display(value):
 Rule = namedtuple("Rule", "style identifiers")
 Style = namedtuple("Style", "color size background displayed visible reduced script weight italic align decoration leading family boxes inline lang "
                    "indent letter word transform opacity ink paper container definite enlarged flexc valign table_role "
-                   "tlay bcoll bspace cwid cside ecells disp cmin cmax bsizing obg cpaint space owrap wbreak tover ltype lpos row_paint",
+                   "tlay bcoll bspace cwid cside ecells disp cmin cmax bsizing obg cpaint space owrap wbreak tover ltype lpos row_paint cell_paper",
                    defaults=(None, None, 0, 0, "none", 1, "#000000", "#ffffff", 0, None, False, False, None, None,
                              None, None, None, None, None, None, None, None, None, "content-box", None, None,
-                             None, None, None, None, None, None, None))
+                             None, None, None, None, None, None, None, False))
 DEFAULT_STYLE = Style("#000000", None, None, True, True, False, 0, None, None, "left", None, None, None, (), None)
 
 
@@ -2724,6 +2725,9 @@ StickyEntry = namedtuple("StickyEntry", "rows top bottom top_px bottom_px xspec 
 # (top, right, bottom, left)、position は "relative"・"absolute"・"fixed"・"sticky"、
 # z_index は配置済み要素の整数値。いずれも継承しない。
 def cell_style(style, fixed):
+    # 段6et: 列の上に重なる背景を文字の幅だけ再び塗らない。
+    if not style.obg or style.opacity < 1:
+        style = style._replace(cell_paper=True)
     # 段6dx: table-layout:fixed の表のセルでは、セル自身の width の内在寸法キーワードを数えない（従来どおり）。
     # 段6ec: min-width / max-width の内在寸法キーワードは残す（固定配置でも、長さの上下限と同じく列幅・中身へ反映する）。
     if fixed and style.boxes and style.boxes[-1].intrinsic and getattr(style.boxes[-1].intrinsic, "cell", False):
@@ -5362,6 +5366,9 @@ class Stylesheet:
             if (real_frame and real_count < 8) or (not is_table_struct and position in ("relative", "sticky") and not real_frame and len(boxes) < 64):
                 clip = (sized or out_of_flow) and props.get("overflow") in ("hidden", "clip")
                 frame_bg = background if (sized or out_of_flow or is_inline_box) else None
+                if ignores_margin or is_row:
+                    # 段6et: 高さ指定のあるセルも、内容の箱でなく配分後の行で一度だけ塗る。
+                    frame_bg = None
                 boxes += (Frame(edges or EMPTY_EDGES, limits, heights, clip, frame_bg,
                                 floating, clear, offset, position, z_index, flex, item, ratio_frame, intrinsic,
                                 frozenset(content_bounds) or None),)
@@ -5401,7 +5408,7 @@ class Stylesheet:
                      (props.get("text-overflow") if props.get("overflow") in ("hidden", "clip") else None)
                      if display != "inline" or "text-overflow" in props else parent.tover,
                      props.get("list-style-type", parent.ltype), props.get("list-style-position", parent.lpos),
-                     row_paint)
+                     row_paint, parent.cell_paper and not background)
 
 
 class Disclosure:
@@ -6553,6 +6560,9 @@ class Document(PageParser):
         # 段6cf: display: table-row 系の CSS 行・行グループも同じ扱い。
         cell.group_id = self.tables[-1].group_id
         row = group = False
+        cell_style = self.stack[-1][1]
+        if cell.own_bg and cell_style.opacity < 1:
+            cell.overlay = (cell_style.paper, cell_style.opacity)
         for tag, style, _ in reversed(self.stack[:-1] if own else self.stack):
             role = style.table_role or tag
             # 段6cf: セル（td・th・table-cell）を越えた外側の行・行グループは、内側の表には及ばない。
@@ -6568,6 +6578,12 @@ class Document(PageParser):
                 group = True
                 if style.row_paint:
                     _, cell.group_lines, cell.group_hidden = style.row_paint
+            else:
+                continue
+            if style.obg:
+                # 行・行グループの色は親の合成済み背景にも反映済み。
+                cell.own_bg = cell.own_bg or style.obg
+                cell.overlay = None
 
     def list_item(self, style, value, type_text=None):
         # 段6cc: li のマーカー。種類は list-style-type（継承。指定がなければ ul・menu は「・」、ol は「1. 」）。
@@ -6665,7 +6681,7 @@ class Document(PageParser):
                 continue
             if isinstance(data, InlineGrid):
                 color = style.color if style.visible else None
-                px, background = style.size, style.background
+                px, background = style.size, None if style.cell_paper else style.background
                 size = px * self.zoom // 100 if px else default
                 shift = style.script * (size // 3)
                 if space and previous is not None:
@@ -6695,7 +6711,7 @@ class Document(PageParser):
                 data = data.replace("\r\n", "\n").replace("\r", "\n")
             # 色なしのセルは幅と行高だけを持ち、描画単位には含めない。
             color = style.color if style.visible else None
-            px, background = style.size, style.background
+            px, background = style.size, None if style.cell_paper else style.background
             size = px * self.zoom // 100 if px else default
             if style.reduced:
                 size = max(8 * self.zoom // 100, size * 3 // 4)
@@ -9855,7 +9871,7 @@ class Document(PageParser):
         else:
             y, info = self.place_table_rows(table, x, width, y, out, bold, True)
         if info is not None and info[0]:
-            row_tops, row_ys, row_bottoms, spanned, paints, boxes, seps = info
+            row_tops, row_ys, row_bottoms, spanned, paints, boxes, seps, backgrounds = info
             scale = self.zoom // 100
             height, low, high = table.own_heights
             # 段6bx: height がなければ min-height を目標にし、max-height で抑え、min-height を優先する。
@@ -9941,25 +9957,33 @@ class Document(PageParser):
                     if full != bottom and top < full:
                         run["borders"][at] = (left, top, right, full, lines)
             self.paint_columns(table, out, first_run, start, x, size_scale=scale, rows=(row_ys, row_bottoms),
-                               paints=paints, share=share, extra=extra)
+                               paints=paints, share=share, extra=extra, backgrounds=backgrounds)
         return y
 
-    def paint_columns(self, table, out, at, y, x, size_scale, rows, paints, share, extra):
+    def paint_columns(self, table, out, at, y, x, size_scale, rows, paints, share, extra, backgrounds):
         # 段6bz: 列要素の背景・罫線を、列と行が重なるセルの範囲へ描く。セル自身の背景はセルの指定を優先し（列の背景は載せない）、
         # セル自身に罫線のある辺には列の罫線を足さない。非表示・詰めた列・行・セル、empty-cells: hide の空セルには載せない
         # （これらは paints に入らない）。罫線は左右を各セルに、上を最初の行、下を最後の行に描く。
         row_ys, row_bottoms = rows
         last = len(row_ys) - 1
         fills, borders = [], list(table.row_borders)
+
+        def span_of(first, stop):
+            return (row_ys[first] + (share * first if extra > 0 else 0),
+                    row_bottoms[stop] + ((extra if stop == last else share * (stop + 1)) if extra > 0 else 0))
+
+        # 段6et: colspan の内側の間隔も含めて一枚で塗る。縦位置揃えで動く文字・枠とは独立。
+        for index, end, left, right, color in backgrounds:
+            top, bottom = span_of(index, end)
+            fills.append((left, top, right, bottom, color))
         for index, cell, left, right, (background, lines, *_), column, links, own, ends in paints:
             end = min(last, index + cell.rowspan - 1)
-
-            def span_of(first, stop):
-                return (row_ys[first] + (share * first if extra > 0 else 0),
-                        row_bottoms[stop] + ((extra if stop == last else share * (stop + 1)) if extra > 0 else 0))
-
             top, bottom = span_of(index, end)
-            if background and not cell.own_bg:
+            if background and (not cell.own_bg or cell.overlay):
+                # 不透明な紙面なので、半透明セルと列が重なる部分は合成色で置き換える。
+                if cell.overlay:
+                    ink, alpha = cell.overlay
+                    background = composite(ink, background, background, alpha)
                 fills.append((left, top, right, bottom, background))
             stacked = links is not None and links[0] == "stack"
             first_row, last_row = (links[1], links[2]) if stacked else (index == 0, end == last)
@@ -10046,6 +10070,9 @@ class Document(PageParser):
         step = size * 5 // 4
         available = max(1, width // size)
         real = table
+        backgrounds = []
+        frame = table_frame(real)
+        paper = real.style.obg if not real.implicit and not (frame and frame.background) else None
         real.row_borders = []
         real.row_winners = {}
         if top_caption:
@@ -10083,7 +10110,9 @@ class Document(PageParser):
                         stack_cells.append(cell)
                         bottoms.append(y)
                         if cell.visible and not (cell.hide_empty and not table.collapse and self.blocks_empty(cell.blocks)):
-                            # 段6es: セル自身の枠の参照。表の height の余りを配ったあと、枠を行の高さまで伸ばす。
+                            if cell.own_bg or paper:
+                                backgrounds.append((len(tops) - 1, len(tops) - 1, x, x + width, cell.own_bg or paper))
+                            # 段6es: 表の height の余りを配ったあと、枠を行の高さまで伸ばす。
                             box = self.cell_border(out, begin, x, x + width, cell)
                             if box is not None:
                                 boxes.append((len(tops) - 1, len(tops) - 1, box))
@@ -10092,7 +10121,7 @@ class Document(PageParser):
                         if paint and cell.visible and not (
                                 cell.hide_empty and not table.collapse and self.blocks_empty(cell.blocks)):
                             ref = self.cell_border(out, begin, x, x + width, cell)
-                            paints.append([len(tops) - 1, StackedCell(1, cell.own_bg), x, x + width, paint, column,
+                            paints.append([len(tops) - 1, StackedCell(1, cell.own_bg, cell.overlay), x, x + width, paint, column,
                                            ["stack", False, False], cell.own_sides if ref is not None else {}, None])
             # 上の罫線は列の最初のセル、下の罫線は列の最後のセルに描く（縦に並ぶ各セルの左右は常に描く）。
             seen = {}
@@ -10176,7 +10205,7 @@ class Document(PageParser):
                             stacked_omit.append((side, -(1 << 30), 1 << 30))
             paints = [tuple(entry) for entry in paints]
             real.omit = stacked_omit
-            return y, ((tops, ys, bottoms, [], paints, boxes, []) if tops else None)
+            return y, ((tops, ys, bottoms, [], paints, boxes, [], backgrounds) if tops else None)
         if table.collapsed:
             rows, count, table = grid
         else:
@@ -10423,6 +10452,8 @@ class Document(PageParser):
                             paints.append((index, cell, x + starts[c] * size, x + (starts[c] + natural[c]) * size, paint,
                                            c, (boundary, leftown, hidden_at) if table.collapse else None, own,
                                            (column, column + span - 1)))
+                    if cell.own_bg or paper:
+                        backgrounds.append((index, min(len(rows) - 1, index + cell.rowspan - 1), *geo[id(cell)], cell.own_bg or paper))
                     placed.append((index, cell, column, span, ref))
                     if ref is not None:
                         boxes.append((index, min(len(rows) - 1, index + cell.rowspan - 1), ref))
@@ -10508,7 +10539,7 @@ class Document(PageParser):
             # （どちらの辺が勝つか、hidden、枠が分かれた断片）は元の高さで行うため、伸ばすと隣のセルの辺と重なる区間や、
             # hidden が隠すはずの区間まで描いてしまう。伸ばした後の高さでの競合解決のやり直しは、別の段で扱う。
             boxes = []
-        return y, (row_tops, row_ys, row_bottoms, spanned, paints, boxes, seps)
+        return y, (row_tops, row_ys, row_bottoms, spanned, paints, boxes, seps, backgrounds)
 
     @staticmethod
     def cell_border(out, start, left, right, cell):
