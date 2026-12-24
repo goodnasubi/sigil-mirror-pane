@@ -165,6 +165,21 @@ class StretchTests(unittest.TestCase):
         others = sorted(c for c in m["cells"] if c[0] > 2 and c[0] < 100)
         self.assertEqual([(c[1], c[3]) for c in others][:2], [(22, 152), (152, 322)])
 
+    def test_rowspan_with_vertical_align_never_passes_the_last_row(self):
+        # 縦位置揃え（middle / bottom）の枠は文字と一緒に動く（段6br 以来の現行）。伸ばした下端がさらに動いて、
+        # 表の外（後続要素）へはみ出さない。
+        for align in ("top", "middle", "bottom"):
+            for disp in ("table", "inline-table"):
+                with self.subTest(align=align, disp=disp):
+                    html = (f'<p>before</p><table style="display:{disp};border-collapse:separate;border-spacing:0;border:2px solid #f00;'
+                            f'height:300px"><tr><td rowspan="2" style="border:1px solid #00f;vertical-align:{align}">a</td><td>b</td></tr>'
+                            '<tr><td>c</td></tr></table><p>after</p>')
+                    m = measure(html)
+                    box = [c for c in m["cells"]][0]
+                    self.assertEqual(box[3], m["frame"][1] - 2, (align, box, m["frame"]))
+                    self.assertLessEqual(box[3], m["after"])
+                    self.assertEqual(m["after"], 324)
+
     def test_nested_table(self):
         inner = lambda d: page(d, "height:200px", rows=(1, 2))
         a, b = (measure(f"<table><tr><td>{inner(d)}</td></tr></table>") for d in ("table", "inline-table"))

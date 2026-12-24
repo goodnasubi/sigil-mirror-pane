@@ -9876,13 +9876,8 @@ class Document(PageParser):
                 y += extra
             last_row = len(row_tops) - 1
             if extra > 0:
-                # 段6es: 余りを配った行の高さまで、セル自身の枠（行をまたぐセルは跨ぐ最後の行まで）と区切りの縦線を伸ばす。
+                # 段6es: 余りを配った行の高さまで、区切りの縦線を伸ばす（セル自身の枠は rowspan の縦位置揃えのあとで伸ばす）。
                 # 行の高さ・配分・文字の位置は変えない。区切りは検索・コピーの対象外の装飾として足す。
-                for _, end_row, (run, at) in boxes:
-                    left, top, right, bottom, lines = run["borders"][at]
-                    full = row_bottoms[end_row] + (extra if end_row == last_row else share * (end_row + 1))
-                    if full > bottom:
-                        run["borders"][at] = (left, top, right, full, lines)
                 size = 16 * self.zoom // 100
                 step = size * 5 // 4
                 for index, edges, top, bottom in seps:
@@ -9928,6 +9923,15 @@ class Document(PageParser):
                 dy = max(0, (area - content) // 2 if cell.valign == "middle" else area - content)
                 if dy:
                     self.move_rows(out, first, 0, dy, stop=last)
+            if extra > 0:
+                # 段6es: セル自身の枠を、そのセルが載る行（rowspan なら跨ぐ最後の行）の下端まで伸ばす。rowspan の縦位置揃え
+                # （上の spanned）が枠も一緒に動かした後で伸ばし、動いた分で行の下端を超えないようにする。
+                for _, end_row, (run, at) in boxes:
+                    left, top, right, bottom, lines = run["borders"][at]
+                    # 縦位置揃えで下へ動いた枠は、行の下端を超えないよう下端に収める。
+                    full = row_bottoms[end_row] + (extra if end_row == last_row else share * (end_row + 1))
+                    if full != bottom and top < full:
+                        run["borders"][at] = (left, top, right, full, lines)
             self.paint_columns(table, out, first_run, start, x, size_scale=scale, rows=(row_ys, row_bottoms),
                                paints=paints, share=share, extra=extra)
         return y
