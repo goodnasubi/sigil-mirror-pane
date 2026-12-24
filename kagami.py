@@ -7466,6 +7466,17 @@ class Document(PageParser):
 
         return groups, absolute
 
+    def item_min_outer_width(self, item, width):
+        # 段6ep: 直接の子が表なら、幅不足時に縦並びにできるため、利用幅で抑えるのは
+        # 左右の margin・罫線・padding を含む外寸。表を含むだけの親の下限は変えない。
+        blocks = item["blocks"]
+        sides = item["sides"]
+        least = self.natural_width(blocks, 0, 0, item["neutral"], True)
+        block = blocks[0][4]
+        if isinstance(block, Table) and own_frame(block.style) is item["neutral"]:
+            return max(sides, min(width, least + sides))
+        return min(width, least) + sides
+
     def place_flex(self, container, entries, index, x, width, y, out, bold, budget):
         # 段6bh: display:flex の限定対応。直接の子を flex アイテムとして並べる。アイテムの中身は
         # 表のセルと同様に独立した配置領域として置き、主軸の位置と大きさ（flex-basis・grow・shrink・
@@ -7599,7 +7610,7 @@ class Document(PageParser):
             return self.natural_width(item["blocks"], 0, 0, item["neutral"])
 
         for item in items:
-            item["floor"] = item["sides"] + min(width, self.natural_width(item["blocks"], 0, 0, item["neutral"], True))
+            item["floor"] = self.item_min_outer_width(item, width)
 
         def limits(item):
             frame = item["frame"]
@@ -8316,7 +8327,7 @@ class Document(PageParser):
             return specified(item, self.natural_width(item["blocks"], 0, 0, item["neutral"]) + item["sides"])
 
         def floor(item):
-            return specified(item, min(width, self.natural_width(item["blocks"], 0, 0, item["neutral"], True)) + item["sides"])
+            return specified(item, self.item_min_outer_width(item, width))
 
         sizes = [0.0] * count
         mins = [0.0] * count
