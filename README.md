@@ -4281,3 +4281,24 @@ grid の `justify-content` / `align-content`（段6dl）、flex の `justify-con
 ### 未対応
 
 - 段6eo の説明を補足すると、HTML の `<table>` は段6bc 以来の制限で float・position 指定を無視するため、absolute・fixed を指定しても通常フローで上記の差が出ていた。実際にフローを外れる `div` の CSS 表では absolute・fixed とも修正前からブロック配置と同幅。位置決めや sticky の追従、配置全般、ブロック配置での自動幅の近似、縦並びの高さや段6eo に挙げた他の未対応は変更していない。
+
+## 段6eq　表の height の扱いを display:table と display:inline-table で揃える
+
+### 対応範囲
+
+- 表の `height` と `min-height` は下限で、内容（行・セル）が高いときは内容に合わせる（CSS Tables 3 / CSS 2.1 の表の高さ。`max-height` は表では効かない）。`display:table` は従来からこの扱いだった（縦並びで `height:300px` を指定しても内容の高さの 484px）。`display:inline-table` は、行内の箱（包み）の `place_inline_grid` が、指定の高さ（`height`・`max-height`）で枠を打ち切っていたため、内容が枠の外へはみ出して後続の要素と重なっていた。表（`ig.is_table`）では、内容の高さと指定の `height`・`min-height` の大きいほうにし、`max-height` では打ち切らない。`inline-block`・`inline-flex`・`inline-grid` は従来どおり指定の高さで決める。
+- 着手前の実測（幅不足で縦並びになる 12 列、枠 2px・`border-collapse:collapse`）: 枠の高さは、`display:table` が `height:300px` / `100px`・`max-height:100px`・`calc(100px + 100px)`・`box-sizing:border-box` の `300px` のいずれでも 484px（内容の高さ）、`inline-table` は 304px / 104px / 104px / 204px / 300px で、最後のセル（c11、y=482）が枠の外にはみ出し、後続の要素が 324px・124px・220px に来て内容と重なっていた。`height:700px`・`min-height:700px`（内容より高い）、`height:50%`（包含ブロックの高さが未確定のため auto）は一致していた。通常グリッドでも、内容が指定より高いとき（8 行で `height:50px`）は `display:table` 164px・`inline-table` 54px の差が出ていた。
+- 修正後は、縦並び・通常グリッドの両方で、枠の上端と高さ、後続の要素、各セルの y が一致する（縦並びは幅も同じなので x も一致）。通常グリッドの横幅は、行内の箱が収縮幅になる仕様上の差として比べない。
+- 試験は `test_stage6eq.py`（8 件）。`height`・`min-height`・`max-height` の長さ・`calc()`・`box-sizing`、内容が高い・低い場合、`padding`・`margin`・caption・セルの罫線と余白、`separate` / `collapse`、自動 / 固定、%（包含ブロックの高さが確定・未確定の両方）、入れ子を、縦並びと通常グリッドで固定する。
+
+### 現行維持
+
+- 段6ek〜6eo の inline-table の罫線競合、段6ep の flex・grid 直下の表の幅、段6ef の内部表要素の `margin` 無視、段6eg・6eh の行・列の罫線、段6ei の collapse で表自身の `padding` を適用しない扱い、通常グリッドの高さ決定、`inline-block` などの行内の箱の高さ。`MAX_*`・信頼境界は変更しない。
+
+### 仕様の差分
+
+- `display:inline-table` の `height` / `max-height` が表の内容を打ち切っていた近似を、`display:table` と同じ「`height`・`min-height` は下限、`max-height` は効かない」に変更した。既存試験の期待値の差し替えはなし（関連 25 モジュールの既存試験は無修正で成功）。
+
+### 未対応
+
+- `max-height` を表に効かせる実装（CSS 2.1 は表の `min-height` / `max-height` の効果を未定義とし、`display:table` は従来から効かせていない）。行の高さの配分（指定の高さが内容より高いときの行への配分）は `display:table` と共通の既存の扱い。rowspan の行罫線区間分割、列間の文字区切り描画、高さ側の内在寸法キーワード、colspan、fixed の `width` キーワード、複数列同時の `fit-content`、`fit-content(<割合>)`、caption・表の部品の内在幅、HTML の `<table>` への float・position 指定の無視、sticky のスクロール追従は引き続き対象外。
