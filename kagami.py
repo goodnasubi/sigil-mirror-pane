@@ -9852,7 +9852,7 @@ class Document(PageParser):
         else:
             y, info = self.place_table_rows(table, x, width, y, out, bold, True)
         if info is not None and info[0]:
-            row_tops, row_ys, row_bottoms, spanned, paints = info
+            row_tops, row_ys, row_bottoms, spanned, paints, boxes, seps = info
             scale = self.zoom // 100
             height, low, high = table.own_heights
             # 段6bx: height がなければ min-height を目標にし、max-height で抑え、min-height を優先する。
@@ -9874,9 +9874,33 @@ class Document(PageParser):
                 if caption_start is not None:
                     self.move_rows(out, caption_start, 0, extra - share * (len(row_tops) - 1))
                 y += extra
+            last_row = len(row_tops) - 1
+            if extra > 0:
+                # 段6es: 余りを配った行の高さまで、セル自身の枠（行をまたぐセルは跨ぐ最後の行まで）と区切りの縦線を伸ばす。
+                # 行の高さ・配分・文字の位置は変えない。区切りは検索・コピーの対象外の装飾として足す。
+                for _, end_row, (run, at) in boxes:
+                    left, top, right, bottom, lines = run["borders"][at]
+                    full = row_bottoms[end_row] + (extra if end_row == last_row else share * (end_row + 1))
+                    if full > bottom:
+                        run["borders"][at] = (left, top, right, full, lines)
+                size = 16 * self.zoom // 100
+                step = size * 5 // 4
+                for index, edges, top, bottom in seps:
+                    if not edges:
+                        continue
+                    stop = row_tops[index + 1] if index < last_row else len(out)
+                    # 行にすでにある区切りの続きから、行の高さの下端まで、同じ間隔で足す。
+                    drawn = [r["y"] + r.get("dy", 0) for r in out[row_tops[index]:stop]
+                             if r.get("text") == SEPARATOR and not r.get("fixed")]
+                    at = (max(drawn) if drawn else top + share * index - step) + step
+                    limit = row_bottoms[index] + (extra if index == last_row else share * (index + 1))
+                    while at < limit:
+                        for edge in edges:
+                            out.append(dict(tag="table", text="", decoration=SEPARATOR, x=edge,
+                                            y=at, size=size, color=table.style.color))
+                        at += step
             # 段6ce: 表自身の罫線から省く区間を、表の内容の原点（x, 表の先頭の y）からの相対位置にする。
             # 余りの高さを行へ配った分（share）は、行の境界の位置へ反映する。
-            last_row = len(row_tops) - 1
 
             def shifted(value):
                 for i, (top, bottom) in enumerate(zip(row_ys, row_bottoms)):
@@ -10025,6 +10049,7 @@ class Document(PageParser):
             # 段6bz: 縦並びに切り替えたセルも、1 つずつを行として数え、表の height / min-height の配分に使う。
             # rowspan を跨ぐセルの vertical-align は、縦並びでは跨ぐ先の行が重ならないよう揃えない（未対応）。
             tops, ys, bottoms, paints, stack_cells = [], [], [], [], []
+            boxes = []
             # 段6ca: 縦並びでも列要素の背景・罫線を描く。列の位置は幅の上限なしに求め直し、1 つの列だけを占めるセルに載せる。
             full = table_grid(ordered, 1 << 30)
             where = {id(cell): (column, span) for cells in (full[0] if full else ()) for cell, column, span in cells}
@@ -10045,6 +10070,11 @@ class Document(PageParser):
                         ys.append(before)
                         stack_cells.append(cell)
                         bottoms.append(y)
+                        if cell.visible and not (cell.hide_empty and not table.collapse and self.blocks_empty(cell.blocks)):
+                            # 段6es: セル自身の枠の参照。表の height の余りを配ったあと、枠を行の高さまで伸ばす。
+                            box = self.cell_border(out, begin, x, x + width, cell)
+                            if box is not None:
+                                boxes.append((len(tops) - 1, len(tops) - 1, box))
                         column, span = where.get(id(cell), (None, 0))
                         column, paint = spanned_paint(table, column, span)
                         if paint and cell.visible and not (
@@ -10134,7 +10164,7 @@ class Document(PageParser):
                             stacked_omit.append((side, -(1 << 30), 1 << 30))
             paints = [tuple(entry) for entry in paints]
             real.omit = stacked_omit
-            return y, ((tops, ys, bottoms, [], paints) if tops else None)
+            return y, ((tops, ys, bottoms, [], paints, boxes, []) if tops else None)
         if table.collapsed:
             rows, count, table = grid
         else:
@@ -10292,6 +10322,8 @@ class Document(PageParser):
                     col_hide.update(((c, 1), (c + 1, 3)))
         real.col_hide = col_hide
         placed = []
+        boxes = []
+        seps = []
         geo = {}
         for index, cells in enumerate(rows):
             bottom = y
@@ -10380,6 +10412,8 @@ class Document(PageParser):
                                            c, (boundary, leftown, hidden_at) if table.collapse else None, own,
                                            (column, column + span - 1)))
                     placed.append((index, cell, column, span, ref))
+                    if ref is not None:
+                        boxes.append((index, min(len(rows) - 1, index + cell.rowspan - 1), ref))
             # 段6br: 表セル（td/th）の vertical-align（top / middle / bottom / baseline）。
             if any(c.valign is not None for c, _, _, _ in cell_info):
                 has_baseline = any(c.valign is not None and c.valign not in ("top", "middle", "bottom")
@@ -10415,6 +10449,7 @@ class Document(PageParser):
             row_bottoms.append(bottom)
             spanned.extend((c, s_idx, e_idx, ch, index) for c, s_idx, e_idx, ch in cell_info
                            if c.rowspan > 1 and c.valign in ("middle", "bottom"))
+            seps.append((index, list(edges), y, bottom))
             # 行間に罫線だけの行を作ると、その分まで本文に混ざる。
             if any("copy_line" in run and not run.get("fixed") for run in out[first_run:]):
                 # 同じ高さに重なる行をセルごとに数え、他のセルと罫線にも同じ行番号を使う。
@@ -10453,7 +10488,7 @@ class Document(PageParser):
             col_x = {c: (x + starts[c] * size, x + (starts[c] + natural[c]) * size) for c in range(len(natural))}
             real.omit, real.derived, real.row_borders, real.row_winners = self.merge_borders(
                 table, placed, rows, geo, row_ys, row_bottoms, col_x)
-        return y, (row_tops, row_ys, row_bottoms, spanned, paints)
+        return y, (row_tops, row_ys, row_bottoms, spanned, paints, boxes, seps)
 
     @staticmethod
     def cell_border(out, start, left, right, cell):
