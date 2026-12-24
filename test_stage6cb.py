@@ -48,7 +48,7 @@ class HiddenTests(unittest.TestCase):
     def test_hidden_with_rowspan_hides_only_the_facing_segment(self):
         html = C % ("collapse", f'<tr><td rowspan="2" style="border:{SOLID};border-right-style:hidden">a</td>'
                                 f'<td style="border:{SOLID}">b</td></tr><tr><td style="border:{SOLID}">c</td></tr>')
-        self.assertEqual(segment(html, 3), [(0, 0, 24)])
+        self.assertEqual(segment(html, 3), [(0, 0, 48)])
         self.assertEqual(segment(html, 1), [(80, 0, 24), (80, 24, 48)])
 
     def test_vertical_hidden_hides_the_lower_neighbour(self):

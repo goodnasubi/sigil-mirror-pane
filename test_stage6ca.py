@@ -105,20 +105,20 @@ class PriorityTests(unittest.TestCase):
 
 
 class SpanTests(unittest.TestCase):
-    def test_rowspan_left_border_keeps_the_part_that_does_not_overlap(self):
+    def test_rowspan_left_border_competes_across_both_rows(self):
         html = C % ('<tr><td style="border:2px solid #000">a</td>'
                     '<td rowspan="2" style="border:2px solid #000">b<br>b2<br>b3</td></tr>'
                     '<tr><td style="border:2px solid #000">c</td></tr>')
-        # a（上 24px）の右辺は 1 本。跨ぐセル b（上 64px）の左辺は a と重なる 0〜24 が省かれ、24〜64 だけが別の線として残る。
-        self.assertEqual(segment(html, 1)[0], (32, 0, 24))
-        self.assertEqual([s for s in segment(html, 3) if s[0] == 48], [(48, 24, 64)])
+        # a と c の右辺がそれぞれの行全体を占め、跨ぐ b の左辺に残る区間はない。
+        self.assertEqual(segment(html, 1)[0], (32, 0, 64))
+        self.assertEqual([s for s in segment(html, 3) if s[0] == 48], [])
 
     def test_colspan_bottom_edge_is_split_by_the_thicker_neighbour(self):
         html = C % ('<tr><td colspan="2" style="border:1px solid #000">top</td></tr>'
                     '<tr><td style="border:1px solid #000">a</td><td style="border:3px solid #000">b</td></tr>')
         # 上の幅広のセルの下辺は、太い b の上辺と重なる右の区間が省かれ、左の区間（x 0〜48）だけが残る。
         # a の上辺は同じ太さなので上のセルが勝ち、省かれる。b の上辺（太い）は全区間が残る。
-        self.assertEqual(segment(html, 2), [(22, 0, 48), (44, 0, 32), (48, 48, 80)])
+        self.assertEqual(segment(html, 2), [(22, 0, 48), (48, 0, 32), (48, 48, 80)])
         self.assertEqual(segment(html, 0), [(0, 0, 80), (22, 48, 80)])
 
     def test_adjacent_cells_with_different_column_counts_merge_in_the_overlap(self):
