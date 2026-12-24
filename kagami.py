@@ -9938,15 +9938,26 @@ class Document(PageParser):
                            (shifted(high) - start) if side in (1, 3) else high - x)
                           for side, low, high in table.omit]
             # 段6bx: rowspan を跨ぐセルの vertical-align（middle / bottom）は、跨ぐ行全体の高さで揃える。
-            for cell, first, last, content, index in spanned:
+            # 段6eu: collapse で余りがあるときは、枠を伸ばさない（段6es）ので、行を跨がないセルの文字は元の行の中で揃えたままにし、
+            # 行を跨ぐセルは従来どおり（文字は跨ぐ範囲で揃え、枠は動かさない）にする。
+            shrunk = table.collapse and extra > 0
+            for cell, first, last, content, index, ref, applied in spanned:
+                if shrunk and cell.rowspan == 1:
+                    continue
                 end_row = min(len(row_tops) - 1, index + cell.rowspan - 1)
                 top = row_ys[index] + share * index
                 bottom = row_bottoms[end_row] + (
                     extra if end_row == len(row_tops) - 1 else share * (end_row + 1)) if extra > 0 else row_bottoms[end_row]
                 area = bottom - top
-                dy = max(0, (area - content) // 2 if cell.valign == "middle" else area - content)
+                dy = max(0, (area - content) // 2 if cell.valign == "middle" else area - content) - applied
                 if dy:
                     self.move_rows(out, first, 0, dy, stop=last)
+                if ref is not None and not shrunk and not (table.collapse and cell.rowspan > 1):
+                    # 段6eu: 枠は跨ぐ行全体のセル箱に固定し、内容だけを揃える（動いた枠を跨ぐ範囲の上端から下端へ置く）。
+                    # collapse の rowspan は、競合解決（hidden など）が済んだ範囲を超えて伸ばさない（従来のまま）。
+                    run, at = ref
+                    left, _, right, _, lines = run["borders"][at]
+                    run["borders"][at] = (left, top, right, bottom, lines)
             if extra > 0:
                 # 段6es: セル自身の枠を、そのセルが載る行（rowspan なら跨ぐ最後の行）の下端まで伸ばす。rowspan の縦位置揃え
                 # （上の spanned）が枠も一緒に動かした後で伸ばし、動いた分で行の下端を超えないようにする。
@@ -10364,6 +10375,7 @@ class Document(PageParser):
         real.col_hide = col_hide
         placed = []
         boxes = []
+        refs = {}
         seps = []
         geo = {}
         for index, cells in enumerate(rows):
@@ -10413,6 +10425,7 @@ class Document(PageParser):
                 cell_info.append((cell, start, len(out), content))
                 if cell.visible and not (cell.hide_empty and not table.collapse and self.blocks_empty(cell.blocks)):
                     ref = self.cell_border(out, start, x + left * size, x + right * size, cell)
+                    refs[id(cell)] = ref
                     geo[id(cell)] = (x + left * size, x + right * size)
                     # セル自身の罫線は、実際に描かれる（枠の参照が取れる）ときだけ境界の判定と列の罫線の抑制に使う。
                     own = cell.own_sides if ref is not None else {}
@@ -10457,6 +10470,7 @@ class Document(PageParser):
                     placed.append((index, cell, column, span, ref))
                     if ref is not None:
                         boxes.append((index, min(len(rows) - 1, index + cell.rowspan - 1), ref))
+            applied = {}
             # 段6br: 表セル（td/th）の vertical-align（top / middle / bottom / baseline）。
             if any(c.valign is not None for c, _, _, _ in cell_info):
                 has_baseline = any(c.valign is not None and c.valign not in ("top", "middle", "bottom")
@@ -10489,9 +10503,16 @@ class Document(PageParser):
                         dy = 0
                     if dy:
                         self.move_rows(out, s_idx, 0, dy, stop=e_idx)
+                    applied[id(c)] = dy
+                    if c.valign in ("middle", "bottom") and refs.get(id(c)) is not None:
+                        # 段6eu: 枠はセル箱（その行の高さ全体）に固定し、揃えるのは内容だけ。内容と一緒に動いた枠を行の上端から下端へ戻す。
+                        run, at = refs[id(c)]
+                        left, top, right, _, lines = run["borders"][at]
+                        run["borders"][at] = (left, top - dy, right, bottom, lines)
             row_bottoms.append(bottom)
-            spanned.extend((c, s_idx, e_idx, ch, index) for c, s_idx, e_idx, ch in cell_info
-                           if c.rowspan > 1 and c.valign in ("middle", "bottom"))
+            # 段6eu: 行を跨がないセルも、余りで行が高くなったときに、伸びた行（セル箱）の中で揃え直せるよう控える（適用済みのずれを添える）。
+            spanned.extend((c, s_idx, e_idx, ch, index, refs.get(id(c)), applied.get(id(c), 0)) for c, s_idx, e_idx, ch in cell_info
+                           if c.valign in ("middle", "bottom"))
             own_seps = []
             seps.append((index, list(edges), y, bottom, own_seps))
             # 行間に罫線だけの行を作ると、その分まで本文に混ざる。
