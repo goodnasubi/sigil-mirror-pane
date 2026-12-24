@@ -9231,6 +9231,13 @@ class Document(PageParser):
             neutral, rebased = self.inline_block_blocks(ig)
             bottom = self.place(rebased, inner_x, inner_w, inner_y, tmp_out, bold,
                                 budget=budget if budget is not None else [0, 0])
+            if ig.is_table:
+                # 段6ek・6el: inline-table の表自身の罫線は、この箱（包み）が描く。列・セルの辺が勝つ区間（表の内容の原点からの相対位置）は
+                # 表自身の罫線から省く（display: table では place が枠に渡す）。
+                for entry in rebased:
+                    if isinstance(entry[4], Table) and entry[4].omit and entry[4].wrapper_frame is frame:
+                        box.omit = entry[4].omit
+                        break
         else:
             lay = self.place_flex if isinstance(frame.flex, FlexBox) else self.place_grid
             bottom = lay(frame, ig.blocks, ig.index, inner_x, inner_w, inner_y, tmp_out, bold,
@@ -10443,7 +10450,7 @@ class Document(PageParser):
         def rank(line):
             return line[1], order.get(line[2], 0)
 
-        frame = own_frame(table.style) if not table.implicit else None
+        frame = table_frame(table) if not table.implicit else None
         zoom = self.zoom // 100
         outer = {side: (side, e.width * zoom, e.style, e.color) for side, e in enumerate(frame.edges)
                  if e.width and e.style != "none"} if frame is not None else {}

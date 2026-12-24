@@ -100,9 +100,11 @@ class WasmTests(PageCase):
     def test_seccomp(self):
         # 信頼する試験コードから、隔離後のファイルオープンが禁止されることを確認。
         script = 'const fs = require("fs"); require("./isolate.node"); fs.openSync("/dev/null", "r")'
+        # 隔離後は SIGSYS で即座に終わるため、上限は検査の厳しさではなく node の起動待ちの余裕（Issue #309:
+        # 負荷の高い CI で 2 秒の TimeoutExpired になった）。
         result = subprocess.run(
             [wasm.shutil.which("node"), "--v8-pool-size=1", "--single-threaded",
-             "-e", script], env={}, timeout=2, cwd=wasm.WORKER.parent,
+             "-e", script], env={}, timeout=20, cwd=wasm.WORKER.parent,
             stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self.assertEqual(result.returncode, -signal.SIGSYS)
 

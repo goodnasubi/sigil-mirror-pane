@@ -4200,3 +4200,25 @@ grid の `justify-content` / `align-content`（段6dl）、flex の `justify-con
 ### 未対応
 
 - inline-table で列のほうが強い（または同順位）辺では、`display:table` は表自身の罫線のその区間を省くが、inline-table は包みの箱が表自身の罫線を一続きで描くため、列の罫線と表自身の罫線が重ねて描かれる（列の罫線は描かれる。表自身の罫線を区間で省く経路が包みの箱にない）。rowspan の行罫線区間分割、列間の文字区切り描画、高さ側の内在寸法キーワード、複数列同時の `fit-content` の循環解決、colspan の上下限換算、固定配置の `width` キーワード、`fit-content(<割合>)`、caption・表の部品の内在幅も扱わない。
+
+## 段6el　inline-table で列・列グループが勝つ辺の表自身の罫線の区間省略
+
+### 対応範囲
+
+- `display:inline-table` で、列・列グループが表自身に勝つ（太い、同じ太さで線種が上、同順位で色だけが違う）外周の辺では、`display:table` と同じく表自身の罫線のその区間を描かない。通常グリッドと幅不足の縦並びの両方に効く。表自身が勝つ辺・`hidden` の辺の抑止（段6ek）、`separate` で列・列グループの罫線を描かない扱いは変えない。
+- 実装: 段6ekで残した包みの枠（`wrapper_frame`）を、表自身の罫線を調べる `merge_borders`（通常グリッドの辺の統合）でも使う。表の配置が求める「省く区間」（`table.omit`。表の内容の原点からの相対位置）を、包みの箱（`place_inline_grid`）が描く罫線にも渡す。`display:table` では配置領域が枠に渡していた経路を、inline-table でも同じ値で通す。
+- 着手前の実測（`width:300px` を揃えた2列の通常グリッドと12列の縦並び、表自身の罫線は赤・列は青）: 列が勝つ辺（左・上・右・下、太い・同じ太さで色だけ違う）で、`display:table` は表自身の罫線の該当区間を省く（左右の辺は全体、上下は列の幅の区間、縦並びの左辺はその列のセルの区間）のに、`inline-table` は表自身の罫線を一続きで描いていた（本数も長さも不一致）。表の枠の4辺とも描かれ、列の罫線と重なる。ViewerError は出ない。
+- 付随: `merge_borders` の表自身の枠を取る箇所を共通にしたため、inline-table でも、セルの辺が表自身に勝つ区間の表自身の罫線を `display:table` と同じく省く（従来は inline-table だけ重ねて描いていた）。
+- 試験は `test_stage6el.py`（11件）。4辺 × 勝敗3通り × 自動・固定 × 列と列グループ × 通常グリッド・縦並びで、`display:table` と `inline-table` の表自身の罫線を表の原点からの相対座標で比べて一致を固定。列が勝つ区間と表自身が勝つ区間が隣接する例（上辺の列ごとの勝敗、縦並びの左辺のセルごとの勝敗）、色だけが違う場合、`margin`・`padding`・caption・セルの罫線・`box-sizing`・`height` の併用、入れ子、`separate`、`hidden`、セルが勝つ辺も含む。
+
+### 現行維持
+
+- `display:table` の判定（段6eg・6eh・6ej・6ci）、段6ekの inline-table 抑止、縦並びの hidden（段6ch）、セル・行・行グループ・caption・表自身の罫線と余白、段6efの margin 無視、段6eiの collapse で表自身の `padding` を適用しない扱い。`MAX_*`・信頼境界は変更しない。
+
+### 仕様の差分
+
+- inline-table で列・セルが勝つ辺でも、包みの箱が表自身の罫線を一続きで描いていた近似の解消。既存試験の期待値の差し替えはない。
+
+### 未対応
+
+- `float`・`position` で包みを持たない inline-table は未検証。縦並びの表の `height` は `display:table` と `inline-table` で扱いが異なる（本段の範囲外、通常グリッドのみ比較）。入れ子の表は、外側の配置による幅の差のため辺ごとの線の本数で比べた。rowspan の行罫線区間分割、列間の文字区切り描画、高さ側の内在寸法キーワード、複数列同時の `fit-content` の循環解決、colspan の上下限換算、固定配置の `width` キーワード、`fit-content(<割合>)`、caption・表の部品の内在幅も扱わない。
