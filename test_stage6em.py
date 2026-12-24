@@ -136,8 +136,8 @@ class TableWinsTests(unittest.TestCase):
                     got = parity(self, deco, "border:6px solid #f00", [f"border-{side}:2px solid #00f"])
                     for count in (2, 12):
                         self.assertEqual({s for s, *_ in got[count][RED]}, {0, 1, 2, 3})
-                        # 列の罫線は、表自身が強い外周の辺には 0 本。
-                        self.assertNotIn(SIDE[side], {s for s, *_ in got[count][BLUE]} if side == "left" else set())
+                        # 列の罫線は、表自身が強い外周の辺には 0 本（左・上の両方で、実際の描画結果を検査する）。
+                        self.assertEqual([i for i in got[count][BLUE] if i[0] == SIDE[side]], [], (deco, side, count))
 
     def test_hidden_table_side_suppresses_the_column_line(self):
         for deco in DECOS:
