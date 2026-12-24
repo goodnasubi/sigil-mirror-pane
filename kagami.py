@@ -178,6 +178,7 @@ UNSTACKED = HEAD_CONTENT + ("head", "col", "param", "wbr", "frame", "keygen")
 TAGS = BLOCKS + INLINE + ("a", "img", "span", "strong", "em", "code")
 MAX_SPAN = 1000
 MAX_TABLE_DEPTH = 8
+MAX_STRETCH_SEPARATORS = 4096   # 段6es: 高さを余らせた表の行へ足す区切りの装飾の、文書全体の上限
 SEPARATOR = "│"
 
 
@@ -6730,6 +6731,7 @@ class Document(PageParser):
         self.custom_heights = self.box_count = 0
         self.subgrids = {}
         self.zoom = zoom
+        self.stretch_budget = MAX_STRETCH_SEPARATORS
         self.viewport_width = width
         self.inline_measures = {}
         self.viewport_height = (DEFAULT_VIEWPORT_HEIGHT * (zoom // 100)
@@ -7594,7 +7596,7 @@ class Document(PageParser):
             # 仮置き・やり直しのために、place が書き換える状態を控える（段6cq・6cr）。
             return (len(out), number, list(budget) if budget is not None else None, dict(self.anchors),
                     list(self.anchor_order), list(self.headings), self.fixed_count, self.custom_heights,
-                    self.box_count, dict(self.subgrids), set(self.marked))
+                    self.box_count, dict(self.subgrids), set(self.marked), self.stretch_budget)
 
         def restore(state):
             nonlocal number
@@ -7605,6 +7607,7 @@ class Document(PageParser):
             self.anchors, self.anchor_order, self.headings = dict(state[3]), list(state[4]), list(state[5])
             (self.fixed_count, self.custom_heights, self.box_count) = state[6:9]
             self.subgrids, self.marked = dict(state[9]), set(state[10])
+            self.stretch_budget = state[11]      # 段6es: 破棄した仮置きが使った区切りの予算を戻す
 
         def natural(item):
             return self.natural_width(item["blocks"], 0, 0, item["neutral"])
@@ -9852,7 +9855,7 @@ class Document(PageParser):
         else:
             y, info = self.place_table_rows(table, x, width, y, out, bold, True)
         if info is not None and info[0]:
-            row_tops, row_ys, row_bottoms, spanned, paints = info
+            row_tops, row_ys, row_bottoms, spanned, paints, boxes, seps = info
             scale = self.zoom // 100
             height, low, high = table.own_heights
             # 段6bx: height がなければ min-height を目標にし、max-height で抑え、min-height を優先する。
@@ -9874,9 +9877,33 @@ class Document(PageParser):
                 if caption_start is not None:
                     self.move_rows(out, caption_start, 0, extra - share * (len(row_tops) - 1))
                 y += extra
+            last_row = len(row_tops) - 1
+            if extra > 0:
+                # 段6es: 余りを配った行の高さまで、区切りの縦線を伸ばす（セル自身の枠は rowspan の縦位置揃えのあとで伸ばす）。
+                # 行の高さ・配分・文字の位置は変えない。区切りは検索・コピーの対象外の装飾として足す。
+                size = 16 * self.zoom // 100
+                step = size * 5 // 4
+                for index, edges, top, bottom, own in seps:
+                    if not edges:
+                        continue
+                    # 行にすでにある区切り（place_table_rows がこの行に足したもの。下のキャプションや入れ子の表の区切りは数えない）
+                    # の続きから、行の高さの下端まで、同じ間隔で足す。
+                    drawn = [r["y"] + r.get("dy", 0) for r in own if not r.get("fixed")]
+                    at = (max(drawn) if drawn else top + share * index - step) + step
+                    limit = row_bottoms[index] + (extra if index == last_row else share * (index + 1))
+                    # 背の高い表を並べても実行数が膨らまないよう、足す区切りの総数に文書全体の上限を設ける。
+                    # 上限を超える行は足さず、元の行にある区切りだけを描く（現行どおり）。
+                    wanted = len(edges) * max(0, (limit - size - at) // step + 1)
+                    if wanted > self.stretch_budget:
+                        continue
+                    self.stretch_budget -= wanted
+                    while at + size <= limit:      # 文字の全体が行の下端に収まる区切りだけを足す（はみ出して下の内容に重ならない）
+                        for edge in edges:
+                            out.append(dict(tag="table", text="", decoration=SEPARATOR, x=edge,
+                                            y=at, size=size, color=table.style.color))
+                        at += step
             # 段6ce: 表自身の罫線から省く区間を、表の内容の原点（x, 表の先頭の y）からの相対位置にする。
             # 余りの高さを行へ配った分（share）は、行の境界の位置へ反映する。
-            last_row = len(row_tops) - 1
 
             def shifted(value):
                 for i, (top, bottom) in enumerate(zip(row_ys, row_bottoms)):
@@ -9904,6 +9931,15 @@ class Document(PageParser):
                 dy = max(0, (area - content) // 2 if cell.valign == "middle" else area - content)
                 if dy:
                     self.move_rows(out, first, 0, dy, stop=last)
+            if extra > 0:
+                # 段6es: セル自身の枠を、そのセルが載る行（rowspan なら跨ぐ最後の行）の下端まで伸ばす。rowspan の縦位置揃え
+                # （上の spanned）が枠も一緒に動かした後で伸ばし、動いた分で行の下端を超えないようにする。
+                for _, end_row, (run, at) in boxes:
+                    left, top, right, bottom, lines = run["borders"][at]
+                    # 縦位置揃えで下へ動いた枠は、行の下端を超えないよう下端に収める。
+                    full = row_bottoms[end_row] + (extra if end_row == last_row else share * (end_row + 1))
+                    if full != bottom and top < full:
+                        run["borders"][at] = (left, top, right, full, lines)
             self.paint_columns(table, out, first_run, start, x, size_scale=scale, rows=(row_ys, row_bottoms),
                                paints=paints, share=share, extra=extra)
         return y
@@ -10025,6 +10061,7 @@ class Document(PageParser):
             # 段6bz: 縦並びに切り替えたセルも、1 つずつを行として数え、表の height / min-height の配分に使う。
             # rowspan を跨ぐセルの vertical-align は、縦並びでは跨ぐ先の行が重ならないよう揃えない（未対応）。
             tops, ys, bottoms, paints, stack_cells = [], [], [], [], []
+            boxes = []
             # 段6ca: 縦並びでも列要素の背景・罫線を描く。列の位置は幅の上限なしに求め直し、1 つの列だけを占めるセルに載せる。
             full = table_grid(ordered, 1 << 30)
             where = {id(cell): (column, span) for cells in (full[0] if full else ()) for cell, column, span in cells}
@@ -10045,6 +10082,11 @@ class Document(PageParser):
                         ys.append(before)
                         stack_cells.append(cell)
                         bottoms.append(y)
+                        if cell.visible and not (cell.hide_empty and not table.collapse and self.blocks_empty(cell.blocks)):
+                            # 段6es: セル自身の枠の参照。表の height の余りを配ったあと、枠を行の高さまで伸ばす。
+                            box = self.cell_border(out, begin, x, x + width, cell)
+                            if box is not None:
+                                boxes.append((len(tops) - 1, len(tops) - 1, box))
                         column, span = where.get(id(cell), (None, 0))
                         column, paint = spanned_paint(table, column, span)
                         if paint and cell.visible and not (
@@ -10134,7 +10176,7 @@ class Document(PageParser):
                             stacked_omit.append((side, -(1 << 30), 1 << 30))
             paints = [tuple(entry) for entry in paints]
             real.omit = stacked_omit
-            return y, ((tops, ys, bottoms, [], paints) if tops else None)
+            return y, ((tops, ys, bottoms, [], paints, boxes, []) if tops else None)
         if table.collapsed:
             rows, count, table = grid
         else:
@@ -10292,6 +10334,8 @@ class Document(PageParser):
                     col_hide.update(((c, 1), (c + 1, 3)))
         real.col_hide = col_hide
         placed = []
+        boxes = []
+        seps = []
         geo = {}
         for index, cells in enumerate(rows):
             bottom = y
@@ -10380,6 +10424,8 @@ class Document(PageParser):
                                            c, (boundary, leftown, hidden_at) if table.collapse else None, own,
                                            (column, column + span - 1)))
                     placed.append((index, cell, column, span, ref))
+                    if ref is not None:
+                        boxes.append((index, min(len(rows) - 1, index + cell.rowspan - 1), ref))
             # 段6br: 表セル（td/th）の vertical-align（top / middle / bottom / baseline）。
             if any(c.valign is not None for c, _, _, _ in cell_info):
                 has_baseline = any(c.valign is not None and c.valign not in ("top", "middle", "bottom")
@@ -10415,6 +10461,8 @@ class Document(PageParser):
             row_bottoms.append(bottom)
             spanned.extend((c, s_idx, e_idx, ch, index) for c, s_idx, e_idx, ch in cell_info
                            if c.rowspan > 1 and c.valign in ("middle", "bottom"))
+            own_seps = []
+            seps.append((index, list(edges), y, bottom, own_seps))
             # 行間に罫線だけの行を作ると、その分まで本文に混ざる。
             if any("copy_line" in run and not run.get("fixed") for run in out[first_run:]):
                 # 同じ高さに重なる行をセルごとに数え、他のセルと罫線にも同じ行番号を使う。
@@ -10423,7 +10471,7 @@ class Document(PageParser):
                 for start, stop in zip(cell_starts, cell_starts[1:]):
                     numbers = {}
                     for run in out[start:stop]:
-                        if run.get("fixed"):
+                        if run.get("fixed") or run.get("decoration"):
                             continue
                         pos = run["y"]
                         at_y = numbers.setdefault(pos, {})
@@ -10437,23 +10485,30 @@ class Document(PageParser):
                         for edge in edges:
                             out.append(dict(tag="table", text=SEPARATOR, x=edge, y=key[1],
                                             size=size, color=color, copy_line=key, clipped=clipped))
+                            own_seps.append(out[-1])
                 y = bottom + row_gap
                 continue
             if heights != self.custom_heights:
-                tops = sorted({row["y"] for row in out[first_run:] if not row.get("fixed")})
+                tops = sorted({row["y"] for row in out[first_run:] if not row.get("fixed") and not row.get("decoration")})
             else:
                 tops = range(y, bottom, step)
             for line in tops:
                 for edge in edges:
                     out.append(dict(tag="table", text=SEPARATOR, x=edge, y=line,
                                     size=size, color=color))
+                    own_seps.append(out[-1])
             y = bottom + row_gap
         y = y - row_gap if rows else y
         if table.collapse:
             col_x = {c: (x + starts[c] * size, x + (starts[c] + natural[c]) * size) for c in range(len(natural))}
             real.omit, real.derived, real.row_borders, real.row_winners = self.merge_borders(
                 table, placed, rows, geo, row_ys, row_bottoms, col_x)
-        return y, (row_tops, row_ys, row_bottoms, spanned, paints)
+        if table.collapse:
+            # 段6es: border-collapse: collapse の表では、セルの枠は伸ばさない（現行の内容の高さのまま）。罫線の競合解決
+            # （どちらの辺が勝つか、hidden、枠が分かれた断片）は元の高さで行うため、伸ばすと隣のセルの辺と重なる区間や、
+            # hidden が隠すはずの区間まで描いてしまう。伸ばした後の高さでの競合解決のやり直しは、別の段で扱う。
+            boxes = []
+        return y, (row_tops, row_ys, row_bottoms, spanned, paints, boxes, seps)
 
     @staticmethod
     def cell_border(out, start, left, right, cell):
