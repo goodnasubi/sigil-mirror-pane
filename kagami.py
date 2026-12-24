@@ -9880,13 +9880,12 @@ class Document(PageParser):
                 # 行の高さ・配分・文字の位置は変えない。区切りは検索・コピーの対象外の装飾として足す。
                 size = 16 * self.zoom // 100
                 step = size * 5 // 4
-                for index, edges, top, bottom in seps:
+                for index, edges, top, bottom, own in seps:
                     if not edges:
                         continue
-                    stop = row_tops[index + 1] if index < last_row else len(out)
-                    # 行にすでにある区切りの続きから、行の高さの下端まで、同じ間隔で足す。
-                    drawn = [r["y"] + r.get("dy", 0) for r in out[row_tops[index]:stop]
-                             if r.get("text") == SEPARATOR and not r.get("fixed")]
+                    # 行にすでにある区切り（place_table_rows がこの行に足したもの。下のキャプションや入れ子の表の区切りは数えない）
+                    # の続きから、行の高さの下端まで、同じ間隔で足す。
+                    drawn = [r["y"] + r.get("dy", 0) for r in own if not r.get("fixed")]
                     at = (max(drawn) if drawn else top + share * index - step) + step
                     limit = row_bottoms[index] + (extra if index == last_row else share * (index + 1))
                     while at < limit:
@@ -9932,6 +9931,11 @@ class Document(PageParser):
                     full = row_bottoms[end_row] + (extra if end_row == last_row else share * (end_row + 1))
                     if full != bottom and top < full:
                         run["borders"][at] = (left, top, right, full, lines)
+                        # collapse で枠が分かれたときの残りの断片（同じ行の枠の直後に足される）も、同じ下端まで伸ばす。
+                        for k in range(at + 1, len(run["borders"])):
+                            l2, t2, r2, b2, ln2 = run["borders"][k]
+                            if b2 == bottom and left <= l2 and r2 <= right and top <= t2 and ln2:
+                                run["borders"][k] = (l2, t2, r2, full, ln2)
             self.paint_columns(table, out, first_run, start, x, size_scale=scale, rows=(row_ys, row_bottoms),
                                paints=paints, share=share, extra=extra)
         return y
@@ -10453,7 +10457,8 @@ class Document(PageParser):
             row_bottoms.append(bottom)
             spanned.extend((c, s_idx, e_idx, ch, index) for c, s_idx, e_idx, ch in cell_info
                            if c.rowspan > 1 and c.valign in ("middle", "bottom"))
-            seps.append((index, list(edges), y, bottom))
+            own_seps = []
+            seps.append((index, list(edges), y, bottom, own_seps))
             # 行間に罫線だけの行を作ると、その分まで本文に混ざる。
             if any("copy_line" in run and not run.get("fixed") for run in out[first_run:]):
                 # 同じ高さに重なる行をセルごとに数え、他のセルと罫線にも同じ行番号を使う。
@@ -10476,6 +10481,7 @@ class Document(PageParser):
                         for edge in edges:
                             out.append(dict(tag="table", text=SEPARATOR, x=edge, y=key[1],
                                             size=size, color=color, copy_line=key, clipped=clipped))
+                            own_seps.append(out[-1])
                 y = bottom + row_gap
                 continue
             if heights != self.custom_heights:
@@ -10486,6 +10492,7 @@ class Document(PageParser):
                 for edge in edges:
                     out.append(dict(tag="table", text=SEPARATOR, x=edge, y=line,
                                     size=size, color=color))
+                    own_seps.append(out[-1])
             y = bottom + row_gap
         y = y - row_gap if rows else y
         if table.collapse:

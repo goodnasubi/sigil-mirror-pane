@@ -180,6 +180,33 @@ class StretchTests(unittest.TestCase):
                     self.assertLessEqual(box[3], m["after"])
                     self.assertEqual(m["after"], 324)
 
+    def test_collapse_split_border_fragments_stretch_with_the_cell(self):
+        # collapse の競合で枠が分かれ、残りの断片が別の枠として足されるとき、断片の下端も行の下端まで伸びる。
+        for disp in ("table", "inline-table"):
+            with self.subTest(disp=disp):
+                html = (f'<p>top</p><table style="display:{disp};border-collapse:collapse;border:0;height:300px"><tr>'
+                        '<td colspan="2" style="border:1px solid #00f">a</td></tr><tr><td style="border:1px solid #00f">b</td>'
+                        '<td style="border:3px solid #f0f">c</td></tr></table><p>after</p>')
+                runs = run(html)
+                first = next(r for r in runs if r["text"] == "a")["borders"]
+                self.assertEqual(len(first), 2)                      # 本体と、下辺の残りの断片
+                self.assertEqual(first[0][3], first[1][3])
+                self.assertEqual(first[1][4][0][0], 2)
+                below = next(r for r in runs if r["text"] == "b")["borders"][0]
+                self.assertEqual(first[0][3], below[1])               # 次の行の上端に接する
+
+    def test_bottom_caption_and_nested_content_do_not_hide_the_separators(self):
+        # 下のキャプションや入れ子の表の中の「│」を、行の区切りと取り違えない（同じ本数の区切りを足す）。
+        counts = set()
+        for cap in ('<caption style="caption-side:bottom">cap</caption>',
+                    '<caption style="caption-side:bottom">│</caption>',
+                    '<caption style="caption-side:bottom"><table><tr><td>a</td><td>b</td></tr></table></caption>'):
+            runs = run(f'<table style="border-collapse:separate;height:300px">{cap}<tr><td>x</td><td>y</td></tr></table>')
+            counts.add(sum(1 for r in runs if r.get("decoration") == "│"))
+        self.assertEqual(counts, {13})
+        runs = run('<table style="height:300px"><tr><td><table><tr><td>a</td><td>b</td></tr></table></td><td>y</td></tr></table>')
+        self.assertGreater(sum(1 for r in runs if r.get("decoration") == "│"), 5)
+
     def test_nested_table(self):
         inner = lambda d: page(d, "height:200px", rows=(1, 2))
         a, b = (measure(f"<table><tr><td>{inner(d)}</td></tr></table>") for d in ("table", "inline-table"))
