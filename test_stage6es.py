@@ -155,11 +155,11 @@ class StretchTests(unittest.TestCase):
         both(self, "height:300px", cell="border:3px dashed #00f;padding:4px")
         both(self, "height:300px", rows=(1, 3, 2, 1))
 
-    def test_collapse_keeps_cell_frames_but_extends_separators(self):
-        # collapse では罫線の競合解決が元の高さで行われるため、セルの枠は伸ばさない（現行の内容の高さのまま）。
-        # 区切りの縦線は競合解決と関わらないので、separate と同じく伸ばす。
+    def test_collapse_extends_cell_frames_and_separators(self):
+        # 段6ew で差し替え: collapse でも、セルの枠は余りを配った行（セル箱）の下端まで伸びる（競合解決は伸ばした後の高さで行う）。
+        # 区切りの縦線は、separate と同じく伸ばす。
         m = both(self, "height:300px", coll="collapse")
-        self.assertEqual([(c[1], c[3]) for c in column(m)][:2], [(22, 44), (152, 214)])
+        self.assertEqual([(c[1], c[3]) for c in column(m)][:2], [(22, 152), (152, 322)])
         runs = run('<table style="border-collapse:collapse;height:300px"><tr><td>a</td><td>b</td></tr></table>')
         self.assertEqual(sum(1 for r in runs if r.get("decoration") == "│"), 14)
 
@@ -186,16 +186,15 @@ class StretchTests(unittest.TestCase):
                     self.assertEqual(m["after"], 324)
 
     def test_collapse_cells_of_unequal_height_never_overlap_their_neighbours_edges(self):
-        # 高さの違う隣り合うセルで、弱い辺が強い辺と重なる区間を作らない（伸ばさないので、競合解決の結果のまま）。
-        # 左のセル（3 行、1px）の右辺の断片と、右のセル（1 行、3px）の左辺は、元どおり重ならない区間のまま。
+        # 高さの違う隣り合うセルで、弱い辺が強い辺と重なる区間を作らない。段6ew で差し替え: 枠は余りを配ったセル箱（300）まで
+        # 伸び、競合解決も伸ばした後の高さで行われるので、右のセル（3px）が勝つ区間では左のセル（1px）の右辺は残らない。
         runs = run('<table style="border-collapse:collapse;height:300px"><tr><td style="border:1px solid #00f">a<br>a<br>a</td>'
                    '<td style="border:3px solid #f00">b</td></tr></table>')
         left = next(r for r in runs if r["text"] == "a")["borders"]
         right = next(r for r in runs if r["text"] == "b")["borders"][0]
-        weak = [b for b in left if any(line[0] == 1 for line in b[4])][0]
-        self.assertLessEqual(weak[3], 100)                      # 内容の高さまで（300 まで伸ばさない）
-        self.assertLessEqual(right[3], 100)
-        self.assertTrue(weak[1] >= right[3] or weak[3] <= right[1], (weak, right))
+        self.assertFalse([b for b in left if any(line[0] == 1 for line in b[4])])   # 弱い右辺は、強い辺と重なる区間に残らない
+        self.assertEqual((right[1], right[3]), (0, 300))
+        self.assertEqual(max(b[3] for b in left), 300)
 
     def test_nested_stretched_table_adds_no_text_to_the_enclosing_table(self):
         # 入れ子の表の伸ばした区切り（描画だけの装飾）が、外側の表の区切り位置や検索・コピーの文字を増やさない。

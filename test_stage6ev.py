@@ -58,7 +58,7 @@ class CellBoxTests(unittest.TestCase):
         self.assertEqual(cell(runs, "A"), ((2, 2), [(1, 1, 33, 23), (0, 0, 48, 60)]))
 
     def test_collapse(self):
-        for suffix, frame, height in (("", 60, 60), (";height:300px", 22, 300)):
+        for suffix, frame, height in (("", 60, 60), (";height:300px", 300, 300)):
             with self.subTest(suffix=suffix):
                 runs = both(self, row("top"), "border-collapse:collapse" + suffix)
                 self.assertEqual(cell(runs, "A"), ((1, 1), [(0, 0, 32, frame)]))

@@ -9920,32 +9920,10 @@ class Document(PageParser):
                             out.append(dict(tag="table", text="", decoration=SEPARATOR, x=edge,
                                             y=at, size=size, color=table.style.color))
                         at += step
-            # 段6ce: 表自身の罫線から省く区間を、表の内容の原点（x, 表の先頭の y）からの相対位置にする。
-            # 余りの高さを行へ配った分（share）は、行の境界の位置へ反映する。
-
-            def shifted(value):
-                for i, (top, bottom) in enumerate(zip(row_ys, row_bottoms)):
-                    if value == top and extra > 0:
-                        return value + share * i
-                    if value == bottom and extra > 0:
-                        return value + (extra if i == last_row else share * (i + 1))
-                return value
-
-            if extra > 0 and table.row_borders:
-                offsets = {top: share * i for i, top in enumerate(row_ys)}
-                offsets[row_bottoms[-1]] = extra
-                table.row_borders = [(l, t + offsets.get(t, 0), r, b + offsets.get(b, 0), lines)
-                                     for l, t, r, b, lines in table.row_borders]
-            table.omit = [(side, (shifted(low) - start) if side in (1, 3) else low - x,
-                           (shifted(high) - start) if side in (1, 3) else high - x)
-                          for side, low, high in table.omit]
             # 段6bx: rowspan を跨ぐセルの vertical-align（middle / bottom）は、跨ぐ行全体の高さで揃える。
-            # 段6eu: collapse で余りがあるときは、枠を伸ばさない（段6es）ので、行を跨がないセルの文字は元の行の中で揃えたままにし、
-            # 行を跨ぐセルは従来どおり（文字は跨ぐ範囲で揃え、枠は動かさない）にする。
-            shrunk = table.collapse and extra > 0
+            # 段6eu: 枠は跨ぐ行全体のセル箱に固定し、内容だけを揃える（separate）。
+            # 段6ew: collapse でも、余りを配った行（セル箱）の中で揃える。collapse の枠は、あとで競合解決とともに最終のセル箱へ置く。
             for cell, first, last, content, index, ref, applied in spanned:
-                if shrunk and cell.rowspan == 1:
-                    continue
                 end_row = min(len(row_tops) - 1, index + cell.rowspan - 1)
                 top = row_ys[index] + share * index
                 bottom = row_bottoms[end_row] + (
@@ -9954,12 +9932,37 @@ class Document(PageParser):
                 dy = max(0, (area - content) // 2 if cell.valign == "middle" else area - content) - applied
                 if dy:
                     self.move_rows(out, first, 0, dy, stop=last)
-                if ref is not None and not shrunk and not (table.collapse and cell.rowspan > 1):
-                    # 段6eu: 枠は跨ぐ行全体のセル箱に固定し、内容だけを揃える（動いた枠を跨ぐ範囲の上端から下端へ置く）。
-                    # collapse の rowspan は、競合解決（hidden など）が済んだ範囲を超えて伸ばさない（従来のまま）。
+                if ref is not None and not table.collapse:
                     run, at = ref
                     left, _, right, _, lines = run["borders"][at]
                     run["borders"][at] = (left, top, right, bottom, lines)
+            # 段6ew: collapse の罫線の競合解決は、余りを配った最終の行の位置で行う（表の罫線の省く区間・行の罫線も最終の位置）。
+            merged = table.collapse and finish_grid is not None
+            if merged:
+                finish_grid(extra, ([row_ys[i] + share * i for i in range(len(row_ys))],
+                                    [row_bottoms[i] + ((extra if i == last_row else share * (i + 1)) if extra > 0 else 0)
+                                     for i in range(len(row_bottoms))], extra > 0))
+            # 段6ce: 表自身の罫線から省く区間を、表の内容の原点（x, 表の先頭の y）からの相対位置にする。
+            # 余りの高さを行へ配った分（share）は、行の境界の位置へ反映する。
+
+            def shifted(value):
+                if merged:
+                    return value
+                for i, (top, bottom) in enumerate(zip(row_ys, row_bottoms)):
+                    if value == top and extra > 0:
+                        return value + share * i
+                    if value == bottom and extra > 0:
+                        return value + (extra if i == last_row else share * (i + 1))
+                return value
+
+            if extra > 0 and table.row_borders and not merged:
+                offsets = {top: share * i for i, top in enumerate(row_ys)}
+                offsets[row_bottoms[-1]] = extra
+                table.row_borders = [(l, t + offsets.get(t, 0), r, b + offsets.get(b, 0), lines)
+                                     for l, t, r, b, lines in table.row_borders]
+            table.omit = [(side, (shifted(low) - start) if side in (1, 3) else low - x,
+                           (shifted(high) - start) if side in (1, 3) else high - x)
+                          for side, low, high in table.omit]
             if extra > 0:
                 # 段6es: セル自身の枠を、そのセルが載る行（rowspan なら跨ぐ最後の行）の下端まで伸ばす。rowspan の縦位置揃え
                 # （上の spanned）が枠も一緒に動かした後で伸ばし、動いた分で行の下端を超えないようにする。
@@ -10554,10 +10557,10 @@ class Document(PageParser):
             y = bottom + row_gap
         y = y - row_gap if rows else y
 
-        def finish_grid(extra):
-            # 段6ev: 下側の caption まで含めて余りが確定してから、競合解決の前にセル自身の枠だけを広げる。
+        def finish_grid(extra, final=None):
+            # 段6ev: 下側の caption まで含めて余りが確定してから、セル自身の枠だけを広げる（separate）。
             # baseline で内容が下がっても、枠の上端は行の上端。separate の余りは後で段6es が配る。
-            if not (table.collapse and extra > 0):
+            if not table.collapse:
                 for index, cell, _, _, ref in placed:
                     if ref is None or cell.valign not in ("top", "baseline"):
                         continue
@@ -10565,15 +10568,29 @@ class Document(PageParser):
                     run, at = ref
                     left, _, right, _, lines = run["borders"][at]
                     run["borders"][at] = (left, row_ys[index], right, row_bottoms[end], lines)
-            if table.collapse:
-                col_x = {c: (x + starts[c] * size, x + (starts[c] + natural[c]) * size) for c in range(len(natural))}
-                real.omit, real.derived, real.row_borders, real.row_winners = self.merge_borders(
-                    table, placed, rows, geo, row_ys, row_bottoms, col_x)
+                return
+            if final is None:
+                return
+            # 段6ew: collapse の罫線の競合解決は、余りを配って内容を揃えたあとの最終の行の位置（final）で行う。
+            # 先にすべてのセル自身の枠を最終のセル箱（跨ぐ行全体）へ置いてから解決するので、hidden が隠す区間や競合で
+            # 負けた区間は、余りの有無にかかわらず伸ばした後の高さで省かれる。
+            ys, bottoms, stretched = final
+            for index, cell, _, _, ref in placed:
+                # 余りがないとき、vertical-align を指定していないセルの枠は内容の高さのまま（現行維持）。余りがあるときは、
+                # separate（段6es）と同じく、指定の有無にかかわらず余りを配ったセル箱まで描く。
+                if ref is None or (cell.valign is None and not stretched):
+                    continue
+                end = min(len(rows) - 1, index + cell.rowspan - 1)
+                run, at = ref
+                left, _, right, _, lines = run["borders"][at]
+                run["borders"][at] = (left, ys[index], right, bottoms[end], lines)
+            col_x = {c: (x + starts[c] * size, x + (starts[c] + natural[c]) * size) for c in range(len(natural))}
+            real.omit, real.derived, real.row_borders, real.row_winners = self.merge_borders(
+                table, placed, rows, geo, ys, bottoms, col_x)
 
         if table.collapse:
-            # 段6es: collapse の表では余りによる枠の伸長を行わない。罫線の競合解決
-            # （どちらの辺が勝つか、hidden、枠が分かれた断片）は元の高さで行うため、伸ばすと隣のセルの辺と重なる区間や、
-            # hidden が隠すはずの区間まで描いてしまう。伸ばした後の高さでの競合解決のやり直しは、別の段で扱う。
+            # 段6es・6ew: collapse の枠は、place_table が余りを配って内容を揃えたあとに、最終のセル箱で競合解決して置く
+            # （finish_grid）。ここでの個別の伸長（boxes）は使わない。
             boxes = []
         return y, (row_tops, row_ys, row_bottoms, spanned, paints, boxes, seps, backgrounds, finish_grid)
 
