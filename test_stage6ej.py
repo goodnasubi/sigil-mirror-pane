@@ -83,11 +83,6 @@ class OuterEdgeParityTests(unittest.TestCase):
                         continue
                     with self.subTest(kind=kind, layout=layout, side=side):
                         stacked, normal, _ = present(kind, "collapse", layout, t, side, c)
-                        if kind == "inline" and not expected:
-                            # display: inline-table は表自身の罫線を包みの箱が持つため、通常グリッドでも表自身の優先を判定できない
-                            # （段6eh からの既存の近似。範囲外）。縦並びでも通常グリッドと同じ結果（列の罫線が残る）になることだけを固定する。
-                            self.assertEqual(stacked, normal)
-                            continue
                         self.assertEqual((stacked, normal), (expected, expected))
 
     def test_column_groups(self):
