@@ -12,6 +12,8 @@
 
 import unittest
 
+import kagami
+
 from kagami import layout
 
 BLUE = "#0000ff"
@@ -206,6 +208,30 @@ class StretchTests(unittest.TestCase):
         self.assertEqual(counts, {13})
         runs = run('<table style="height:300px"><tr><td><table><tr><td>a</td><td>b</td></tr></table></td><td>y</td></tr></table>')
         self.assertGreater(sum(1 for r in runs if r.get("decoration") == "│"), 5)
+
+    def test_rowspan_cell_keeps_its_height_next_to_a_hidden_edge(self):
+        # collapse で隣のセルが hidden の辺を持つとき、競合解決は元の高さで行うため、行を跨ぐセルの枠は伸ばさない
+        # （伸ばすと、hidden が隠すはずの辺を跨ぐ先の行まで描いてしまう）。hidden がなければ伸ばす（対照）。
+        for disp in ("table", "inline-table"):
+            for hidden, bottom in (("border-left:hidden", 82), ("", 320)):
+                with self.subTest(disp=disp, hidden=hidden):
+                    html = (f'<p>top</p><table style="display:{disp};border-collapse:collapse;border:0;height:300px"><tr>'
+                            '<td rowspan="2" style="border:1px solid #00f">a<br>a<br>a</td><td>b</td></tr>'
+                            f'<tr><td style="{hidden}">c</td></tr></table><p>after</p>')
+                    runs = run(html)
+                    box = next(r for r in runs if r["text"] == "a")["borders"][0]
+                    self.assertEqual((box[1], box[3]), (20, bottom), box)
+                    self.assertEqual(next(r for r in runs if r["text"] == "after")["y"], 320)
+
+    def test_added_separators_are_bounded_for_the_whole_document(self):
+        # 背の高い表を並べても、足す区切りの装飾は文書全体で上限（MAX_STRETCH_SEPARATORS）までで、実行数が膨らまない。
+        html = ('<table style="height:16384px"><tr>' + '<td>x</td>' * 32 + '</tr></table>') * 10
+        runs = layout(html.encode(), 16384)
+        self.assertLessEqual(sum(1 for r in runs if r.get("decoration")), kagami.MAX_STRETCH_SEPARATORS)
+        self.assertLess(len(runs), 2000)
+        # 上限に収まる小さな表は、これまでどおり伸ばす。
+        small = layout(('<table style="height:300px"><tr><td>x</td><td>y</td></tr></table>').encode(), 320)
+        self.assertEqual(sum(1 for r in small if r.get("decoration")), 14)
 
     def test_nested_table(self):
         inner = lambda d: page(d, "height:200px", rows=(1, 2))

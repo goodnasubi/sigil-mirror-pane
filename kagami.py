@@ -178,6 +178,7 @@ UNSTACKED = HEAD_CONTENT + ("head", "col", "param", "wbr", "frame", "keygen")
 TAGS = BLOCKS + INLINE + ("a", "img", "span", "strong", "em", "code")
 MAX_SPAN = 1000
 MAX_TABLE_DEPTH = 8
+MAX_STRETCH_SEPARATORS = 4096   # 段6es: 高さを余らせた表の行へ足す区切りの装飾の、文書全体の上限
 SEPARATOR = "│"
 
 
@@ -6730,6 +6731,7 @@ class Document(PageParser):
         self.custom_heights = self.box_count = 0
         self.subgrids = {}
         self.zoom = zoom
+        self.stretch_budget = MAX_STRETCH_SEPARATORS
         self.viewport_width = width
         self.inline_measures = {}
         self.viewport_height = (DEFAULT_VIEWPORT_HEIGHT * (zoom // 100)
@@ -9888,6 +9890,12 @@ class Document(PageParser):
                     drawn = [r["y"] + r.get("dy", 0) for r in own if not r.get("fixed")]
                     at = (max(drawn) if drawn else top + share * index - step) + step
                     limit = row_bottoms[index] + (extra if index == last_row else share * (index + 1))
+                    # 背の高い表を並べても実行数が膨らまないよう、足す区切りの総数に文書全体の上限を設ける。
+                    # 上限を超える行は足さず、元の行にある区切りだけを描く（現行どおり）。
+                    wanted = len(edges) * max(0, -(-(limit - at) // step))
+                    if wanted > self.stretch_budget:
+                        continue
+                    self.stretch_budget -= wanted
                     while at < limit:
                         for edge in edges:
                             out.append(dict(tag="table", text="", decoration=SEPARATOR, x=edge,
@@ -10499,6 +10507,10 @@ class Document(PageParser):
             col_x = {c: (x + starts[c] * size, x + (starts[c] + natural[c]) * size) for c in range(len(natural))}
             real.omit, real.derived, real.row_borders, real.row_winners = self.merge_borders(
                 table, placed, rows, geo, row_ys, row_bottoms, col_x)
+        if table.collapse and (hidden_at or col_hide):
+            # 段6es: collapse で hidden の辺がある表では、行を跨ぐセルの枠は伸ばさない。伸ばすと、跨ぐ先の行で hidden が
+            # 隠すはずの辺（競合解決は元の高さで行う）まで描いてしまうため、現行（内容の高さ）のままにする。
+            boxes = [box for box in boxes if box[0] == box[1]]
         return y, (row_tops, row_ys, row_bottoms, spanned, paints, boxes, seps)
 
     @staticmethod
