@@ -10053,6 +10053,22 @@ class Document(PageParser):
                 order = {"solid": 3, "dashed": 2, "dotted": 1}
                 edges = {side: (e.width * zoom, order.get(e.style, 0), e.color) for side, e in enumerate(frame.edges)
                          if e.width and e.style not in ("none", "hidden")}
+                # 段6ej: 通常グリッド（段6eh）と同じく、表自身の罫線のほうが強い（太い、同じ太さで線種が上）外縁の辺と、表自身の hidden の辺には
+                # 列・列グループの罫線を描かない（同順位なら列が勝つ）。縦並びのセルは表の幅いっぱいなので、左右は全てのセル、上は表の
+                # 最初のセルの列の最初のセル、下は最後のセルの列の最後のセルが表の端に当たる。
+                closed = {side for side, e in enumerate(frame.edges) if e.style == "hidden"}
+                if edges or closed:
+                    for entry in paints:
+                        if not entry[4] or not entry[4][1]:
+                            continue
+                        kept = tuple(
+                            line for line in entry[4][1]
+                            if not ((line[0] in (1, 3) or (line[0] == 0 and entry[6][1] and entry[0] == 0)
+                                     or (line[0] == 2 and entry[6][2] and entry[0] == len(tops) - 1))
+                                    and (line[0] in closed
+                                         or (line[0] in edges and (line[1] * zoom, order.get(line[2], 0)) < edges[line[0]][:2]))))
+                        if kept != entry[4][1]:
+                            entry[4] = (entry[4][0], kept, entry[4][2])
                 for entry in paints:
                     shut = table.derived.get(id(stack_cells[entry[0]]), ())
                     for side, w, st, col in entry[4][1]:
