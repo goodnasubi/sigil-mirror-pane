@@ -9258,12 +9258,19 @@ class Document(PageParser):
         if ig.is_table:
             # 段6eq: 表の height / min-height は下限で、内容が高いときは内容に合わせる。max-height は表では効かない（display: table と同じ）。
             # 従来の inline-table は指定の高さで枠を打ち切り、内容が枠の外にはみ出して後続の要素と重なっていた。
-            if definite is not None:
-                content_h = max(content_h, round(definite * scale))
-            elif frame.ratio:
-                content_h = max(content_h, ratio_height(frame.ratio, box, inner_w))
-            if low_h is not None:
-                content_h = max(content_h, round(low_h * scale))
+            # 段6er: max-height は、指定の高さ（下限として使う目標）を抑える（段6bx の display: table と同じ。min-height が優先）。
+            # CSS 2.1 §17.5.3 は表の min/max-height の効果を未定義とする。内容の高さは max-height でも切らない。
+            target = round(definite * scale) if definite is not None else None
+            if target is None and frame.ratio:
+                target = ratio_height(frame.ratio, box, inner_w)
+            if target is None and low_h is not None:
+                target = round(low_h * scale)
+            if target is not None:
+                if high_h is not None:
+                    target = min(target, round(high_h * scale))
+                if low_h is not None:
+                    target = max(target, round(low_h * scale))
+                content_h = max(content_h, target)
         elif definite is not None:
             content_h = max(0, round(definite * scale))
             # 段6cm: 指定の高さにも max-height で切り、min-height を掛ける（min 優先）。

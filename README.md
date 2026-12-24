@@ -4302,3 +4302,26 @@ grid の `justify-content` / `align-content`（段6dl）、flex の `justify-con
 ### 未対応
 
 - `max-height` を表に効かせる実装（CSS 2.1 は表の `min-height` / `max-height` の効果を未定義とし、`display:table` は従来から効かせていない）。行の高さの配分（指定の高さが内容より高いときの行への配分）は `display:table` と共通の既存の扱い。rowspan の行罫線区間分割、列間の文字区切り描画、高さ側の内在寸法キーワード、colspan、fixed の `width` キーワード、複数列同時の `fit-content`、`fit-content(<割合>)`、caption・表の部品の内在幅、HTML の `<table>` への float・position 指定の無視、sticky のスクロール追従は引き続き対象外。
+
+## 段6er　表の max-height と、指定の height が内容より高いときの行高配分
+
+### 対応範囲
+
+- 着手前の実測: 同じ指定・同じ内容の `display:table` と `inline-table` を、通常グリッド（2 列）・縦並び（12 列）、行の内容が等しい・異なる（1・3・1 行分）、`height`・`min-height`・`max-height` の長さ・%・`calc()`、`box-sizing`、caption、`rowspan`、separate / collapse、自動 / 固定で比べた（約 100 通り）。差が出たのは **通常グリッドの `max-height` が `height` に掛かる場合だけ**: `height:100px;max-height:60px`（内容 64px）は `display:table` が 64px、`inline-table` が 104px。`max-height` を `height`（下限として使う目標）に掛ける段6bx の規則が、段6eq の `inline-table` では抜けていた。縦並びは内容が指定より常に高いので、`max-height` の有無にかかわらず両者一致していた。
+- 修正: `place_inline_grid`（表のとき）で、目標 = `height`（`%` が確定するときはその値）、なければ `min-height` とし、`max-height` で抑え、`min-height` を優先し（段6bx の `display:table` と同じ規則）、内容の高さと目標の大きいほうを枠の高さにする。内容の高さは `max-height` でも切らない。`inline-block` などは従来どおり（`max-height` で切る）。
+- 仕様の整理（この環境ではネットワーク制限で仕様本文を直接参照できず、README 段6bw・6bx・6eq の記録と CSS 2.1 §17.5.3 の記憶に依拠）: 表の `height` は最小の高さで、内容が高ければ内容に合わせる（定義あり。段6eq で両方に適用済み）。表の `min-height` / `max-height` の効果と、余った高さを各行へどう配るかは CSS 2.1 が未定義。現行の扱い（`height` を `max-height` で抑え、`min-height` を優先し、余りを各行へ等しく配って端数は最後の行）は、未定義の範囲で一貫しており、`display:table` と `inline-table` で一致させた。実ブラウザの挙動は確認できていないため、変更しない。
+- 行高配分の実測（`[1, 3, 1]` 行、`height:300px`、セルの上端）: 行の上端 22・108・234、各行に同じ 64px を足す（内容 22・62 に対し 86・126）。`height:301px` は端数 1px が最後の行の下に入る。`display:table` と `inline-table`、通常グリッドで一致。内容以下の `height` は配分なし。
+- 試験は `test_stage6er.py`（18 件）。`max-height` が `height` を抑える・内容は切らない・`min-height` が優先・`%` / `calc()`・`box-sizing`・caption・`rowspan`・縦並び、行高配分（等分・端数・内容以下・border-box・`min-height`・caption・セル余白・collapse・固定・入れ子）を `display:table` との一致で固定する。
+
+### 現行維持
+
+- 段6eq の `height`・`min-height` 下限の扱い、段6bw・6bx の `display:table` の配分、段6ek〜6eo の罫線競合、段6ep の flex・grid 直下の表の幅、段6ef・6eg・6eh・6ei。`MAX_*`・信頼境界は変更しない。
+
+### 仕様の差分
+
+- `display:inline-table` の `max-height` を、段6bx の `display:table` と同じく `height` を抑える目標として扱うようにした。既存試験の期待値の差し替えはなし。
+
+### 未対応（範囲外として記録）
+
+- 行内のセルの枠・背景は行の高さまで伸びない（余りは行の間隔として配り、文字は行の上端、区切りの縦線は元の行の高さまで。段6bw の方針）。行の高さに比例した配分（CSS Tables 3 の配り方）や `rowspan` を跨ぐ行の按分も、現行の配分を変える仕様判断になるため、本段では変更していない。
+- 表の `max-height` を内容の切り詰めに効かせる扱い（CSS 2.1 は未定義で、`display:table` も従来から切らない）。
