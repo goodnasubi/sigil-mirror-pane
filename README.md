@@ -4238,3 +4238,19 @@ grid の `justify-content` / `align-content`（段6dl）、flex の `justify-con
 ### 未対応
 
 - 入れ子の表は、外側の配置による幅の差のため辺ごとの線の本数で比べた。縦並びの表の `height` の扱い差、rowspan の行罫線区間分割、列間の文字区切り描画、高さ側の内在寸法キーワード、複数列同時の `fit-content`、colspan、fixed の `width` キーワード、`fit-content(<割合>)`、caption・表の部品の内在幅は引き続き対象外。`position:sticky` や `float` と `display:flex` の子など、他の配置との組み合わせは未検証。
+
+## 段6en　sticky・flex / grid の子の inline-table の罫線競合（実測と固定）
+
+### 対応範囲
+
+- `position:sticky` の `display:inline-table` は、ブロック化されず行内の箱（包み）を持つ（段6ek・6el の経路。段6bo の `is_inline_block` 判定は sticky を除外しない）。`display:flex` / `grid` の子になった `display:inline-table`（`float` の有無を問わない）は、CSS と同じくブロック化され（`not parent.flexc` の条件）、包みを持たず `display:table` と同じ経路で描かれる（段6em と同じ）。
+- 実測（同じコンテナ・同じ配置指定の `display:table` と `inline-table`。sticky、flex の子、flex の子＋`float:left`、grid の子、grid の子＋`float:left` の 5 配置 × 罫線の組み合わせ 5 通り（列が勝つ、表が強い、`hidden`、列ごとに勝敗が分かれる隣接区間、同太さで色だけが違う）× `collapse` / `separate` × 自動 / 固定 × 通常グリッド（幅 300px の 2 列）・幅不足の縦並び（12 列）の 200 通り）で、表自身（赤）と列（青）の罫線が、表の原点を基準とした相対座標でいずれも `display:table` と一致した。差異はなく、`kagami.py` の変更は不要と判断した。ViewerError は出ない。
+- 試験は `test_stage6en.py`（11 件）。4 辺 × 5 配置 × 通常グリッド・縦並びで、表自身が強い辺・`hidden` の辺では列の罫線が実際に 0 本（上辺・左辺とも描画結果を検査。列が表より強い対照では同じ辺に列の罫線が描かれることも確認し、断言が空振りしないようにする）、列が勝つ区間では表自身の罫線が 0 本、同じ外周辺で列が勝つ区間と表が勝つ区間が隣接する例（上辺、縦並びの左辺）、相対座標の一致、`separate` で列の罫線 0 本、太さ・線種・色・自動 / 固定・列と列グループ、`margin`・`padding`・caption・セルの罫線、入れ子（辺ごとの線の本数）を固定する。
+
+### 現行維持
+
+- 包みを持つ `inline-table`（段6ek・6el）、包みを持たない `inline-table`（段6em）、`display:table` の通常グリッド（段6eg・6eh）と縦並び（段6ej）、セル・行・行グループ・caption・表自身の罫線と余白、段6ef の margin 無視、段6ei の collapse で表自身の `padding` を適用しない扱い。`MAX_*`・信頼境界は変更しない。
+
+### 未対応
+
+- 比べる相手は「同じコンテナ・同じ配置指定の `display:table`」とした。flex / grid のコンテナ内の表は、ブロック配置の表より幅が数 px 異なる（縦並びで 324px 対 320px）。これは flex / grid の配置そのもので、罫線の差ではなく本段の範囲外。`position:sticky` 自体のスクロール追従、flex・grid の配置そのものの仕様適合、縦並びの表の `height` の扱い差、rowspan の行罫線区間分割、列間の文字区切り描画、高さ側の内在寸法キーワード、colspan、fixed の `width` キーワード、複数列同時の `fit-content`、`fit-content(<割合>)`、caption・表の部品の内在幅は引き続き対象外。入れ子の表は辺ごとの線の本数で比べた。`position:absolute` / `fixed` の flex / grid の子は別経路のため未検証。
