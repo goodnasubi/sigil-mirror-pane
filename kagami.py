@@ -9939,11 +9939,6 @@ class Document(PageParser):
                     full = row_bottoms[end_row] + (extra if end_row == last_row else share * (end_row + 1))
                     if full != bottom and top < full:
                         run["borders"][at] = (left, top, right, full, lines)
-                        # collapse で枠が分かれたときの残りの断片（同じ行の枠の直後に足される）も、同じ下端まで伸ばす。
-                        for k in range(at + 1, len(run["borders"])):
-                            l2, t2, r2, b2, ln2 = run["borders"][k]
-                            if b2 == bottom and left <= l2 and r2 <= right and top <= t2 and ln2:
-                                run["borders"][k] = (l2, t2, r2, full, ln2)
             self.paint_columns(table, out, first_run, start, x, size_scale=scale, rows=(row_ys, row_bottoms),
                                paints=paints, share=share, extra=extra)
         return y
@@ -10475,7 +10470,7 @@ class Document(PageParser):
                 for start, stop in zip(cell_starts, cell_starts[1:]):
                     numbers = {}
                     for run in out[start:stop]:
-                        if run.get("fixed"):
+                        if run.get("fixed") or run.get("decoration"):
                             continue
                         pos = run["y"]
                         at_y = numbers.setdefault(pos, {})
@@ -10493,7 +10488,7 @@ class Document(PageParser):
                 y = bottom + row_gap
                 continue
             if heights != self.custom_heights:
-                tops = sorted({row["y"] for row in out[first_run:] if not row.get("fixed")})
+                tops = sorted({row["y"] for row in out[first_run:] if not row.get("fixed") and not row.get("decoration")})
             else:
                 tops = range(y, bottom, step)
             for line in tops:
@@ -10507,10 +10502,11 @@ class Document(PageParser):
             col_x = {c: (x + starts[c] * size, x + (starts[c] + natural[c]) * size) for c in range(len(natural))}
             real.omit, real.derived, real.row_borders, real.row_winners = self.merge_borders(
                 table, placed, rows, geo, row_ys, row_bottoms, col_x)
-        if table.collapse and (hidden_at or col_hide):
-            # 段6es: collapse で hidden の辺がある表では、行を跨ぐセルの枠は伸ばさない。伸ばすと、跨ぐ先の行で hidden が
-            # 隠すはずの辺（競合解決は元の高さで行う）まで描いてしまうため、現行（内容の高さ）のままにする。
-            boxes = [box for box in boxes if box[0] == box[1]]
+        if table.collapse:
+            # 段6es: border-collapse: collapse の表では、セルの枠は伸ばさない（現行の内容の高さのまま）。罫線の競合解決
+            # （どちらの辺が勝つか、hidden、枠が分かれた断片）は元の高さで行うため、伸ばすと隣のセルの辺と重なる区間や、
+            # hidden が隠すはずの区間まで描いてしまう。伸ばした後の高さでの競合解決のやり直しは、別の段で扱う。
+            boxes = []
         return y, (row_tops, row_ys, row_bottoms, spanned, paints, boxes, seps)
 
     @staticmethod

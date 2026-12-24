@@ -13,6 +13,7 @@
 import unittest
 
 import kagami
+import viewer
 
 from kagami import layout
 
@@ -152,13 +153,13 @@ class StretchTests(unittest.TestCase):
         both(self, "height:300px", cell="border:3px dashed #00f;padding:4px")
         both(self, "height:300px", rows=(1, 3, 2, 1))
 
-    def test_collapse_stretches_like_separate(self):
+    def test_collapse_keeps_cell_frames_but_extends_separators(self):
+        # collapse では罫線の競合解決が元の高さで行われるため、セルの枠は伸ばさない（現行の内容の高さのまま）。
+        # 区切りの縦線は競合解決と関わらないので、separate と同じく伸ばす。
         m = both(self, "height:300px", coll="collapse")
-        col = column(m)
-        touch(self, col, 22, m["frame"][1] - 2)
-        self.assertEqual([(c[1], c[3]) for c in col], [(22, 152), (152, 322)])
-        # 縦線（各セルの右辺・左辺）は行の高さの全体に及ぶ（枠の矩形の高さがそのまま線の長さ）。
-        both(self, "height:300px;border-collapse:collapse", coll="collapse", cell="border:1px solid #00f;border-left:3px solid #00f")
+        self.assertEqual([(c[1], c[3]) for c in column(m)][:2], [(22, 44), (152, 214)])
+        runs = run('<table style="border-collapse:collapse;height:300px"><tr><td>a</td><td>b</td></tr></table>')
+        self.assertEqual(sum(1 for r in runs if r.get("decoration") == "│"), 14)
 
     def test_rowspan_cell_reaches_the_last_spanned_row(self):
         m = both(self, "height:300px", span=' rowspan="2"')
@@ -182,20 +183,25 @@ class StretchTests(unittest.TestCase):
                     self.assertLessEqual(box[3], m["after"])
                     self.assertEqual(m["after"], 324)
 
-    def test_collapse_split_border_fragments_stretch_with_the_cell(self):
-        # collapse の競合で枠が分かれ、残りの断片が別の枠として足されるとき、断片の下端も行の下端まで伸びる。
-        for disp in ("table", "inline-table"):
-            with self.subTest(disp=disp):
-                html = (f'<p>top</p><table style="display:{disp};border-collapse:collapse;border:0;height:300px"><tr>'
-                        '<td colspan="2" style="border:1px solid #00f">a</td></tr><tr><td style="border:1px solid #00f">b</td>'
-                        '<td style="border:3px solid #f0f">c</td></tr></table><p>after</p>')
-                runs = run(html)
-                first = next(r for r in runs if r["text"] == "a")["borders"]
-                self.assertEqual(len(first), 2)                      # 本体と、下辺の残りの断片
-                self.assertEqual(first[0][3], first[1][3])
-                self.assertEqual(first[1][4][0][0], 2)
-                below = next(r for r in runs if r["text"] == "b")["borders"][0]
-                self.assertEqual(first[0][3], below[1])               # 次の行の上端に接する
+    def test_collapse_cells_of_unequal_height_never_overlap_their_neighbours_edges(self):
+        # 高さの違う隣り合うセルで、弱い辺が強い辺と重なる区間を作らない（伸ばさないので、競合解決の結果のまま）。
+        # 左のセル（3 行、1px）の右辺の断片と、右のセル（1 行、3px）の左辺は、元どおり重ならない区間のまま。
+        runs = run('<table style="border-collapse:collapse;height:300px"><tr><td style="border:1px solid #00f">a<br>a<br>a</td>'
+                   '<td style="border:3px solid #f00">b</td></tr></table>')
+        left = next(r for r in runs if r["text"] == "a")["borders"]
+        right = next(r for r in runs if r["text"] == "b")["borders"][0]
+        weak = [b for b in left if any(line[0] == 1 for line in b[4])][0]
+        self.assertLessEqual(weak[3], 100)                      # 内容の高さまで（300 まで伸ばさない）
+        self.assertLessEqual(right[3], 100)
+        self.assertTrue(weak[1] >= right[3] or weak[3] <= right[1], (weak, right))
+
+    def test_nested_stretched_table_adds_no_text_to_the_enclosing_table(self):
+        # 入れ子の表の伸ばした区切り（描画だけの装飾）が、外側の表の区切り位置や検索・コピーの文字を増やさない。
+        html = '<table><tr><td><table style="height:300px"><tr><td>a</td><td>b</td></tr></table></td><td>c</td></tr></table>'
+        runs = run(html)
+        self.assertEqual(sum(1 for r in runs if r.get("decoration") == "│"), 14)
+        self.assertEqual(viewer.document_text(runs), "a│b│c")
+        self.assertEqual(viewer.document_text(run(html.replace(' style="height:300px"', ""))), "a│b│c")
 
     def test_bottom_caption_and_nested_content_do_not_hide_the_separators(self):
         # 下のキャプションや入れ子の表の中の「│」を、行の区切りと取り違えない（同じ本数の区切りを足す）。
@@ -208,20 +214,6 @@ class StretchTests(unittest.TestCase):
         self.assertEqual(counts, {13})
         runs = run('<table style="height:300px"><tr><td><table><tr><td>a</td><td>b</td></tr></table></td><td>y</td></tr></table>')
         self.assertGreater(sum(1 for r in runs if r.get("decoration") == "│"), 5)
-
-    def test_rowspan_cell_keeps_its_height_next_to_a_hidden_edge(self):
-        # collapse で隣のセルが hidden の辺を持つとき、競合解決は元の高さで行うため、行を跨ぐセルの枠は伸ばさない
-        # （伸ばすと、hidden が隠すはずの辺を跨ぐ先の行まで描いてしまう）。hidden がなければ伸ばす（対照）。
-        for disp in ("table", "inline-table"):
-            for hidden, bottom in (("border-left:hidden", 82), ("", 320)):
-                with self.subTest(disp=disp, hidden=hidden):
-                    html = (f'<p>top</p><table style="display:{disp};border-collapse:collapse;border:0;height:300px"><tr>'
-                            '<td rowspan="2" style="border:1px solid #00f">a<br>a<br>a</td><td>b</td></tr>'
-                            f'<tr><td style="{hidden}">c</td></tr></table><p>after</p>')
-                    runs = run(html)
-                    box = next(r for r in runs if r["text"] == "a")["borders"][0]
-                    self.assertEqual((box[1], box[3]), (20, bottom), box)
-                    self.assertEqual(next(r for r in runs if r["text"] == "after")["y"], 320)
 
     def test_added_separators_are_bounded_for_the_whole_document(self):
         # 背の高い表を並べても、足す区切りの装飾は文書全体で上限（MAX_STRETCH_SEPARATORS）までで、実行数が膨らまない。
