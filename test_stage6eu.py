@@ -180,6 +180,16 @@ class CollapseAndOtherTests(unittest.TestCase):
         self.assertEqual((text, frames), ((1, 23), [(0, 0, 32, 66)]))
         self.assertEqual(after(runs), 300)
 
+    def test_collapse_rowspan_is_not_stretched_past_resolved_conflicts(self):
+        # 現行維持: collapse の rowspan セルの枠は、競合解決（隣の hidden など）が済んだ範囲を超えて伸ばさない。
+        # 下段の border-left:hidden が隠す区間に、左セルの右辺が出てはいけない。
+        for align, frame in (("middle", (0, 29, 32, 51)), ("bottom", (0, 58, 32, 80))):
+            with self.subTest(align=align):
+                body = ('<tr><td rowspan="2" style="vertical-align:%s;border:1px solid red">A</td><td>B<br>C<br>D</td></tr>'
+                        '<tr><td style="border-left:hidden">E</td></tr>' % align)
+                runs = both(self, body, "border-collapse:collapse")
+                self.assertEqual(cell(runs, "A")[1], [frame])
+
     def test_stacked_layout_does_not_move_anything(self):
         # 幅不足の縦並び: 各セルは自分の区画の高さ（内容の高さ）なので、vertical-align で動くものはない。
         base = render(row("top"), SEP, 32)

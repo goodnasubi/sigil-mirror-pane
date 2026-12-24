@@ -4374,11 +4374,11 @@ grid の `justify-content` / `align-content`（段6dl）、flex の `justify-con
   - `middle` / `bottom` のセル自身の枠を、そのセルが占める行の高さ全体（`rowspan` なら跨ぐ行全体）に固定し、動かすのは内容（文字）だけにした。段6et の背景（行全体）と同じ箱になる。
   - 表の `height` / `min-height` の余りで行が高くなったとき（`separate`）は、`middle` / `bottom` の文字も伸びた行（セル箱）の中で揃える。これまでは元の行の中で揃えていた（`rowspan` は段6bx から跨ぐ範囲全体で揃えていた）。枠・背景は段6es・6et のとおり伸びた行まで。
   - `display:table` / `inline-table`、`padding`・枠の太さ・`border-spacing`・`colspan` / `rowspan`・caption・自動 / 固定配置・入れ子の表で同じ。外側のセルの枠はセル箱に固定され、中の入れ子の表の枠は内容として一緒に揃う。
-  - `collapse` で余りがないときは、枠の矩形が行の高さ全体になる（隣のセルの枠と同じ高さで、競合解決の規則そのものは変えない）。
+  - `collapse` で余りがなく、行を跨がないセルは、枠の矩形が行の高さ全体になる（隣のセルの枠と同じ高さで、競合解決の規則そのものは変えない）。`collapse` の `rowspan` セルは、競合解決（`hidden` など）が済んだ範囲を超えて伸ばさないため、枠は従来どおり文字と一緒に動く（未対応）。
 - 現行維持（既存回帰試験名を含む）: `top` / `baseline` の枠（内容の高さ）と文字の位置、表の外寸・行の高さ・後続要素の位置、段6er の行高配分、段6es の枠・区切りの伸長（`collapse` の枠は余りでは伸ばさない）、段6et の背景の範囲・重なり順、段6bx の `rowspan` の揃え。`MAX_*`・信頼境界・取得範囲は変更しない。
 - 仕様の差分・差し替えた既存試験の期待値: `test_stage6et.py` の `test_vertical_alignment_moves_border_only` を `test_vertical_alignment_moves_content_not_border` に改め、`middle` / `bottom` の枠の期待値を `[0, 19, 32, 41]` / `[0, 38, 32, 60]` から `[0, 0, 32, 60]` に差し替えた（背景の期待値は変わらない）。
 - 試験は `test_stage6eu.py`（14 件）。
 
 ### 未対応
 
-- `top` / `baseline` の枠は、仕様上はセル箱全体だが、現行（内容の高さ）のまま。`collapse` で余りがあるときの枠の伸長と、そのときの `middle` / `bottom` の文字の揃え直し（枠の競合の再計算を伴う）、`collapse` の `rowspan` の枠（余りがあるとき）、`rowspan` の按分、背景画像、`rgba()` などの新しい色構文、半透明の複数の祖先を含む厳密なグループ合成。
+- `top` / `baseline` の枠は、仕様上はセル箱全体だが、現行（内容の高さ）のまま。`collapse` で余りがあるときの枠の伸長と、そのときの `middle` / `bottom` の文字の揃え直し（枠の競合の再計算を伴う）、`collapse` の `rowspan` セルの枠の固定（競合の再計算を伴う）、`rowspan` の按分、背景画像、`rgba()` などの新しい色構文、半透明の複数の祖先を含む厳密なグループ合成。

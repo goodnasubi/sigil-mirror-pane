@@ -9952,8 +9952,9 @@ class Document(PageParser):
                 dy = max(0, (area - content) // 2 if cell.valign == "middle" else area - content) - applied
                 if dy:
                     self.move_rows(out, first, 0, dy, stop=last)
-                if ref is not None and not shrunk:
+                if ref is not None and not shrunk and not (table.collapse and cell.rowspan > 1):
                     # 段6eu: 枠は跨ぐ行全体のセル箱に固定し、内容だけを揃える（動いた枠を跨ぐ範囲の上端から下端へ置く）。
+                    # collapse の rowspan は、競合解決（hidden など）が済んだ範囲を超えて伸ばさない（従来のまま）。
                     run, at = ref
                     left, _, right, _, lines = run["borders"][at]
                     run["borders"][at] = (left, top, right, bottom, lines)
