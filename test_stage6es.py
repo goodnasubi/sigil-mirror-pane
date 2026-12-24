@@ -88,14 +88,16 @@ class StretchTests(unittest.TestCase):
         m = both(self, "height:300px")
         ys = [y for x, y in m["seps"] if x == 66]
         self.assertEqual(ys[0], 22)
-        for a, b in zip(ys, ys[1:]):
-            self.assertIn(b - a, (20, 21, 11, 10), ys)          # 行内は等間隔（行の切れ目だけ別）
         row0 = [y for y in ys if y < 152]
         row1 = [y for y in ys if y >= 152]
-        self.assertGreaterEqual(row0[-1] + 20, 152 - 1)
-        self.assertLess(row0[-1], 152)
-        self.assertLess(row1[-1], 322)
-        self.assertGreaterEqual(row1[-1] + 20, 322 - 1)
+        for rows in (row0, row1):
+            for a, b in zip(rows, rows[1:]):
+                self.assertIn(b - a, (20, 21), ys)               # 行内は等間隔（端数の丸めで 1px 違うことがある）
+        # 各行の最後の区切りは、文字の全体（16px）が行の下端に収まる位置で、次に足すと収まらない位置の手前。
+        self.assertLessEqual(row0[-1] + 16, 152)
+        self.assertGreater(row0[-1] + 20 + 16, 152 - 1)
+        self.assertLessEqual(row1[-1] + 16, 322)
+        self.assertGreater(row1[-1] + 20 + 16, 322 - 1)
         # 区切りは検索・コピーの対象外の装飾（text は空）。
         self.assertTrue(m["decor"])
         self.assertTrue(all(rn["text"] == "" for rn in m["decor"]))
@@ -224,6 +226,20 @@ class StretchTests(unittest.TestCase):
         # 上限に収まる小さな表は、これまでどおり伸ばす。
         small = layout(('<table style="height:300px"><tr><td>x</td><td>y</td></tr></table>').encode(), 320)
         self.assertEqual(sum(1 for r in small if r.get("decoration")), 14)
+
+    def test_separator_glyphs_stay_within_the_expanded_row(self):
+        # 行の高さが区切りの間隔の倍数でないとき、下端にはみ出す区切りは足さない（下の内容に重ならない）。
+        # 文字の高さは 16px、間隔は 20px。
+        for height in (25, 30, 36, 40, 45, 59, 60, 300):
+            with self.subTest(height=height):
+                runs = run(f'<table style="height:{height}px;border-spacing:0"><tr><td>a</td><td>b</td></tr></table><p>after</p>')
+                after = next(r for r in runs if r["text"] == "after")["y"]
+                ys = sorted({r["y"] for r in runs if r.get("decoration") == "│"})
+                self.assertEqual(after, height)
+                self.assertTrue(all(y + 16 <= after for y in ys), (ys, after))
+        # 収まるもの（高さ 36 以上で 2 行目の区切りまで）は足す。
+        runs = run('<table style="height:45px;border-spacing:0"><tr><td>a</td><td>b</td></tr></table><p>after</p>')
+        self.assertEqual(sorted({r["y"] for r in runs if r.get("decoration") == "│"}), [20])
 
     def test_nested_table(self):
         inner = lambda d: page(d, "height:200px", rows=(1, 2))

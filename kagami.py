@@ -9892,11 +9892,11 @@ class Document(PageParser):
                     limit = row_bottoms[index] + (extra if index == last_row else share * (index + 1))
                     # 背の高い表を並べても実行数が膨らまないよう、足す区切りの総数に文書全体の上限を設ける。
                     # 上限を超える行は足さず、元の行にある区切りだけを描く（現行どおり）。
-                    wanted = len(edges) * max(0, -(-(limit - at) // step))
+                    wanted = len(edges) * max(0, (limit - size - at) // step + 1)
                     if wanted > self.stretch_budget:
                         continue
                     self.stretch_budget -= wanted
-                    while at < limit:
+                    while at + size <= limit:      # 文字の全体が行の下端に収まる区切りだけを足す（はみ出して下の内容に重ならない）
                         for edge in edges:
                             out.append(dict(tag="table", text="", decoration=SEPARATOR, x=edge,
                                             y=at, size=size, color=table.style.color))
