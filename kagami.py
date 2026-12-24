@@ -7596,7 +7596,7 @@ class Document(PageParser):
             # 仮置き・やり直しのために、place が書き換える状態を控える（段6cq・6cr）。
             return (len(out), number, list(budget) if budget is not None else None, dict(self.anchors),
                     list(self.anchor_order), list(self.headings), self.fixed_count, self.custom_heights,
-                    self.box_count, dict(self.subgrids), set(self.marked))
+                    self.box_count, dict(self.subgrids), set(self.marked), self.stretch_budget)
 
         def restore(state):
             nonlocal number
@@ -7607,6 +7607,7 @@ class Document(PageParser):
             self.anchors, self.anchor_order, self.headings = dict(state[3]), list(state[4]), list(state[5])
             (self.fixed_count, self.custom_heights, self.box_count) = state[6:9]
             self.subgrids, self.marked = dict(state[9]), set(state[10])
+            self.stretch_budget = state[11]      # 段6es: 破棄した仮置きが使った区切りの予算を戻す
 
         def natural(item):
             return self.natural_width(item["blocks"], 0, 0, item["neutral"])

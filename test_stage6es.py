@@ -241,6 +241,20 @@ class StretchTests(unittest.TestCase):
         runs = run('<table style="height:45px;border-spacing:0"><tr><td>a</td><td>b</td></tr></table><p>after</p>')
         self.assertEqual(sorted({r["y"] for r in runs if r.get("decoration") == "│"}), [20])
 
+    def test_discarded_speculative_layout_does_not_use_up_the_separator_budget(self):
+        # flex の折り返す列などの仮置きで破棄された配置は、区切りの予算を使い切らない（最終の配置と同じ本数）。
+        table = '<table style="height:16384px"><tr>' + '<td>x</td>' * 4 + '</tr></table>'
+        plain = sum(1 for r in layout(table.encode(), 800) if r.get("decoration"))
+        self.assertGreater(plain, 1000)
+        self.assertLessEqual(plain, kagami.MAX_STRETCH_SEPARATORS)
+        for name, wrap in (("flex-column-wrap", '<div style="display:flex;flex-direction:column;flex-wrap:wrap;height:16384px">%s</div>'),
+                           ("flex-row", '<div style="display:flex">%s</div>'),
+                           ("grid", '<div style="display:grid;grid-template-columns:1fr 1fr">%s<div>y</div></div>'),
+                           ("inline-block", '<div style="display:inline-block">%s</div>')):
+            with self.subTest(wrap=name):
+                runs = layout((wrap % table).encode(), 800)
+                self.assertEqual(sum(1 for r in runs if r.get("decoration")), plain)
+
     def test_nested_table(self):
         inner = lambda d: page(d, "height:200px", rows=(1, 2))
         a, b = (measure(f"<table><tr><td>{inner(d)}</td></tr></table>") for d in ("table", "inline-table"))
