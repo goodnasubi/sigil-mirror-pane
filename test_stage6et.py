@@ -45,12 +45,13 @@ class CellBackgroundTests(unittest.TestCase):
             runs = render(body, "width:160px;table-layout:fixed;min-height:180px;border-spacing:32px 20px", 320, display)
             self.assertEqual(fills(runs), [[0, 20, 160, 60, RED], [0, 80, 64, 180, BLUE]])
 
-    def test_vertical_alignment_moves_border_only(self):
-        for align, top in [("middle", 19), ("bottom", 38)]:
+    def test_vertical_alignment_moves_content_not_border(self):
+        # 段6eu: middle / bottom の枠は、背景と同じセル箱（行の高さ全体）に固定される（段6et では枠が文字と一緒に動いていた）。
+        for align in ("middle", "bottom"):
             runs = render(f'<tr><td style="vertical-align:{align};border:1px solid;background-color:red">A</td>'
                           '<td>B<br>C<br>D</td></tr>')
             self.assertEqual(fills(runs), [[0, 0, 32, 60, RED]])
-            self.assertEqual(geometry(runs)[1][0][:4], [0, top, 32, top + 22])
+            self.assertEqual(geometry(runs)[1][0][:4], [0, 0, 32, 60])
 
     def test_transparent_cell_reveals_nearest_layer(self):
         for layers, expected in [
