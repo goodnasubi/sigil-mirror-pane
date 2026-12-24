@@ -172,23 +172,32 @@ class CollapseAndOtherTests(unittest.TestCase):
                 self.assertEqual(cell(runs, "B")[1], [(48, 0, 80, 66)])
                 self.assertEqual(after(runs), 66)
 
-    def test_collapse_with_extra_is_unchanged(self):
-        # 現行維持: collapse の枠は余りでは伸ばさない（段6es）。文字は元の行の中で揃えたまま、枠も元の行の高さ。
+    def test_collapse_with_extra_frames_the_whole_cell_box(self):
+        # 段6ew で差し替え: collapse でも、余りがあるときは枠が余りを配ったセル箱全体（0〜300）に描かれ、
+        # 文字は伸びたセル箱の中で揃う（段6eu では枠・文字とも元の行の高さのままだった）。
         body = '<tr><td style="vertical-align:middle;border:1px solid #00f">A</td><td style="border:3px solid #f00">B<br>C<br>D</td></tr>'
         runs = both(self, body, "border-collapse:collapse;height:300px")
         text, frames = cell(runs, "A")
-        self.assertEqual((text, frames), ((1, 23), [(0, 0, 32, 66)]))
+        self.assertEqual((text, frames), ((1, 140), [(0, 0, 32, 300)]))
         self.assertEqual(after(runs), 300)
 
-    def test_collapse_rowspan_is_not_stretched_past_resolved_conflicts(self):
-        # 現行維持: collapse の rowspan セルの枠は、競合解決（隣の hidden など）が済んだ範囲を超えて伸ばさない。
-        # 下段の border-left:hidden が隠す区間に、左セルの右辺が出てはいけない。
-        for align, frame in (("middle", (0, 29, 32, 51)), ("bottom", (0, 58, 32, 80))):
-            with self.subTest(align=align):
-                body = ('<tr><td rowspan="2" style="vertical-align:%s;border:1px solid red">A</td><td>B<br>C<br>D</td></tr>'
-                        '<tr><td style="border-left:hidden">E</td></tr>' % align)
-                runs = both(self, body, "border-collapse:collapse")
-                self.assertEqual(cell(runs, "A")[1], [frame])
+    def test_collapse_rowspan_frame_is_resolved_at_the_final_cell_box(self):
+        # collapse の rowspan セルの枠も、最終のセル箱（跨ぐ行全体）で競合解決する。下段の border-left:hidden が隠す区間
+        # （右辺の下段 60〜80）には線を出さず、残る区間（0〜60）だけを別の線として描く。余りの有無で同じ。
+        for extra, bottom in (("", 80), (";height:300px", 300)):
+            for align in ("middle", "bottom"):
+                with self.subTest(align=align, extra=extra):
+                    body = ('<tr><td rowspan="2" style="vertical-align:%s;border:1px solid red">A</td><td>B<br>C<br>D</td></tr>'
+                            '<tr><td style="border-left:hidden">E</td></tr>' % align)
+                    runs = both(self, body, "border-collapse:collapse" + extra)
+                    borders = next(r["borders"] for r in runs if r["text"] == "A")
+                    got = sorted((line[0], b[1], b[3]) for b in borders for line in b[4])
+                    right = [g for g in got if g[0] == 1]
+                    self.assertEqual(len(right), 1)
+                    self.assertEqual(right[0][1], 0)
+                    self.assertLess(right[0][2], bottom)               # 右辺は下段の hidden 区間まで届かない
+                    self.assertEqual([g for g in got if g[0] != 1], [(0, 0, bottom), (2, 0, bottom), (3, 0, bottom)])
+                    self.assertEqual(after(runs), bottom)
 
     def test_stacked_layout_does_not_move_anything(self):
         # 幅不足の縦並び: 各セルは自分の区画の高さ（内容の高さ）なので、vertical-align で動くものはない。

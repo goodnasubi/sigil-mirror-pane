@@ -4389,3 +4389,21 @@ grid の `justify-content` / `align-content`（段6dl）、flex の `justify-con
 - `baseline` で文字が下がっても枠の上端は動かない。文字位置、行高、表の外寸、後続要素、段6er〜6eu の余り配分・区切り・背景の重なり順・`middle` / `bottom` の揃えは維持する。
 - `separate` は余りの配分後の行まで枠を伸ばす。`collapse` で余りがない場合はセル箱の矩形を既存の枠競合処理に渡し、`hidden` で隠れる区間を除く。余りがある場合の枠伸長と揃え直し、枠競合規則の変更、`rowspan` の按分、背景画像、`rgba()` 等の新構文、半透明祖先のグループ合成は対象外。
 - 回帰試験は `test_stage6ev.py`。段6eu の `top` / `baseline` の枠の期待値も行高に合わせた。
+
+## 段6ew　border-collapse: collapse で余りがあるとき、枠をセル箱全体に描き、middle / bottom を揃え直す
+
+- 着手前の実測（`border-collapse:collapse;border-spacing:0`、セル A に `border:1px solid` と `background-color`、隣の B は 3 行、`height:300px`。`display:table` と `inline-table` は同一）: 枠は `top` / `baseline` が 0〜22、`middle` / `bottom` が 0〜60 で、文字は元の行の中（`top` / `baseline` が y=1、`middle` が 20、`bottom` が 39）、背景は 0〜300、後続要素は 300。余りがないときは枠が行の高さ 60 で、`separate` は余りがあっても 0〜300（段6es〜6ev）。幅不足の縦並びは従来から各セルが自区画の高さ（枠・背景が一致）で、`vertical-align` の値で動かない。
+- 仕様の整理: CSS 2.1 §17.5.3・CSS Tables 3 では、セルの箱は行の高さいっぱいで、枠・背景はその箱に描かれ、`vertical-align` は箱の中の内容の位置だけを決める。`collapse` の枠の競合は隣り合う辺どうしで太さ・線種・左上優先の順に解決し、`hidden` が最優先（定義あり）。余りを行へどう配るかは CSS 2.1 では未定義で、段6er の等分・端数は最後の行は変えない。ネットワーク制限で仕様本文を直接参照できないため、README 段6es・6eu・6ev の記録と記憶に依拠した。
+- 対応範囲:
+  - `collapse` で余りがあるとき、セル自身の枠を余りを配った行（`rowspan` は跨ぐ行全体）のセル箱へ描く。`top` / `baseline` / `middle` / `bottom` のすべてで同じ。
+  - 罫線の競合解決（太さ・線種・左上優先・`hidden`・列・行・表自身の罫線との競合、枠が分かれる断片）を、余りを配って内容を揃えたあとの最終の行の位置で行う。`hidden` が隠す区間や競合で負けた区間は、伸ばした後の高さで省かれる。表自身の罫線を省く区間と行の罫線も最終の位置で描く。
+  - `middle` / `bottom` の文字は、`separate` と同じく伸びたセル箱の中で揃える（`rowspan` は跨ぐ行全体）。
+  - `collapse` の `rowspan` セルの枠も、競合解決を最終のセル箱で行うので、余りの有無にかかわらずセル箱に固定される。段6eu の未対応だった「文字と一緒に動く従来の位置」は解消した。
+  - `display:table` / `inline-table`、`padding`・枠の太さ・`colspan` / `rowspan`・caption（上下）・自動 / 固定配置・`min-height`・入れ子の表・セル背景色で同じ結果。
+- 現行維持（既存回帰試験名を含む）: 表の外寸・行の高さ・後続要素の位置、段6er の行高配分（`test_stage6er`）、段6es の区切りの伸長・`separate` の枠の伸長（`test_stage6es`）、段6et の背景（`test_stage6et`）、段6eu・6ev の `separate` と余りのない `collapse` の枠・揃え（`test_stage6eu`・`test_stage6ev`）、幅不足の縦並び、余りのない `collapse` の枠・文字の位置（`vertical-align` を指定しないセルの枠は、余りがなければ従来どおり内容の高さのまま。余りがあれば `separate`（段6es）と同じく、指定の有無にかかわらずセル箱まで描く）。`MAX_*`・信頼境界・取得範囲は変更しない。
+- 仕様の差分・差し替えた既存試験の期待値: `test_stage6es.py` の `test_collapse_keeps_cell_frames_but_extends_separators` を `test_collapse_extends_cell_frames_and_separators` に改め、枠の期待値を `[(22, 44), (152, 214)]` から `[(22, 152), (152, 322)]` に差し替えた。同じ `test_stage6es.py` の `test_collapse_cells_of_unequal_height_never_overlap_their_neighbours_edges` は、内容の高さまでの断片を期待していたのを、セル箱（300）まで伸び弱い右辺は残らない期待に差し替えた。`test_stage6ev.py` の `test_collapse` の余りあり（`height:300px`）の枠の下端を 22 から 300 に差し替えた。`test_stage6eu.py` の `test_collapse_with_extra_is_unchanged` は `test_collapse_with_extra_frames_the_whole_cell_box`（枠 0〜300、文字 y=140）に、`test_collapse_rowspan_is_not_stretched_past_resolved_conflicts` は `test_collapse_rowspan_frame_is_resolved_at_the_final_cell_box`（余りの有無の両方で、`hidden` 区間に線を出さず右辺は上段の下端で止まる）に差し替えた。
+- 試験は `test_stage6ew.py`（14 件）。
+
+### 未対応
+
+- 競合規則そのものの変更（太さ・線種・優先順）、`rowspan` の按分、背景画像、`rgba()` などの新しい色構文、半透明の複数の祖先を含む厳密なグループ合成。幅不足の縦並びで `rowspan` の `vertical-align` を揃えること（従来から未対応）。
