@@ -9255,7 +9255,16 @@ class Document(PageParser):
                          budget if budget is not None else [0, 0])
         content_h = max(0, bottom - inner_y)
         definite, low_h, high_h = frame.heights
-        if definite is not None:
+        if ig.is_table:
+            # 段6eq: 表の height / min-height は下限で、内容が高いときは内容に合わせる。max-height は表では効かない（display: table と同じ）。
+            # 従来の inline-table は指定の高さで枠を打ち切り、内容が枠の外にはみ出して後続の要素と重なっていた。
+            if definite is not None:
+                content_h = max(content_h, round(definite * scale))
+            elif frame.ratio:
+                content_h = max(content_h, ratio_height(frame.ratio, box, inner_w))
+            if low_h is not None:
+                content_h = max(content_h, round(low_h * scale))
+        elif definite is not None:
             content_h = max(0, round(definite * scale))
             # 段6cm: 指定の高さにも max-height で切り、min-height を掛ける（min 優先）。
             if high_h is not None:
