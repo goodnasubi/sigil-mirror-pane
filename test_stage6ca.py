@@ -149,7 +149,7 @@ class StackedColumnTests(unittest.TestCase):
     def test_cell_background_wins_over_the_column(self):
         got = fills(f'<table>{self.COL}<tr><td style="background-color:#00f">c0</td>{ROWS[11:]}</tr></table>'.replace(
             ROWS[11:], "".join(f"<td>d{i}</td>" for i in range(11))))
-        self.assertEqual(got, [])
+        self.assertEqual(got, [[0, 0, 320, 20, "#0000ff"]])
 
     def test_hidden_collapsed_and_empty_cells_get_no_paint(self):
         cells = "".join(f"<td>d{i}</td>" for i in range(11))

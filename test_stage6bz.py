@@ -103,7 +103,7 @@ class ColumnPaintTests(unittest.TestCase):
         html = (f'<table>{COL}<tr><td>a</td><td>b</td></tr>'
                 '<tr><td style="background-color:#00ff00">c</td><td>d</td></tr></table>')
         got = fills(html)
-        self.assertEqual(got, [[0, 0, 16, 20, "#ff0000"]])
+        self.assertCountEqual(got, [[0, 0, 16, 20, "#ff0000"], [0, 20, 16, 40, "#00ff00"]])
         cell = [r for r in runs(html) if r["text"] == "c"][0]
         self.assertEqual(cell["background"], "#00ff00")
 

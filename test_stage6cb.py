@@ -108,7 +108,7 @@ class StackedSpanTests(unittest.TestCase):
         self.assertEqual(fills(self.table(both, "")), [])
 
     def test_cell_own_background_and_hidden_cell_win(self):
-        self.assertEqual(fills(self.table(self.TWO, ' style="background-color:#f00"')), [])
+        self.assertEqual(fills(self.table(self.TWO, ' style="background-color:#f00"')), [[0, 0, 320, 20, "#ff0000"]])
         self.assertEqual(fills(self.table(self.TWO, ' style="visibility:hidden"')), [])
 
     def test_empty_cells_hide_draws_nothing(self):

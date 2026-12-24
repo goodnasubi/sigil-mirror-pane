@@ -4354,3 +4354,14 @@ grid の `justify-content` / `align-content`（段6dl）、flex の `justify-con
 ### 未対応
 
 - セルの背景色（`td` の `background-color`）の描画、`vertical-align: middle` / `bottom` のセルの枠が文字と一緒に動く扱い（段6br 以来の現行）、行の高さに比例した配分や `rowspan` を跨ぐ行の按分（行高配分を変えるため対象外）。
+
+## 段6et　表のセル（td・th）の背景色
+
+- 段6es まで、セルの色は文字の背後にしか出ず、列の色もそのセルでは省かれていた。セルの `background-color` を、padding と枠の下を含むセル全体に描く。枠・文字はその上に載る。色名、`#rgb`、`#rrggbb`、`transparent` と既存の `opacity` を使える（`test_stage6et.py`）。
+- 下から表、列グループ、列、行グループ、行、セルの順。透明なセルでは下の色が見える。Tk の紙面は不透明なので、半透明のセルは下地と合成した色を描く。表自身の背景を描く枠がない場合も、透明なセルの範囲には表の色を反映する。
+- `table` と `inline-table`、自動・固定配置とも、通常は `colspan`・`rowspan` で跨ぐ内側の間隔を含め、外の `border-spacing` や caption には広げない。幅不足の縦並びでは、従来どおり各セルを独立した一行として扱い、跨ぐ列の下地は段6cb の選び方に従う。
+- `separate`・`collapse` とも段6er の高さ配分後の行全体を塗る。`vertical-align: middle` / `bottom` で文字と枠が動いても背景は行の上端から描く。文字・枠・区切り、表の外寸、後続要素の位置、段6es の枠の伸長条件は変えない。
+
+### 未対応
+
+- 背景画像、`rgba()` などの色構文の追加、半透明の複数の祖先を含む厳密なグループ合成。枠の縦位置、`collapse` の枠の伸長と競合の再計算、行高に比例した配分、`rowspan` を跨ぐ行への按分は引き続き対象外。
