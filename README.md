@@ -4222,3 +4222,19 @@ grid の `justify-content` / `align-content`（段6dl）、flex の `justify-con
 ### 未対応
 
 - `float`・`position` で包みを持たない inline-table は未検証。縦並びの表の `height` は `display:table` と `inline-table` で扱いが異なる（本段の範囲外、通常グリッドのみ比較）。入れ子の表は、外側の配置による幅の差のため辺ごとの線の本数で比べた。rowspan の行罫線区間分割、列間の文字区切り描画、高さ側の内在寸法キーワード、複数列同時の `fit-content` の循環解決、colspan の上下限換算、固定配置の `width` キーワード、`fit-content(<割合>)`、caption・表の部品の内在幅も扱わない。
+
+## 段6em　float・position で包みを持たない inline-table の罫線競合（実測と固定）
+
+### 対応範囲
+
+- `float:left` / `right`、`position:absolute` / `fixed` を指定した `display:inline-table` は、CSS と同じくブロック化され、行内の箱（包み）を持たない（段6bo。`is_inline_block` かつ浮動・絶対・固定配置でない場合だけ包む）。この表は `display:table` と同じ経路（表自身の枠、`wrapper_frame` なし）で配置・描画される。
+- 実測（同じ指定の `display:table` と、`float:left` / `right`・`position:absolute` / `fixed` の `inline-table`、対照として包みを持つ `position:relative`。通常グリッドは幅 300px を揃えた 2 列、幅不足の縦並びは 12 列。表自身は赤、列は青）で、表自身が強い辺・`hidden` の辺での列の罫線の抑止、列・列グループ・セルが勝つ辺での表自身の罫線の区間省略、同順位で色だけが違う場合、隣接する勝敗の区間、`separate` で列の罫線を描かない扱いのいずれも、表の原点を基準とした相対座標で `display:table` と一致していた。差異はなく、`kagami.py` の変更は不要と判断した。
+- 試験は `test_stage6em.py`。上の一致を、4 辺 × 5 つの指定 × 通常グリッド・縦並び、太さ・線種・色・自動／固定・列と列グループ、`margin`・`padding`・caption・セルの罫線、入れ子、`none`・`hidden`・`separate` で固定する（抑止される辺で列の罫線 0 本、列が勝つ区間で表自身の罫線 0 本、相対座標が一致）。
+
+### 現行維持
+
+- 包みを持つ `inline-table`（段6ek・6el）、`display:table` の通常グリッド（段6eg・6eh）と縦並び（段6ej）、セル・行・行グループ・caption・表自身の罫線と余白、段6ef の margin 無視、段6ei の collapse で表自身の `padding` を適用しない扱い。`MAX_*`・信頼境界は変更しない。
+
+### 未対応
+
+- 入れ子の表は、外側の配置による幅の差のため辺ごとの線の本数で比べた。縦並びの表の `height` の扱い差、rowspan の行罫線区間分割、列間の文字区切り描画、高さ側の内在寸法キーワード、複数列同時の `fit-content`、colspan、fixed の `width` キーワード、`fit-content(<割合>)`、caption・表の部品の内在幅は引き続き対象外。`position:sticky` や `float` と `display:flex` の子など、他の配置との組み合わせは未検証。
