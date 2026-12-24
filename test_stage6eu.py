@@ -63,13 +63,13 @@ class CellBoxTests(unittest.TestCase):
                 self.assertEqual(fills(runs), [(0, 0, 32, 60)])
                 self.assertEqual(after(runs), 60)
 
-    def test_top_and_baseline_keep_the_current_frame(self):
-        # 現行維持: top / baseline の枠は内容の高さ（22）のまま。背景は行全体（段6et）。
+    def test_top_and_baseline_cover_the_row(self):
+        # 段6ev: top / baseline の枠も背景と同じ行全体。
         for align, rows_h in (("top", 60), ("baseline", 61)):
             with self.subTest(align=align):
                 runs = both(self, row(align), SEP)
                 text, frames = cell(runs, "A")
-                self.assertEqual((text, frames), ((1, 1), [(0, 0, 32, 22)]))
+                self.assertEqual((text, frames), ((1, 1), [(0, 0, 32, rows_h)]))
                 self.assertEqual(fills(runs), [(0, 0, 32, rows_h)])
                 self.assertEqual(after(runs), rows_h)
 

@@ -4382,3 +4382,10 @@ grid の `justify-content` / `align-content`（段6dl）、flex の `justify-con
 ### 未対応
 
 - `top` / `baseline` の枠は、仕様上はセル箱全体だが、現行（内容の高さ）のまま。`collapse` で余りがあるときの枠の伸長と、そのときの `middle` / `bottom` の文字の揃え直し（枠の競合の再計算を伴う）、`collapse` の `rowspan` セルの枠の固定（競合の再計算を伴う）、`rowspan` の按分、背景画像、`rgba()` などの新しい色構文、半透明の複数の祖先を含む厳密なグループ合成。
+
+## 段6ev　vertical-align: top / baseline のセル枠
+
+- `display:table` と `inline-table` の通常配置で、`top` / `baseline` を指定したセル自身の枠を、背景と同じく行の上端から最終行の下端まで描く。`rowspan` は跨ぐ行全体を使う。幅不足の縦並びでは従来どおり各セルの区画を使う。
+- `baseline` で文字が下がっても枠の上端は動かない。文字位置、行高、表の外寸、後続要素、段6er〜6eu の余り配分・区切り・背景の重なり順・`middle` / `bottom` の揃えは維持する。
+- `separate` は余りの配分後の行まで枠を伸ばす。`collapse` で余りがない場合はセル箱の矩形を既存の枠競合処理に渡し、`hidden` で隠れる区間を除く。余りがある場合の枠伸長と揃え直し、枠競合規則の変更、`rowspan` の按分、背景画像、`rgba()` 等の新構文、半透明祖先のグループ合成は対象外。
+- 回帰試験は `test_stage6ev.py`。段6eu の `top` / `baseline` の枠の期待値も行高に合わせた。
