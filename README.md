@@ -4179,3 +4179,24 @@ grid の `justify-content` / `align-content`（段6dl）、flex の `justify-con
 ### 未対応
 
 - `display:inline-table` は表自身の罫線を包みの箱が持つため、通常グリッドでも表自身の罫線の優先を判定できない（段6eh からの近似。縦並びでも同じ結果で、通常グリッドとの一致のみ試験で固定）。rowspan の行罫線区間分割、列間の文字区切り描画、高さ側の内在寸法キーワード、複数列同時の `fit-content` の循環解決、colspan の上下限換算、固定配置の `width` キーワード、`fit-content(<割合>)`、caption・表の部品の内在幅も扱わない。
+
+## 段6ek　inline-table の表自身と列・列グループの罫線の競合
+
+### 対応範囲
+
+- `display:inline-table`（`<table style="display:inline-table">`）で、`border-collapse:collapse` の表自身の罫線と列・列グループの罫線が重なる外周の辺の勝敗を、`display:table` と同じ判定にした。表自身のほうが強い（太い、同じ太さで線種が実線・破線・点線の順で上）辺と、表自身の `hidden` の辺には列・列グループの罫線を描かない。同順位なら列が勝ち、表自身の `none` は線を作らない。通常グリッド（段6eh）と幅不足の縦並び表示（段6ej）の両方に効く。
+- 原因: inline-table は表自身の罫線を行内の箱（包み）の枠が持ち、中身の配置では包みの枠が中和された枠に置き換わるため、表を配置する側から表自身の罫線が見えなかった。置き換える前の枠を表に残し（`wrapper_frame`）、表自身の罫線を調べるところ（通常グリッドの外縁判定・縦並びの判定）で使う。
+- 着手前の実測（`display:table` と `inline-table`、同じ指定の2列の通常グリッドと12列の縦並び、最初・最後の1列に罫線）: `display:table` は表 6px 実線に列 2px 実線（左・上・右）、表 2px 実線に列 2px 破線、表の `hidden` の辺に列の罫線のいずれも列の罫線が描かれないのに、`inline-table` は通常グリッドも縦並びも列の罫線が残っていた。列のほうが強い・同順位・表自身が `none` は元から一致。ViewerError は出ない。`separate` は列の罫線を描かず変更なし。
+- 試験は `test_stage6ek.py`（7件）。4辺 × 勝敗9通り、自動・固定、列と列グループ、表自身の `margin`・`padding`、caption、セルの罫線、入れ子（inline-table の中の表・表の中の inline-table）を、`display:table` と `inline-table` の一致で固定した。段6ej の試験にあった「inline-table は表自身の優先を判定できない」例外は解消した。
+
+### 現行維持
+
+- `display:table` の判定（段6eg・6eh・6ej）、列のほうが強いときに表自身の罫線を省く扱い（段6ci）、縦並びの hidden（段6ch）、セル・行・行グループ・caption・表自身の罫線と余白、段6efの margin 無視、段6eiの collapse で表自身の `padding` を適用しない扱い、`separate` で列の罫線を描かない扱い。`MAX_*`・信頼境界は変更しない。
+
+### 仕様の差分
+
+- inline-table で表自身のほうが強い辺・表自身の `hidden` の辺に、列・列グループの罫線が重ねて描かれていた近似の解消。既存試験の期待値の差し替えはない（段6ej の試験の例外分岐の削除のみ）。
+
+### 未対応
+
+- inline-table で列のほうが強い（または同順位）辺では、`display:table` は表自身の罫線のその区間を省くが、inline-table は包みの箱が表自身の罫線を一続きで描くため、列の罫線と表自身の罫線が重ねて描かれる（列の罫線は描かれる。表自身の罫線を区間で省く経路が包みの箱にない）。rowspan の行罫線区間分割、列間の文字区切り描画、高さ側の内在寸法キーワード、複数列同時の `fit-content` の循環解決、colspan の上下限換算、固定配置の `width` キーワード、`fit-content(<割合>)`、caption・表の部品の内在幅も扱わない。

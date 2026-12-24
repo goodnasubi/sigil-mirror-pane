@@ -244,6 +244,9 @@ class Table:
         self.row_winners = {}
         self.own_widths = (None, None, None)
         self.own_heights = (None, None, None)
+        # 段6ek: display: inline-table の表自身の枠。表自身の罫線は行内の箱（包み）が持ち、中身の配置では中和された枠に置き換わるため、
+        # 置き換える前の枠を残す（表自身の罫線と列・列グループの罫線の競合解決に使う）。
+        self.wrapper_frame = None
 
 
 class CssTable:
@@ -460,6 +463,14 @@ def own_width(style):
 def own_frame(style):
     # 段6bx: その要素自身の枠（作成時に追加された枠）。なければ None。
     return style.boxes[-1] if len(style.boxes) > style.container else None
+
+
+def table_frame(table):
+    # 段6ek: 表自身の罫線を持つ枠。通常は表自身の枠、inline-table では行内の箱が持つ枠（置き換え前のもの）。
+    frame = own_frame(table.style)
+    if table.wrapper_frame is not None and (frame is None or frame.edges is EMPTY_EDGES):
+        return table.wrapper_frame
+    return frame
 
 
 def set_own_size(table, style):
@@ -7416,6 +7427,11 @@ class Document(PageParser):
             block = block._replace(style=style_of(block.style))
         elif isinstance(block, (Table, Disclosure)):
             block = copy.copy(block)
+            if (isinstance(block, Table) and not framed and block.wrapper_frame is None
+                    and drop > 0 and len(block.style.boxes) == drop and isinstance(block.style.boxes[drop - 1].flex, BlockBox)
+                    and block.style.boxes[drop - 1].flex.kind == "inline-table"):
+                # 段6ek: inline-table の表は、自身の枠を行内の箱として持つ。置き換える前の枠（drop の直前）を表に残す。
+                block.wrapper_frame = block.style.boxes[drop - 1]
             block.style = style_of(block.style)
         else:
             parts = [part[:3] + (style_of(part[3]),) + part[4:] if isinstance(part[3], Style) else part
@@ -10047,7 +10063,7 @@ class Document(PageParser):
             # 段6ci: hidden でない強い列の罫線も、表自身の罫線より勝つ（太い、同じ太さで線種が上、同順位で色だけが違う）とき、
             # 列の罫線が実際に描かれる区間（セル自身にその辺の罫線がなく、hidden でないセル）だけ表自身の罫線を描かない。
             # 上は表の最初のセルの列の最初のセル、下は表の最後のセルの列の最後のセルのときだけ表の端に当たる。
-            frame = own_frame(table.style) if not table.implicit else None
+            frame = table_frame(table) if not table.implicit else None
             if frame is not None and table.collapse:
                 zoom = self.zoom // 100
                 order = {"solid": 3, "dashed": 2, "dotted": 1}
@@ -10192,7 +10208,7 @@ class Document(PageParser):
         # 段6eh: 表自身の罫線（外縁の辺の (太さ, 線種の順位)、hidden の辺、線種の順位表）。列の罫線との競合解決に使う。
         outer_edges = None
         if table.collapse and not table.implicit:
-            frame = own_frame(table.style)
+            frame = table_frame(table)
             if frame is not None and frame.edges is not EMPTY_EDGES:
                 order = {"solid": 3, "dashed": 2, "dotted": 1}
                 widths = {side: (e.width, order.get(e.style, 0)) for side, e in enumerate(frame.edges)
