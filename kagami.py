@@ -9871,7 +9871,7 @@ class Document(PageParser):
         else:
             y, info = self.place_table_rows(table, x, width, y, out, bold, True)
         if info is not None and info[0]:
-            row_tops, row_ys, row_bottoms, spanned, paints, boxes, seps, backgrounds = info
+            row_tops, row_ys, row_bottoms, spanned, paints, boxes, seps, backgrounds, finish_grid = info
             scale = self.zoom // 100
             height, low, high = table.own_heights
             # 段6bx: height がなければ min-height を目標にし、max-height で抑え、min-height を優先する。
@@ -9885,6 +9885,8 @@ class Document(PageParser):
                 if low is not None:
                     target = max(target, low)
                 extra = round(target * scale) - (y - start)
+            if finish_grid is not None:
+                finish_grid(extra)
             share = extra // len(row_tops) if extra > 0 else 0
             if extra > 0:
                 # 段6bw: 余りを行の高さへ等しく配る（端数は最後の行。下のキャプションは全体分ずらす）。
@@ -10216,7 +10218,7 @@ class Document(PageParser):
                             stacked_omit.append((side, -(1 << 30), 1 << 30))
             paints = [tuple(entry) for entry in paints]
             real.omit = stacked_omit
-            return y, ((tops, ys, bottoms, [], paints, boxes, [], backgrounds) if tops else None)
+            return y, ((tops, ys, bottoms, [], paints, boxes, [], backgrounds, None) if tops else None)
         if table.collapsed:
             rows, count, table = grid
         else:
@@ -10551,16 +10553,29 @@ class Document(PageParser):
                     own_seps.append(out[-1])
             y = bottom + row_gap
         y = y - row_gap if rows else y
+
+        def finish_grid(extra):
+            # 段6ev: 下側の caption まで含めて余りが確定してから、競合解決の前にセル自身の枠だけを広げる。
+            # baseline で内容が下がっても、枠の上端は行の上端。separate の余りは後で段6es が配る。
+            if not (table.collapse and extra > 0):
+                for index, cell, _, _, ref in placed:
+                    if ref is None or cell.valign not in ("top", "baseline"):
+                        continue
+                    end = min(len(rows) - 1, index + cell.rowspan - 1)
+                    run, at = ref
+                    left, _, right, _, lines = run["borders"][at]
+                    run["borders"][at] = (left, row_ys[index], right, row_bottoms[end], lines)
+            if table.collapse:
+                col_x = {c: (x + starts[c] * size, x + (starts[c] + natural[c]) * size) for c in range(len(natural))}
+                real.omit, real.derived, real.row_borders, real.row_winners = self.merge_borders(
+                    table, placed, rows, geo, row_ys, row_bottoms, col_x)
+
         if table.collapse:
-            col_x = {c: (x + starts[c] * size, x + (starts[c] + natural[c]) * size) for c in range(len(natural))}
-            real.omit, real.derived, real.row_borders, real.row_winners = self.merge_borders(
-                table, placed, rows, geo, row_ys, row_bottoms, col_x)
-        if table.collapse:
-            # 段6es: border-collapse: collapse の表では、セルの枠は伸ばさない（現行の内容の高さのまま）。罫線の競合解決
+            # 段6es: collapse の表では余りによる枠の伸長を行わない。罫線の競合解決
             # （どちらの辺が勝つか、hidden、枠が分かれた断片）は元の高さで行うため、伸ばすと隣のセルの辺と重なる区間や、
             # hidden が隠すはずの区間まで描いてしまう。伸ばした後の高さでの競合解決のやり直しは、別の段で扱う。
             boxes = []
-        return y, (row_tops, row_ys, row_bottoms, spanned, paints, boxes, seps, backgrounds)
+        return y, (row_tops, row_ys, row_bottoms, spanned, paints, boxes, seps, backgrounds, finish_grid)
 
     @staticmethod
     def cell_border(out, start, left, right, cell):
