@@ -122,6 +122,13 @@ class ColumnWinsTests(unittest.TestCase):
 
 
 class KeptTests(unittest.TestCase):
+    def test_a_table_inside_an_inline_table_element_does_not_omit_the_wrapper_line(self):
+        # Codex 指摘: display:inline-table の div の中の別の表の省く区間を、外側の包みの罫線に使わない。
+        html = ('<div style="display:inline-table;border:2px solid #ff0000">'
+                '<table style="border-collapse:collapse;border:3px solid #00ff00"><tr>'
+                '<td style="border:5px solid #0000ff">x</td></tr></table></div>')
+        self.assertEqual({s for s, *_ in reds(html)}, {0, 1, 2, 3})
+
     def test_a_weaker_column_keeps_the_table_line(self):
         got = same(self, "border:6px solid #f00", ["border-left:2px solid #00f"])
         self.assertEqual({s for s, *_ in got[2]}, {0, 1, 2, 3})
