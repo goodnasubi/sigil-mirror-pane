@@ -293,14 +293,14 @@ class HwbColorSyntaxTests(unittest.TestCase):
         )
 
     def test_existing_color_syntaxes_unchanged(self):
-        # 現行維持: 色名・16進・rgb()・hsl()・transparent と、未対応の他の色関数（lch() 等）は従来のまま。
-        # （lab() は段6fcで対応済みのため、未対応代表例を lch() へ差し替え）
+        # 現行維持: 色名・16進・rgb()・hsl()・transparent と、未対応の他の色関数（oklab() 等）は従来のまま。
+        # （lab() は段6fc、lch() は段6fdで対応済みのため、未対応代表例を oklab() へ差し替え）
         self.assertEqual(
             colors_of(["red", "#0f0", "#0000ff", "rgb(0 128 0 / 0.5)", "hsl(120 100% 25% / 0.5)"]),
             ["#ff0000", "#00ff00", "#0000ff", "#80c080", "#80c080"],
         )
         runs = layout(
-            '<p style="color:#112233;color:lch(50% 40 59.5)">a</p>'
+            '<p style="color:#112233;color:oklab(50% 0.1 -0.1)">a</p>'
             '<p style="color:#112233;color:hwb(0 0% 0% / 0.5) !important">b</p>'.encode(),
             320, 100,
         )
