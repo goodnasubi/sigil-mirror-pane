@@ -890,6 +890,54 @@ def hwb_to_rgb(hue, white, black):
     return tuple(max(0, min(255, round(max(0.0, min(1.0, v)) * 255))) for v in rgb)
 
 
+LAB_D50 = (0.3457 / 0.3585, 1.0, (1.0 - 0.3457 - 0.3585) / 0.3585)
+LAB_KAPPA = 24389 / 27
+LAB_EPSILON = 216 / 24389
+LAB_CBRT_EPSILON = 6 / 29
+
+
+def lab_to_rgb(lightness, a_axis, b_axis):
+    # CSS Color Module Level 4 §9.3・§19 (conversions.js) の CIE Lab (D50) -> XYZ (D50) ->
+    # XYZ (D65, Bradford 色順応) -> 線形 sRGB -> ガンマ補正。sRGB ガマット外は最終 RGB 成分を 0〜1 に切り詰める。
+    l_clamped = max(0.0, min(100.0, lightness))
+    lightness116 = l_clamped / 116.0
+    a500 = a_axis / 500.0
+    b200 = b_axis / 200.0
+    f1 = lightness116 + 16.0 / 116.0
+    f0 = f1 + a500
+    f2 = f1 - b200
+
+    # 極端な有限値で 3 乗がオーバーフローしないよう、sRGB 境界から十分遠い上限で頭打ちする。
+    x_r = min(f0, 1e90) ** 3 if f0 > LAB_CBRT_EPSILON else (lightness116 + a500) * (116.0 / LAB_KAPPA)
+    y_r = ((l_clamped + 16.0) / 116.0) ** 3 if l_clamped > LAB_KAPPA * LAB_EPSILON else l_clamped / LAB_KAPPA
+    z_r = min(f2, 1e90) ** 3 if f2 > LAB_CBRT_EPSILON else (lightness116 - b200) * (116.0 / LAB_KAPPA)
+
+    x50, y50, z50 = x_r * LAB_D50[0], y_r * LAB_D50[1], z_r * LAB_D50[2]
+
+    # Bradford 色順応 (D50 -> D65)
+    x65 = 0.955473421488075 * x50 - 0.02309845494876471 * y50 + 0.06325924320057072 * z50
+    y65 = -0.0283697093338637 * x50 + 1.0099953980813041 * y50 + 0.021041441191917323 * z50
+    z65 = 0.012314014864481998 * x50 - 0.020507649298898964 * y50 + 1.330365926242124 * z50
+
+    # XYZ (D65) -> 線形 sRGB（CSS Color 4 §19 の有理数行列）
+    lr = (12831 / 3959) * x65 + (-329 / 214) * y65 + (-1974 / 3959) * z65
+    lg = (-851781 / 878810) * x65 + (1648619 / 878810) * y65 + (36519 / 878810) * z65
+    lb = (705 / 12673) * x65 + (-2585 / 12673) * y65 + (705 / 667) * z65
+
+    out = []
+    for val in (lr, lg, lb):
+        if val <= 0.0:
+            srgb = 0.0
+        elif val >= 1.0:
+            srgb = 1.0
+        elif val > 0.0031308:
+            srgb = 1.055 * (val ** (1.0 / 2.4)) - 0.055
+        else:
+            srgb = 12.92 * val
+        out.append(max(0, min(255, round(max(0.0, min(1.0, srgb)) * 255))))
+    return tuple(out)
+
+
 def css_color(value):
     if value in NAMED_COLORS:
         return NAMED_COLORS[value]
@@ -1043,6 +1091,59 @@ def css_color(value):
                 return None
             alpha = parsed[0]
         r, g, b = hwb_to_rgb(hue, wb_values[0], wb_values[1])
+        hex_color = f"#{r:02x}{g:02x}{b:02x}"
+        return hex_color if alpha == 1.0 else (hex_color, alpha)
+    if lower.endswith(")") and lower.startswith("lab("):
+        # 段6fc: lab()。空白区切り（と / のアルファ）だけを受け付ける。カンマ区切り・相対色構文・none は無効。
+        body = value[value.index("(") + 1:-1].strip()
+        if not body or "," in body:
+            return None
+        if "/" in body:
+            sides = body.split("/")
+            if len(sides) != 2:
+                return None
+            lab_tokens = sides[0].split()
+            alpha_tokens = sides[1].split()
+            if len(lab_tokens) != 3 or len(alpha_tokens) != 1:
+                return None
+            alpha_token = alpha_tokens[0]
+        else:
+            lab_tokens = body.split()
+            if len(lab_tokens) != 3:
+                return None
+            alpha_token = None
+        l_match = RGB_COMPONENT.fullmatch(lab_tokens[0])
+        if not l_match:
+            return None
+        l_raw = float(l_match[1])
+        if not math.isfinite(l_raw):
+            return None
+        # 明度 L は 0〜100（100% = 100）。0 未満は 0、100 超は 100 に切り詰める。
+        l_val = max(0.0, min(100.0, l_raw))
+        ab_values = []
+        for token in lab_tokens[1:]:
+            match = RGB_COMPONENT.fullmatch(token)
+            if not match:
+                return None
+            raw = float(match[1])
+            if not math.isfinite(raw):
+                return None
+            # a・b 軸は数値そのまま、割合は ±100% = ±125。
+            ab_val = raw * 1.25 if match[2] else raw
+            if not math.isfinite(ab_val):
+                return None
+            ab_values.append(ab_val)
+        alpha = 1.0
+        if alpha_token is not None:
+            a_match = RGB_COMPONENT.fullmatch(alpha_token)
+            if not a_match:
+                return None
+            a_raw = float(a_match[1])
+            if not math.isfinite(a_raw):
+                return None
+            a_val = a_raw / 100.0 if a_match[2] else a_raw
+            alpha = max(0.0, min(1.0, a_val))
+        r, g, b = lab_to_rgb(l_val, ab_values[0], ab_values[1])
         hex_color = f"#{r:02x}{g:02x}{b:02x}"
         return hex_color if alpha == 1.0 else (hex_color, alpha)
 
