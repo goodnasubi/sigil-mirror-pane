@@ -1490,6 +1490,8 @@ def css_color(value):
                 return None
             alpha_token = None
         space = color_tokens[0].lower()
+        if space == "xyz-d65":
+            space = "xyz"
         if space not in ("srgb", "srgb-linear", "display-p3", "a98-rgb", "prophoto-rgb", "rec2020", "xyz", "xyz-d50"):
             return None
         raw_channels = []
@@ -1500,7 +1502,7 @@ def css_color(value):
             raw = float(match[1])
             if not math.isfinite(raw):
                 return None
-            # 成分は 0〜1（100% = 1.0）。
+            # 100% = 1.0。変換前の成分は切り詰めない。
             channel = raw / 100.0 if match[2] else raw
             if not math.isfinite(channel):
                 return None

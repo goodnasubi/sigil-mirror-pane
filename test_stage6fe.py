@@ -323,7 +323,7 @@ class OklabColorSyntaxTests(unittest.TestCase):
             ["#ff0000", "#00ff00", "#0000ff", "#80c080", "#80c080", "#80c080", "#856caa", "#697e49"],
         )
         runs = layout(
-            '<p style="color:#112233;color:color(xyz-d65 1 0 0)">b</p>'
+            '<p style="color:#112233;color:color(xyz-unknown 1 0 0)">b</p>'
             '<p style="color:#112233;color:oklab(50% 0.4 0.4 / 0.5) !important">c</p>'.encode(),
             320, 100,
         )

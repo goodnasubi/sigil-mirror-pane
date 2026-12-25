@@ -234,7 +234,7 @@ class ColorXyzD50SyntaxTests(unittest.TestCase):
             "color(xyzd50 1 0 0)",
             "color(xyz d50 1 0 0)",
             "color(xyz_d65 1 0 0)",
-            "color(xyz-d65 1 0 0)",
+            "color(xyz-unknown 1 0 0)",
             "color(--custom 1 0 0)",
             "color(from red xyz-d50 r g b)",
             "color(from #ff0000 xyz-d50 r g b / 0.5)",
@@ -352,7 +352,7 @@ class ColorXyzD50SyntaxTests(unittest.TestCase):
 
     def test_existing_color_syntaxes_unchanged(self):
         # 現行維持: 色名・16進・rgb()・hsl()・hwb()・lab()・lch()・oklab()・oklch()・color(srgb …)〜color(xyz …) は従来のまま。
-        # 未対応の他の色空間（xyz-d65 等）は従来どおり無効（宣言を無視）。
+        # 未対応の他の色空間（xyz-unknown 等）は従来どおり無効（宣言を無視）。
         self.assertEqual(
             colors_of([
                 "red",
@@ -380,7 +380,7 @@ class ColorXyzD50SyntaxTests(unittest.TestCase):
             ],
         )
         runs = layout(
-            '<p style="color:#112233;color:color(xyz-d65 1 0 0)">a</p>'
+            '<p style="color:#112233;color:color(xyz-unknown 1 0 0)">a</p>'
             '<p style="color:#112233;color:color(xyz-d50 0.4361 0.2225 0.0139 / 0.5) !important">b</p>'.encode(),
             320, 100,
         )
