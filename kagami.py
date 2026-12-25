@@ -1327,6 +1327,53 @@ def css_color(value):
         r, g, b = oklab_to_rgb(l_val, c_val * math.cos(radians), c_val * math.sin(radians))
         hex_color = f"#{r:02x}{g:02x}{b:02x}"
         return hex_color if alpha == 1.0 else (hex_color, alpha)
+    if lower.endswith(")") and lower.startswith("color("):
+        # 段6fg: color(srgb r g b) / color(srgb r g b / alpha)。定義済み色空間は srgb だけ。空白区切り（と / のアルファ）だけを受け付け、
+        # カンマ区切り・相対色構文・none・他の色空間名・カスタム色空間（--*）は無効。
+        body = value[value.index("(") + 1:-1].strip()
+        if not body or "," in body:
+            return None
+        if "/" in body:
+            sides = body.split("/")
+            if len(sides) != 2:
+                return None
+            color_tokens = sides[0].split()
+            alpha_tokens = sides[1].split()
+            if len(color_tokens) != 4 or len(alpha_tokens) != 1:
+                return None
+            alpha_token = alpha_tokens[0]
+        else:
+            color_tokens = body.split()
+            if len(color_tokens) != 4:
+                return None
+            alpha_token = None
+        if color_tokens[0].lower() != "srgb":
+            return None
+        channels = []
+        for token in color_tokens[1:]:
+            match = RGB_COMPONENT.fullmatch(token)
+            if not match:
+                return None
+            raw = float(match[1])
+            if not math.isfinite(raw):
+                return None
+            # 成分は 0〜1（100% = 1.0）。最終 RGB 成分は 0〜1 に切り詰めて 0〜255 に丸める（ガマット外の既存方針と同じ）。
+            channel = raw / 100.0 if match[2] else raw
+            if not math.isfinite(channel):
+                return None
+            channels.append(max(0, min(255, round(max(0.0, min(1.0, channel)) * 255))))
+        alpha = 1.0
+        if alpha_token is not None:
+            a_match = RGB_COMPONENT.fullmatch(alpha_token)
+            if not a_match:
+                return None
+            a_raw = float(a_match[1])
+            if not math.isfinite(a_raw):
+                return None
+            a_val = a_raw / 100.0 if a_match[2] else a_raw
+            alpha = max(0.0, min(1.0, a_val))
+        hex_color = f"#{channels[0]:02x}{channels[1]:02x}{channels[2]:02x}"
+        return hex_color if alpha == 1.0 else (hex_color, alpha)
 
 
 MATH_OPEN = re.compile(r"(?<![\w-])(?:calc|min|max|clamp)\(", re.I)
