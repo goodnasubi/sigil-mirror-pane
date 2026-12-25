@@ -4589,3 +4589,22 @@ grid の `justify-content` / `align-content`（段6dl）、flex の `justify-con
 ### 未対応
 
 - `rgb()` / `rgba()` / `hsl()` / `hsla()` / `hwb()` / `lab()` / `lch()` / `oklab()` / `oklch()` / `color()` の `none` 成分、相対色構文（`color(from ...)`・`oklch(from ...)` 等）、`color()` の `srgb` 以外の定義済み色空間（`srgb-linear`・`display-p3`・`a98-rgb`・`prophoto-rgb`・`rec2020`・`xyz` 系）とカスタム色空間（`--*`）、厳密なガマットマッピング、背景画像、半透明の複数の祖先を含む厳密なグループ合成、`rowspan` の高さの按分、縦並びでの `rowspan` の縦位置揃え、枠の競合規則自体の変更。
+
+## 段6fh　color(srgb-linear …) 色構文と既存合成経路への接続
+
+### 対応範囲
+
+- 色パーサ（`color`・`background-color`・枠色等）で CSS Color Module Level 4 の `color()` 関数のうち、定義済み色空間 `srgb-linear` を追加で受け付ける（段6fg の `srgb` も現行維持）。仕様に旧来のカンマ区切り形式は無く、相対色構文は対象外のため、空白区切り＋`/` のアルファ形式（`color(srgb-linear 1 0 0)`・`color(srgb-linear 100% 0% 0% / 0.5)`）だけを有効とする。関数名・色空間名の大文字小文字は区別しない。
+- 成分は線形 sRGB 成分の数値（`0`〜`1` が名目範囲）と割合（`100%`＝`1.0`）の両方を受け付け、sRGB 伝達関数（成分 `c` について `c <= 0.0031308` なら `12.92 * c`、そうでなければ `1.055 * c^(1/2.4) - 0.055`）で表示用 sRGB へ変換する。最終 RGB 成分は 0〜1 に切り詰めて 0〜255 に丸める（段6fc〜6fg のガマット外の扱いと同じ。厳密なガマットマッピングは対象外）。`color(srgb-linear 1 0 0)` は `#ff0000`、`color(srgb-linear 1 1 1)` は `#ffffff`、`color(srgb-linear 0 0 0)` は `#000000`、`color(srgb-linear 0.5 0.5 0.5)` は伝達関数変換後の `#bcbcbc` となり、`color(srgb 0.5 0.5 0.5)`（`#808080`）とは異なる。
+- アルファ（数値 0〜1 または割合 0%〜100%、範囲外は 0〜1 に切り詰め）は、段6ey〜6fg の既存合成経路（`opacity` 合成と同じ下地、表セルでは段6et の重なり順に沿った下地）で合成し、`opacity` と併用した場合は両方のアルファを掛け合わせる。アルファ 1 は同値の不透明色と一致し、背景色のアルファ 0 は `transparent` と同じく下地が見え、文字色・枠色のアルファ 0 は同値の `rgba(..., 0)` と同じ結果になる。
+- 不正な宣言（成分不足・過剰、カンマ区切り、相対色構文 `color(from ...)`、`none` 成分、`srgb` / `srgb-linear` 以外の色空間名（`display-p3`・`a98-rgb`・`prophoto-rgb`・`rec2020`・`xyz` 系等）・カスタム色空間（`--*`）、未知の単位、非有限の値、閉じ括弧なし等）は無効とし、その宣言だけを無視して後続の有効な規則を効かせ、`ViewerError` にしない。
+
+### 現行維持
+
+- 名前色・16進表記・`#rgba` / `#rrggbbaa`・`rgb()` / `rgba()`・`hsl()` / `hsla()`・`hwb()`・`lab()`・`lch()`・`oklab()`・`oklch()`・`color(srgb …)`・`transparent`・`currentcolor` の扱いと、段6et のセル背景の範囲・重なり順、段6eu〜6ew の枠・揃え。`color()` の `srgb` / `srgb-linear` 以外の色空間は従来どおり無効（宣言を無視）。`MAX_*`・信頼境界は変更せず、画像・動画・サブリソースの取得はしない。
+- 回帰試験は `test_stage6fh.py`。段6fg の `test_stage6fg.py` が未対応色空間の代表例の 1 つとして挙げていた `color(srgb-linear 1 0 0)` は、本段で有効になるため未対応のままの `color(display-p3-linear 1 0 0)` へ差し替えた。
+
+### 未対応
+
+- `rgb()` / `rgba()` / `hsl()` / `hsla()` / `hwb()` / `lab()` / `lch()` / `oklab()` / `oklch()` / `color()` の `none` 成分、相対色構文（`color(from ...)`・`oklch(from ...)` 等）、`color()` の `srgb` / `srgb-linear` 以外の定義済み色空間（`display-p3`・`a98-rgb`・`prophoto-rgb`・`rec2020`・`xyz` 系等）とカスタム色空間（`--*`）、厳密なガマットマッピング、背景画像、半透明の複数の祖先を含む厳密なグループ合成、`rowspan` の高さの按分、縦並びでの `rowspan` の縦位置揃え、枠の競合規則自体の変更。
+

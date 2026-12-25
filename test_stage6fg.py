@@ -184,7 +184,7 @@ class ColorSrgbSyntaxTests(unittest.TestCase):
             "color(srgb 1 0, 0)",
             "color(1 0 0)",
             "color(display-p3 1 0 0)",
-            "color(srgb-linear 1 0 0)",
+            "color(display-p3-linear 1 0 0)",
             "color(a98-rgb 1 0 0)",
             "color(prophoto-rgb 1 0 0)",
             "color(rec2020 1 0 0)",
