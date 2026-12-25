@@ -896,7 +896,7 @@ LAB_EPSILON = 216 / 24389
 LAB_CBRT_EPSILON = 6 / 29
 
 
-def _linear_srgb_to_rgb(lr, lg, lb):
+def _linear_srgb_to_rgb(lr, lg, lb, snap=False):
     # 線形 sRGB -> sRGB 伝達関数（CSS Color 4 §10.2 / §19）。
     # 拡張定義では負値も符号を保って負側へ写すが、最終 RGB 成分を 0〜1 に切り詰めて 0〜255 に丸める方針では
     # 0 以下は 0.0、1 以上は 1.0 と一致し、極端な有限値でのべき乗オーバーフローも防げる。
@@ -910,8 +910,57 @@ def _linear_srgb_to_rgb(lr, lg, lb):
             srgb = 1.055 * (val ** (1.0 / 2.4)) - 0.055
         else:
             srgb = 12.92 * val
-        out.append(max(0, min(255, round(max(0.0, min(1.0, srgb)) * 255))))
+        scaled = max(0.0, min(1.0, srgb)) * 255
+        if snap:
+            # 行列の丸め誤差（約 1e-13）で 127.5 のような丸め境界の無彩色が割れないよう、9 桁に揃えてから丸める。
+            scaled = round(scaled, 9)
+        out.append(max(0, min(255, round(scaled))))
     return tuple(out)
+
+
+_P3_TO_SRGB_ROWS = (
+    (1.2249401762805598, -0.22494017628055996, 0.0),
+    (-0.04205695470968816, 1.0420569547096881, 0.0),
+    (-0.019637554590334432, -0.07863604555063188, 1.0982736001409764),
+)
+
+
+def _display_p3_to_rgb(pr, pg, pb):
+    # CSS Color 4 §10.2・§10.3 の display-p3: sRGB と同じ伝達関数の逆変換で線形 Display P3 にし、
+    # 線形 Display P3 -> XYZ (D65) -> 線形 sRGB（§19 conversions.js の行列の積）を 1 つの行列にまとめた
+    # 係数で線形 sRGB へ変換して、既存のガンマ補正へ渡す。XYZ を経由すると、極端な値で大きな項どうしの
+    # 桁落ちが符号を壊すため、積を先に取った行列を使う。sRGB ガマット外は最終 RGB 成分を 0〜1 に切り詰める
+    # （厳密なガマットマッピングは対象外）。
+    comps = (pr, pg, pb)
+    linear = []
+    saturated = []
+    for row in _P3_TO_SRGB_ROWS:
+        # この出力成分に効く入力（行列の係数が 0 でないもの）の最大値。
+        used = [c for c, k in zip(comps, row) if k != 0.0]
+        peak = max(abs(c) for c in used)
+        if peak > 1e100:
+            # 極端な有限値では ^2.4 がオーバーフローする。成分ごとに頭打ちすると線形値の比率が変わり飽和結果が変わるため、
+            # この行に効く最大の成分で割って比率を保ったまま線形化する（0.055 の項は 1e100 に対して無視でき、
+            # 小さい成分は 0 に潰れる）。最大成分は線形で 1e240 以上なので、正の結果は 1 以上へ、0 以下は 0 へ飽和する。
+            lin = [math.copysign((abs(c) / peak) ** 2.4, c) if k != 0.0 else 0.0 for c, k in zip(comps, row)]
+            saturated.append(sum(k * v for k, v in zip(row, lin)) > 0.0)
+            linear.append(None)
+        else:
+            lin = []
+            for c, k in zip(comps, row):
+                if k == 0.0:
+                    lin.append(0.0)  # この出力成分に効かない入力は、大きくてもべき乗しない
+                    continue
+                mag = abs(c)
+                mag = mag / 12.92 if mag <= 0.04045 else ((mag + 0.055) / 1.055) ** 2.4
+                lin.append(math.copysign(mag, c))
+            saturated.append(None)
+            linear.append(sum(k * v for k, v in zip(row, lin)))
+    exact = _linear_srgb_to_rgb(*(v if v is not None else 0.0 for v in linear), snap=True)
+    return tuple(
+        (255 if sat else 0) if sat is not None else value
+        for sat, value in zip(saturated, exact)
+    )
 
 
 def _xyz65_to_rgb(x65, y65, z65):
@@ -1336,7 +1385,8 @@ def css_color(value):
     if lower.endswith(")") and lower.startswith("color("):
         # 段6fg: color(srgb r g b) / color(srgb r g b / alpha)。
         # 段6fh: color(srgb-linear r g b) / color(srgb-linear r g b / alpha) を追加。
-        # 定義済み色空間は srgb / srgb-linear だけ。空白区切り（と / のアルファ）だけを受け付け、
+        # 段6fi: color(display-p3 r g b) / color(display-p3 r g b / alpha) を追加。
+        # 定義済み色空間は srgb / srgb-linear / display-p3 だけ。空白区切り（と / のアルファ）だけを受け付け、
         # カンマ区切り・相対色構文・none・他の色空間名・カスタム色空間（--*）は無効。
         body = value[value.index("(") + 1:-1].strip()
         if not body or "," in body:
@@ -1356,7 +1406,7 @@ def css_color(value):
                 return None
             alpha_token = None
         space = color_tokens[0].lower()
-        if space not in ("srgb", "srgb-linear"):
+        if space not in ("srgb", "srgb-linear", "display-p3"):
             return None
         raw_channels = []
         for token in color_tokens[1:]:
@@ -1373,6 +1423,8 @@ def css_color(value):
             raw_channels.append(channel)
         if space == "srgb-linear":
             r, g, b = _linear_srgb_to_rgb(*raw_channels)
+        elif space == "display-p3":
+            r, g, b = _display_p3_to_rgb(*raw_channels)
         else:
             # 最終 RGB 成分は 0〜1 に切り詰めて 0〜255 に丸める（ガマット外の既存方針と同じ）。
             r, g, b = (max(0, min(255, round(max(0.0, min(1.0, c)) * 255))) for c in raw_channels)

@@ -300,7 +300,7 @@ class HwbColorSyntaxTests(unittest.TestCase):
             ["#ff0000", "#00ff00", "#0000ff", "#80c080", "#80c080"],
         )
         runs = layout(
-            '<p style="color:#112233;color:color(display-p3 1 0 0)">a</p>'
+            '<p style="color:#112233;color:color(a98-rgb 1 0 0)">a</p>'
             '<p style="color:#112233;color:hwb(0 0% 0% / 0.5) !important">b</p>'.encode(),
             320, 100,
         )
