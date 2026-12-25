@@ -4439,3 +4439,19 @@ grid の `justify-content` / `align-content`（段6dl）、flex の `justify-con
 
 - `rgb()` / `rgba()` の `none` 成分、`#rgba` / `#rrggbbaa` の16進アルファ表記、`hsl()` / `hwb()` / `lab()` 等の他の色関数、背景画像、半透明の複数の祖先を含む厳密なグループ合成、`rowspan` の高さの按分、縦並びでの `rowspan` の縦位置揃え、枠の競合規則自体の変更。
 
+## 段6ez　#rgba / #rrggbbaa 16進アルファ表記と既存合成経路への接続
+
+### 対応範囲
+
+- 色パーサ（`color`・`background-color`・枠色等）で CSS Color Module Level 4 の4桁16進アルファ表記 `#rgba` と8桁16進アルファ表記 `#rrggbbaa` を受け付ける。大文字・小文字の16進数字をどちらも受け付け、`#rgba` は各桁を複製して `#rrggbbaa` と同値として扱う（例: `#f008` は `#ff000088` と一致）。
+- アルファ（0〜255の不透明度）は段6ey の既存合成経路（`opacity` 合成と同じ下地、表セルでは段6et の重なり順に沿った下地）で合成し、`opacity` と併用した場合は両方のアルファを掛け合わせて適用する。アルファ `ff`（4桁では `f`）は同値の `#rrggbb` と一致し、背景色のアルファ `00`（4桁では `0`）は `transparent` と同じく下地が見え、文字色・枠色のアルファ `00` は同値の `rgba(..., 0)` と同じ合成結果になる。
+- 桁数不正（1/2/5/7/9桁等）や非16進文字を含む宣言は無効とし、その宣言だけを無視して後続の有効な規則を効かせ、`ViewerError` にしない。回帰試験は `test_stage6ez.py`。
+
+### 現行維持
+
+- 名前色・3桁/6桁の16進表記（`#rgb` / `#rrggbb`）・段6ey の `rgb()` / `rgba()`・`background-color: transparent`・`border-color: transparent`・`currentcolor`、`color: transparent` の扱い、段6et のセル背景の範囲・重なり順、段6eu〜6ex の枠と縦位置揃え、`MAX_*` と信頼境界、サブリソース不取得の方針は変更しない。
+
+### 未対応
+
+- `rgb()` / `rgba()` の `none` 成分、`hsl()` / `hwb()` / `lab()` 等の他の色関数、背景画像、半透明の複数の祖先を含む厳密なグループ合成、`rowspan` の高さの按分、縦並びでの `rowspan` の縦位置揃え、枠の競合規則自体の変更。
+

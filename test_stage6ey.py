@@ -125,7 +125,6 @@ class RgbColorSyntaxTests(unittest.TestCase):
             "rgb(255px, 0, 0)",
             "rgb (255, 0, 0)",
             "hsl(0, 100%, 50%)",
-            "#ff000080",
         ]
         html = "".join(
             f'<p style="color:#112233;color:{bad};background-color:#445566;background-color:{bad};'
