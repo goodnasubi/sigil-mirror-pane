@@ -842,8 +842,18 @@ def css_color(value):
         return NAMED_COLORS[value]
     if re.fullmatch(r"#[0-9a-f]{3}", value):
         return "#" + "".join(c * 2 for c in value[1:])
+    if re.fullmatch(r"#[0-9a-fA-F]{4}", value):
+        r, g, b, a = value[1:].lower()
+        hex_color = f"#{r}{r}{g}{g}{b}{b}"
+        alpha_byte = int(a * 2, 16)
+        return hex_color if alpha_byte == 255 else (hex_color, alpha_byte / 255)
     if re.fullmatch(r"#[0-9a-f]{6}", value):
         return value
+    if re.fullmatch(r"#[0-9a-fA-F]{8}", value):
+        digits = value[1:].lower()
+        hex_color = "#" + digits[:6]
+        alpha_byte = int(digits[6:], 16)
+        return hex_color if alpha_byte == 255 else (hex_color, alpha_byte / 255)
     if value.endswith(")") and (value.startswith("rgb(") or value.startswith("rgba(")):
         body = value[value.index("(") + 1:-1].strip()
         if not body:
