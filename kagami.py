@@ -896,7 +896,7 @@ LAB_EPSILON = 216 / 24389
 LAB_CBRT_EPSILON = 6 / 29
 
 
-def _linear_srgb_to_rgb(lr, lg, lb):
+def _linear_srgb_to_rgb(lr, lg, lb, snap=False):
     # 線形 sRGB -> sRGB 伝達関数（CSS Color 4 §10.2 / §19）。
     # 拡張定義では負値も符号を保って負側へ写すが、最終 RGB 成分を 0〜1 に切り詰めて 0〜255 に丸める方針では
     # 0 以下は 0.0、1 以上は 1.0 と一致し、極端な有限値でのべき乗オーバーフローも防げる。
@@ -910,16 +910,38 @@ def _linear_srgb_to_rgb(lr, lg, lb):
             srgb = 1.055 * (val ** (1.0 / 2.4)) - 0.055
         else:
             srgb = 12.92 * val
-        out.append(max(0, min(255, round(max(0.0, min(1.0, srgb)) * 255))))
+        scaled = max(0.0, min(1.0, srgb)) * 255
+        if snap:
+            # 行列の丸め誤差（約 1e-13）で 127.5 のような丸め境界の無彩色が割れないよう、9 桁に揃えてから丸める。
+            scaled = round(scaled, 9)
+        out.append(max(0, min(255, round(scaled))))
     return tuple(out)
 
 
-def _xyz65_to_rgb(x65, y65, z65):
+def _display_p3_to_rgb(pr, pg, pb):
+    # CSS Color 4 §10.2・§10.3 の display-p3: sRGB と同じ伝達関数の逆変換で線形 Display P3 にし、
+    # §19 (conversions.js) の行列で XYZ (D65) へ、さらに既存の XYZ (D65) -> 線形 sRGB -> ガンマ補正へ渡す。
+    # sRGB ガマット外は最終 RGB 成分を 0〜1 に切り詰める（厳密なガマットマッピングは対象外）。
+    # 極端な有限値でべき乗がオーバーフローしないよう、成分を ±1e30 に頭打ちする（最終 RGB は 0/255 に飽和する）。
+    lin = []
+    for val in (pr, pg, pb):
+        val = max(-1e30, min(1e30, val))
+        mag = abs(val)
+        mag = mag / 12.92 if mag <= 0.04045 else ((mag + 0.055) / 1.055) ** 2.4
+        lin.append(math.copysign(mag, val))
+    lr, lg, lb = lin
+    x65 = 0.4865709486482162 * lr + 0.26566769316909306 * lg + 0.1982172852343625 * lb
+    y65 = 0.2289745640697488 * lr + 0.6917385218365064 * lg + 0.079286914093745 * lb
+    z65 = 0.04511338185890264 * lg + 1.043944368900976 * lb
+    return _xyz65_to_rgb(x65, y65, z65, snap=True)
+
+
+def _xyz65_to_rgb(x65, y65, z65, snap=False):
     # XYZ (D65) -> 線形 sRGB（CSS Color 4 §19 の有理数行列）-> ガンマ補正。sRGB ガマット外は最終 RGB 成分を 0〜1 に切り詰める。
     lr = (12831 / 3959) * x65 + (-329 / 214) * y65 + (-1974 / 3959) * z65
     lg = (-851781 / 878810) * x65 + (1648619 / 878810) * y65 + (36519 / 878810) * z65
     lb = (705 / 12673) * x65 + (-2585 / 12673) * y65 + (705 / 667) * z65
-    return _linear_srgb_to_rgb(lr, lg, lb)
+    return _linear_srgb_to_rgb(lr, lg, lb, snap)
 
 
 def lab_to_rgb(lightness, a_axis, b_axis):
@@ -1336,7 +1358,8 @@ def css_color(value):
     if lower.endswith(")") and lower.startswith("color("):
         # 段6fg: color(srgb r g b) / color(srgb r g b / alpha)。
         # 段6fh: color(srgb-linear r g b) / color(srgb-linear r g b / alpha) を追加。
-        # 定義済み色空間は srgb / srgb-linear だけ。空白区切り（と / のアルファ）だけを受け付け、
+        # 段6fi: color(display-p3 r g b) / color(display-p3 r g b / alpha) を追加。
+        # 定義済み色空間は srgb / srgb-linear / display-p3 だけ。空白区切り（と / のアルファ）だけを受け付け、
         # カンマ区切り・相対色構文・none・他の色空間名・カスタム色空間（--*）は無効。
         body = value[value.index("(") + 1:-1].strip()
         if not body or "," in body:
@@ -1356,7 +1379,7 @@ def css_color(value):
                 return None
             alpha_token = None
         space = color_tokens[0].lower()
-        if space not in ("srgb", "srgb-linear"):
+        if space not in ("srgb", "srgb-linear", "display-p3"):
             return None
         raw_channels = []
         for token in color_tokens[1:]:
@@ -1373,6 +1396,8 @@ def css_color(value):
             raw_channels.append(channel)
         if space == "srgb-linear":
             r, g, b = _linear_srgb_to_rgb(*raw_channels)
+        elif space == "display-p3":
+            r, g, b = _display_p3_to_rgb(*raw_channels)
         else:
             # 最終 RGB 成分は 0〜1 に切り詰めて 0〜255 に丸める（ガマット外の既存方針と同じ）。
             r, g, b = (max(0, min(255, round(max(0.0, min(1.0, c)) * 255))) for c in raw_channels)
