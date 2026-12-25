@@ -301,7 +301,7 @@ class LabColorSyntaxTests(unittest.TestCase):
             ["#ff0000", "#00ff00", "#0000ff", "#80c080", "#80c080", "#80c080"],
         )
         runs = layout(
-            '<p style="color:#112233;color:color(a98-rgb 1 0 0)">a</p>'
+            '<p style="color:#112233;color:color(prophoto-rgb 1 0 0)">a</p>'
             '<p style="color:#112233;color:lab(50% 125 125 / 0.5) !important">b</p>'.encode(),
             320, 100,
         )
