@@ -230,7 +230,7 @@ class ColorXyzSyntaxTests(unittest.TestCase):
             "color(xyz_2 1 0 0)",
             "color(xyz_d65 1 0 0)",
             "color(xyz_d50 1 0 0)",
-            "color(xyz-d65 1 0 0)",
+            "color(xyz-unknown 1 0 0)",
             "color(--custom 1 0 0)",
             "color(from red xyz r g b)",
             "color(from #ff0000 xyz r g b / 0.5)",
@@ -370,7 +370,7 @@ class ColorXyzSyntaxTests(unittest.TestCase):
             ["#ff0000", "#00ff00", "#0000ff", "#80c080", "#80c080", "#80c080", "#856caa", "#697e49", "#88497e", "#007565", "#80c080", "#ff0000", "#893b3e", "#923e3e", "#929292"],
         )
         runs = layout(
-            '<p style="color:#112233;color:color(xyz-d65 1 0 0)">a</p>'
+            '<p style="color:#112233;color:color(xyz-unknown 1 0 0)">a</p>'
             '<p style="color:#112233;color:color(xyz 0.4124 0.2126 0.0193 / 0.5) !important">b</p>'.encode(),
             320, 100,
         )
