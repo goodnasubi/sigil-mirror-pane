@@ -234,7 +234,7 @@ class ColorA98RgbSyntaxTests(unittest.TestCase):
             "color(rec2020-linear 1 0 0)",
             "color(prophoto_rgb 1 0 0)",
             "color(srgb-a98 1 0 0)",
-            "color(xyz 1 0 0)",
+            "color(xyz_d65 1 0 0)",
             "color(xyz-d50 1 0 0)",
             "color(xyz-d65 1 0 0)",
             "color(--custom 1 0 0)",
@@ -354,7 +354,7 @@ class ColorA98RgbSyntaxTests(unittest.TestCase):
 
     def test_existing_color_syntaxes_unchanged(self):
         # 現行維持: 色名・16進・rgb()・hsl()・hwb()・lab()・lch()・oklab()・oklch()・color(srgb …)・color(srgb-linear …) は従来のまま。
-        # color(srgb-linear …)・color(display-p3 …) も従来どおり。未対応の他の色空間（xyz 等）は従来どおり無効（宣言を無視）。
+        # color(srgb-linear …)・color(display-p3 …) も従来どおり。未対応の他の色空間（xyz-d50 等）は従来どおり無効（宣言を無視）。
         self.assertEqual(
             colors_of([
                 "red",
@@ -374,7 +374,7 @@ class ColorA98RgbSyntaxTests(unittest.TestCase):
             ["#ff0000", "#00ff00", "#0000ff", "#80c080", "#80c080", "#80c080", "#856caa", "#697e49", "#88497e", "#007565", "#80c080", "#ff0000", "#893b3e"],
         )
         runs = layout(
-            '<p style="color:#112233;color:color(xyz 1 0 0)">a</p>'
+            '<p style="color:#112233;color:color(xyz-d50 1 0 0)">a</p>'
             '<p style="color:#112233;color:color(a98-rgb 1 0 0 / 0.5) !important">b</p>'.encode(),
             320, 100,
         )

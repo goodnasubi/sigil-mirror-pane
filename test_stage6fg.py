@@ -187,7 +187,7 @@ class ColorSrgbSyntaxTests(unittest.TestCase):
             "color(display-p3-linear 1 0 0)",
             "color(a98rgb 1 0 0)",
             "color(rec2020-linear 1 0 0)",
-            "color(xyz 1 0 0)",
+            "color(xyz_d65 1 0 0)",
             "color(xyz-d50 1 0 0)",
             "color(xyz-d65 1 0 0)",
             "color(--custom 1 0 0)",
@@ -308,7 +308,7 @@ class ColorSrgbSyntaxTests(unittest.TestCase):
 
     def test_existing_color_syntaxes_unchanged(self):
         # 現行維持: 色名・16進・rgb()・hsl()・hwb()・lab()・lch()・oklab()・oklch()・transparent・currentcolor は従来のまま。
-        # 未対応の他の色空間（xyz 等）は従来どおり無効（宣言を無視）。
+        # 未対応の他の色空間（xyz-d50 等）は従来どおり無効（宣言を無視）。
         self.assertEqual(
             colors_of([
                 "red",
@@ -325,7 +325,7 @@ class ColorSrgbSyntaxTests(unittest.TestCase):
             ["#ff0000", "#00ff00", "#0000ff", "#80c080", "#80c080", "#80c080", "#856caa", "#697e49", "#88497e", "#007565"],
         )
         runs = layout(
-            '<p style="color:#112233;color:color(xyz 1 0 0)">a</p>'
+            '<p style="color:#112233;color:color(xyz-d50 1 0 0)">a</p>'
             '<p style="color:#112233;color:color(srgb 1 0 0 / 0.5) !important">b</p>'.encode(),
             320, 100,
         )
