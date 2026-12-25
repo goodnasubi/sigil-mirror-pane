@@ -356,7 +356,7 @@ class LchColorSyntaxTests(unittest.TestCase):
             ["#ff0000", "#00ff00", "#0000ff", "#80c080", "#80c080", "#80c080", "#856caa"],
         )
         runs = layout(
-            '<p style="color:#112233;color:color(rec2020 1 0 0)">c</p>'
+            '<p style="color:#112233;color:color(xyz 1 0 0)">c</p>'
             '<p style="color:#112233;color:lch(50% 130 40 / 0.5) !important">d</p>'.encode(),
             320, 100,
         )

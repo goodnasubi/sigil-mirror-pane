@@ -960,6 +960,27 @@ def _prophoto_to_linear(c):
     return math.copysign(abs(c) ** _PROPHOTO_GAMMA, c)
 
 
+# 段6fl: 線形 rec2020 -> 線形 sRGB。CSS Color 4 §19 の線形 rec2020 -> XYZ (D65) の有理数行列と、XYZ (D65) -> 線形 sRGB の
+# 有理数行列の積（有理数で厳密に計算して最近接の float にしたもの）。仕様の rec2020 -> XYZ 行列は BT.2020 の原色と
+# D65 白色点から導出した行列と有理数として完全に一致する。
+_REC2020_TO_SRGB_ROWS = (
+    (1.6604910021084345, -0.5876411387885495, -0.07284986331988488),
+    (-0.12455047452159074, 1.1328998971259603, -0.008349422604369477),
+    (-0.018150763354905303, -0.10057889800800739, 1.1187296613629127),
+)
+_REC2020_ALPHA = 1.09929682680944
+_REC2020_BETA = 0.018053968510807
+_REC2020_EXPONENT = 1 / 0.45
+
+
+def _rec2020_to_linear(c):
+    # BT.2020 伝達関数の逆変換（CSS Color 4 §10.5 lin_2020）。線形区間は |c| < 4.5β（順変換側の境界 β ではない）。
+    mag = abs(c)
+    if mag < _REC2020_BETA * 4.5:
+        return c / 4.5
+    return math.copysign(((mag + _REC2020_ALPHA - 1) / _REC2020_ALPHA) ** _REC2020_EXPONENT, c)
+
+
 def _predefined_rgb_to_rgb(comps, rows, to_linear, exponent):
     # 線形化した成分に線形 -> 線形 sRGB の行列 rows を掛けてから既存のガンマ補正へ渡す。XYZ を経由すると、極端な値で
     # 大きな項どうしの桁落ちが符号を壊すため、積を先に取った行列を使う。sRGB ガマット外は最終 RGB 成分を 0〜1 に
@@ -1425,7 +1446,8 @@ def css_color(value):
         # 段6fh: color(srgb-linear r g b) / color(srgb-linear r g b / alpha) を追加。
         # 段6fi: color(display-p3 r g b) / color(display-p3 r g b / alpha) を追加。
         # 段6fj: color(a98-rgb r g b) / color(a98-rgb r g b / alpha) を追加。
-        # 段6fk: prophoto-rgb を追加。空白区切り（と / のアルファ）だけを受け付け、
+        # 段6fk: prophoto-rgb を追加。
+        # 段6fl: rec2020 を追加。空白区切り（と / のアルファ）だけを受け付け、
         # カンマ区切り・相対色構文・none・他の色空間名・カスタム色空間（--*）は無効。
         body = value[value.index("(") + 1:-1].strip()
         if not body or "," in body:
@@ -1445,7 +1467,7 @@ def css_color(value):
                 return None
             alpha_token = None
         space = color_tokens[0].lower()
-        if space not in ("srgb", "srgb-linear", "display-p3", "a98-rgb", "prophoto-rgb"):
+        if space not in ("srgb", "srgb-linear", "display-p3", "a98-rgb", "prophoto-rgb", "rec2020"):
             return None
         raw_channels = []
         for token in color_tokens[1:]:
@@ -1469,6 +1491,10 @@ def css_color(value):
         elif space == "prophoto-rgb":
             r, g, b = _predefined_rgb_to_rgb(
                 raw_channels, _PROPHOTO_TO_SRGB_ROWS, _prophoto_to_linear, _PROPHOTO_GAMMA
+            )
+        elif space == "rec2020":
+            r, g, b = _predefined_rgb_to_rgb(
+                raw_channels, _REC2020_TO_SRGB_ROWS, _rec2020_to_linear, _REC2020_EXPONENT
             )
         else:
             # 最終 RGB 成分は 0〜1 に切り詰めて 0〜255 に丸める（ガマット外の既存方針と同じ）。
