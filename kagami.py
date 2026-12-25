@@ -874,6 +874,22 @@ def hsl_to_rgb(hue, sat, light):
     return channel(0), channel(8), channel(4)
 
 
+def hwb_to_rgb(hue, white, black):
+    # CSS Color Module Level 4 §8.1 の HWB -> sRGB 変換算法。白み・黒みは 0〜1 の割合で、負値や 1 超は変換前に切り詰めず
+    # 式どおりに計算し、最終の RGB 成分だけを 0〜1 に切り詰める。
+    if white + black >= 1.0:
+        gray = white / (white + black)
+        rgb = (gray, gray, gray)
+    else:
+        def channel(n):
+            k = (n + hue / 30.0) % 12.0
+            return 0.5 - 0.5 * max(-1.0, min(k - 3.0, 9.0 - k, 1.0))
+
+        scale = 1.0 - white - black
+        rgb = tuple(channel(n) * scale + white for n in (0, 8, 4))
+    return tuple(max(0, min(255, round(max(0.0, min(1.0, v)) * 255))) for v in rgb)
+
+
 def css_color(value):
     if value in NAMED_COLORS:
         return NAMED_COLORS[value]
@@ -986,6 +1002,47 @@ def css_color(value):
                 return None
             alpha = parsed[0]
         r, g, b = hsl_to_rgb(hue, sl_values[0], sl_values[1])
+        hex_color = f"#{r:02x}{g:02x}{b:02x}"
+        return hex_color if alpha == 1.0 else (hex_color, alpha)
+    if lower.endswith(")") and lower.startswith("hwb("):
+        # 段6fb: hwb()。仕様に旧来のカンマ区切り形式と hwba() は無いので、空白区切り（と / のアルファ）だけを受け付ける。
+        body = value[value.index("(") + 1:-1].strip()
+        if not body or "," in body:
+            return None
+        if "/" in body:
+            sides = body.split("/")
+            if len(sides) != 2:
+                return None
+            hwb_tokens = sides[0].split()
+            alpha_tokens = sides[1].split()
+            if len(hwb_tokens) != 3 or len(alpha_tokens) != 1:
+                return None
+            alpha_token = alpha_tokens[0]
+        else:
+            hwb_tokens = body.split()
+            if len(hwb_tokens) != 3:
+                return None
+            alpha_token = None
+        hue = parse_hue_component(hwb_tokens[0])
+        if hue is None:
+            return None
+        wb_values = []
+        for token in hwb_tokens[1:]:
+            match = RGB_COMPONENT.fullmatch(token)
+            if not match:
+                return None
+            raw = float(match[1])
+            if not math.isfinite(raw):
+                return None
+            # 百分率でも数値でも 100 が 100%（§8）。範囲外は切り詰めない。
+            wb_values.append(raw / 100.0)
+        alpha = 1.0
+        if alpha_token is not None:
+            parsed = parse_rgb_component(alpha_token, 1)
+            if parsed is None:
+                return None
+            alpha = parsed[0]
+        r, g, b = hwb_to_rgb(hue, wb_values[0], wb_values[1])
         hex_color = f"#{r:02x}{g:02x}{b:02x}"
         return hex_color if alpha == 1.0 else (hex_color, alpha)
 
