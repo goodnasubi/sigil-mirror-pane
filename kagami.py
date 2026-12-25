@@ -817,6 +817,7 @@ DEFAULT_STYLE = Style("#000000", None, None, True, True, False, 0, None, None, "
 SIDES = ("top", "right", "bottom", "left")
 BOX_PROPERTY = re.compile(r"(margin|padding|border)(?:-(top|right|bottom|left))?(?:-(width|style|color))?")
 RGB_COMPONENT = re.compile(r"([+-]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)(%?)")
+HUE_COMPONENT = re.compile(r"([+-]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)(deg|grad|rad|turn)?", re.I)
 
 
 def color_parts(color):
@@ -835,6 +836,42 @@ def parse_rgb_component(token, max_value):
     percent = bool(match[2])
     value = raw * max_value / 100 if percent else raw
     return max(0.0, min(float(max_value), value)), percent
+
+
+def parse_hue_component(token):
+    match = HUE_COMPONENT.fullmatch(token)
+    if not match:
+        return None
+    raw = float(match[1])
+    if not math.isfinite(raw):
+        return None
+    unit = (match[2] or "deg").lower()
+    if unit == "deg":
+        degrees = raw
+    elif unit == "grad":
+        degrees = raw * 0.9
+    elif unit == "rad":
+        degrees = math.degrees(raw)
+    else:
+        degrees = raw * 360.0
+    if not math.isfinite(degrees):
+        return None
+    hue = degrees % 360.0
+    return 0.0 if hue >= 360.0 else hue
+
+
+def hsl_to_rgb(hue, sat, light):
+    # CSS Color Module Level 4 §7.1 の HSL -> sRGB 変換算法。
+    s = sat / 100.0
+    l = light / 100.0
+    a = s * min(l, 1.0 - l)
+
+    def channel(n):
+        k = (n + hue / 30.0) % 12.0
+        val = l - a * max(-1.0, min(k - 3.0, 9.0 - k, 1.0))
+        return max(0, min(255, round(val * 255)))
+
+    return channel(0), channel(8), channel(4)
 
 
 def css_color(value):
@@ -900,6 +937,56 @@ def css_color(value):
                 return None
             alpha = parsed[0]
         hex_color = f"#{channels[0]:02x}{channels[1]:02x}{channels[2]:02x}"
+        return hex_color if alpha == 1.0 else (hex_color, alpha)
+    lower = value.lower()
+    if lower.endswith(")") and (lower.startswith("hsl(") or lower.startswith("hsla(")):
+        body = value[value.index("(") + 1:-1].strip()
+        if not body:
+            return None
+        if "," in body:
+            if "/" in body:
+                return None
+            parts = [part.strip() for part in body.split(",")]
+            if len(parts) not in (3, 4) or any(not part for part in parts):
+                return None
+            hsl_tokens, alpha_token = parts[:3], parts[3] if len(parts) == 4 else None
+            legacy = True
+        else:
+            if "/" in body:
+                sides = body.split("/")
+                if len(sides) != 2:
+                    return None
+                hsl_tokens = sides[0].split()
+                alpha_tokens = sides[1].split()
+                if len(hsl_tokens) != 3 or len(alpha_tokens) != 1:
+                    return None
+                alpha_token = alpha_tokens[0]
+            else:
+                hsl_tokens = body.split()
+                if len(hsl_tokens) != 3:
+                    return None
+                alpha_token = None
+            legacy = False
+        hue = parse_hue_component(hsl_tokens[0])
+        if hue is None:
+            return None
+        sl_values = []
+        for token in hsl_tokens[1:]:
+            parsed = parse_rgb_component(token, 100)
+            if parsed is None:
+                return None
+            val, percent = parsed
+            if legacy and not percent:
+                return None
+            sl_values.append(val)
+        alpha = 1.0
+        if alpha_token is not None:
+            parsed = parse_rgb_component(alpha_token, 1)
+            if parsed is None:
+                return None
+            alpha = parsed[0]
+        r, g, b = hsl_to_rgb(hue, sl_values[0], sl_values[1])
+        hex_color = f"#{r:02x}{g:02x}{b:02x}"
         return hex_color if alpha == 1.0 else (hex_color, alpha)
 
 
