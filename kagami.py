@@ -1278,6 +1278,55 @@ def css_color(value):
         r, g, b = oklab_to_rgb(l_val, ab_values[0], ab_values[1])
         hex_color = f"#{r:02x}{g:02x}{b:02x}"
         return hex_color if alpha == 1.0 else (hex_color, alpha)
+    if lower.endswith(")") and lower.startswith("oklch("):
+        # 段6ff: oklch()。oklab() の極座標形式。空白区切り（と / のアルファ）だけを受け付ける。カンマ区切り・相対色構文・none は無効。
+        body = value[value.index("(") + 1:-1].strip()
+        if not body or "," in body:
+            return None
+        if "/" in body:
+            sides = body.split("/")
+            if len(sides) != 2:
+                return None
+            oklch_tokens = sides[0].split()
+            alpha_tokens = sides[1].split()
+            if len(oklch_tokens) != 3 or len(alpha_tokens) != 1:
+                return None
+            alpha_token = alpha_tokens[0]
+        else:
+            oklch_tokens = body.split()
+            if len(oklch_tokens) != 3:
+                return None
+            alpha_token = None
+        l_match = RGB_COMPONENT.fullmatch(oklch_tokens[0])
+        c_match = RGB_COMPONENT.fullmatch(oklch_tokens[1])
+        if not l_match or not c_match:
+            return None
+        l_raw = float(l_match[1])
+        c_raw = float(c_match[1])
+        if not math.isfinite(l_raw) or not math.isfinite(c_raw):
+            return None
+        # 明度 L は 0〜1（100% = 1.0）で範囲外は切り詰める。彩度 C は数値そのまま、割合は 100% = 0.4。負値は 0 に切り詰め、上限は切り詰めない。
+        l_val = max(0.0, min(1.0, l_raw / 100.0 if l_match[2] else l_raw))
+        c_val = max(0.0, c_raw * 0.004 if c_match[2] else c_raw)
+        if not math.isfinite(c_val):
+            return None
+        hue = parse_hue_component(oklch_tokens[2])
+        if hue is None:
+            return None
+        alpha = 1.0
+        if alpha_token is not None:
+            a_match = RGB_COMPONENT.fullmatch(alpha_token)
+            if not a_match:
+                return None
+            a_raw = float(a_match[1])
+            if not math.isfinite(a_raw):
+                return None
+            a_val = a_raw / 100.0 if a_match[2] else a_raw
+            alpha = max(0.0, min(1.0, a_val))
+        radians = math.radians(hue)
+        r, g, b = oklab_to_rgb(l_val, c_val * math.cos(radians), c_val * math.sin(radians))
+        hex_color = f"#{r:02x}{g:02x}{b:02x}"
+        return hex_color if alpha == 1.0 else (hex_color, alpha)
 
 
 MATH_OPEN = re.compile(r"(?<![\w-])(?:calc|min|max|clamp)\(", re.I)

@@ -341,8 +341,8 @@ class LchColorSyntaxTests(unittest.TestCase):
 
     def test_existing_color_syntaxes_unchanged(self):
         # 現行維持: 色名・16進・rgb()・hsl()・hwb()・lab()・transparent は従来のまま。
-        # 未対応の他の色関数（oklch() / color()）は従来どおり無効（宣言を無視）。
-        # （oklab() は段6feで対応済みのため未対応例から除外）
+        # 未対応の他の色関数（color() 等）は従来どおり無効（宣言を無視）。
+        # （oklab() は段6fe、oklch() は段6ffで対応済みのため未対応例から除外）
         self.assertEqual(
             colors_of([
                 "red",
@@ -356,13 +356,11 @@ class LchColorSyntaxTests(unittest.TestCase):
             ["#ff0000", "#00ff00", "#0000ff", "#80c080", "#80c080", "#80c080", "#856caa"],
         )
         runs = layout(
-            '<p style="color:#112233;color:oklch(50% 0.2 40)">b</p>'
             '<p style="color:#112233;color:color(srgb 1 0 0)">c</p>'
             '<p style="color:#112233;color:lch(50% 130 40 / 0.5) !important">d</p>'.encode(),
             320, 100,
         )
-        for label in ("b", "c"):
-            self.assertEqual(text_run(runs, label)["color"], "#112233")
+        self.assertEqual(text_run(runs, "c")["color"], "#112233")
         self.assertEqual(text_run(runs, "d")["color"], "#ff8080")
 
 
