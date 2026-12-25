@@ -981,6 +981,19 @@ def _rec2020_to_linear(c):
     return math.copysign(((mag + _REC2020_ALPHA - 1) / _REC2020_ALPHA) ** _REC2020_EXPONENT, c)
 
 
+# 段6fm: XYZ (D65) -> 線形 sRGB（CSS Color 4 §19 の有理数行列。段6fc〜6fk の lab()/lch()/oklab()/oklch() と同じ行列）。
+# color(xyz …) の成分は線形なので伝達関数の逆変換は無く、恒等と指数 1 で共通の変換経路（極端値の比率保存を含む）を使う。
+_XYZ65_TO_SRGB_ROWS = (
+    (12831 / 3959, -329 / 214, -1974 / 3959),
+    (-851781 / 878810, 1648619 / 878810, 36519 / 878810),
+    (705 / 12673, -2585 / 12673, 705 / 667),
+)
+
+
+def _xyz_identity(c):
+    return c
+
+
 def _predefined_rgb_to_rgb(comps, rows, to_linear, exponent):
     # 線形化した成分に線形 -> 線形 sRGB の行列 rows を掛けてから既存のガンマ補正へ渡す。XYZ を経由すると、極端な値で
     # 大きな項どうしの桁落ちが符号を壊すため、積を先に取った行列を使う。sRGB ガマット外は最終 RGB 成分を 0〜1 に
@@ -1447,7 +1460,8 @@ def css_color(value):
         # 段6fi: color(display-p3 r g b) / color(display-p3 r g b / alpha) を追加。
         # 段6fj: color(a98-rgb r g b) / color(a98-rgb r g b / alpha) を追加。
         # 段6fk: prophoto-rgb を追加。
-        # 段6fl: rec2020 を追加。空白区切り（と / のアルファ）だけを受け付け、
+        # 段6fl: rec2020 を追加。
+        # 段6fm: xyz（xyz-d65 の別名）を追加。空白区切り（と / のアルファ）だけを受け付け、
         # カンマ区切り・相対色構文・none・他の色空間名・カスタム色空間（--*）は無効。
         body = value[value.index("(") + 1:-1].strip()
         if not body or "," in body:
@@ -1467,7 +1481,7 @@ def css_color(value):
                 return None
             alpha_token = None
         space = color_tokens[0].lower()
-        if space not in ("srgb", "srgb-linear", "display-p3", "a98-rgb", "prophoto-rgb", "rec2020"):
+        if space not in ("srgb", "srgb-linear", "display-p3", "a98-rgb", "prophoto-rgb", "rec2020", "xyz"):
             return None
         raw_channels = []
         for token in color_tokens[1:]:
@@ -1496,6 +1510,8 @@ def css_color(value):
             r, g, b = _predefined_rgb_to_rgb(
                 raw_channels, _REC2020_TO_SRGB_ROWS, _rec2020_to_linear, _REC2020_EXPONENT
             )
+        elif space == "xyz":
+            r, g, b = _predefined_rgb_to_rgb(raw_channels, _XYZ65_TO_SRGB_ROWS, _xyz_identity, 1.0)
         else:
             # 最終 RGB 成分は 0〜1 に切り詰めて 0〜255 に丸める（ガマット外の既存方針と同じ）。
             r, g, b = (max(0, min(255, round(max(0.0, min(1.0, c)) * 255))) for c in raw_channels)
