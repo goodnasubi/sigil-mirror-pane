@@ -4646,3 +4646,10 @@ grid の `justify-content` / `align-content`（段6dl）、flex の `justify-con
 ### 未対応
 
 - `rgb()` / `rgba()` / `hsl()` / `hsla()` / `hwb()` / `lab()` / `lch()` / `oklab()` / `oklch()` / `color()` の `none` 成分、相対色構文（`color(from ...)`・`oklch(from ...)` 等）、`color()` の `srgb` / `srgb-linear` / `display-p3` / `a98-rgb` 以外の定義済み色空間（`prophoto-rgb`・`rec2020`・`xyz` 系等）とカスタム色空間（`--*`）、厳密なガマットマッピング、背景画像、半透明の複数の祖先を含む厳密なグループ合成、`rowspan` の高さの按分、縦並びでの `rowspan` の縦位置揃え、枠の競合規則自体の変更。
+
+## 段6fk　color(prophoto-rgb …) 色構文と既存合成経路への接続
+
+- 文字色・背景色・枠色などで `color(prophoto-rgb r g b / alpha)` を受け付ける。アルファは省略可。関数名と色空間名の大文字小文字は区別しない。成分とアルファは数値または割合（100%＝1）で、アルファは 0〜1 に切り詰める。カンマ区切りや非有限値などの不正な宣言だけを無視する。
+- CSS Color 4 に従い、絶対値が 1/32 以下なら 16 で割り、それ以外は符号を保って絶対値を 1.8 乗する。線形 ProPhoto RGB → XYZ D50 → Bradford 色順応 → XYZ D65 → 線形 sRGB の合成行列を使う。入力は切り詰めず、表示時に sRGB 伝達関数と既存の切り詰め・丸めを適用する。`color(prophoto-rgb .5 .5 .5)` は `#929292`、`color(prophoto-rgb .5 .25 .25)` は `#bb3550` になる。
+- 既存の色構文（`transparent`・`currentcolor` を含む）、表セルの背景の重なり順、枠、揃え、アルファ合成は段6et〜6fj のまま。`opacity` は色のアルファに掛け合わせる。回帰試験は `test_stage6fk.py`。
+- 未対応のまま残るのは、他の定義済み色空間（`rec2020`・`xyz` 系）、カスタム色空間、相対色構文、`none` 成分、厳密なガマットマッピング、背景画像、半透明の複数の祖先を含む厳密なグループ合成。
