@@ -806,15 +806,35 @@ def valid_display(value):
 Rule = namedtuple("Rule", "style identifiers")
 Style = namedtuple("Style", "color size background displayed visible reduced script weight italic align decoration leading family boxes inline lang "
                    "indent letter word transform opacity ink paper container definite enlarged flexc valign table_role "
-                   "tlay bcoll bspace cwid cside ecells disp cmin cmax bsizing obg cpaint space owrap wbreak tover ltype lpos row_paint cell_paper",
+                   "tlay bcoll bspace cwid cside ecells disp cmin cmax bsizing obg cpaint space owrap wbreak tover ltype lpos row_paint cell_paper "
+                   "obg_ink obg_alpha",
                    defaults=(None, None, 0, 0, "none", 1, "#000000", "#ffffff", 0, None, False, False, None, None,
                              None, None, None, None, None, None, None, None, None, "content-box", None, None,
-                             None, None, None, None, None, None, None, False))
+                             None, None, None, None, None, None, None, False, None, 1))
 DEFAULT_STYLE = Style("#000000", None, None, True, True, False, 0, None, None, "left", None, None, None, (), None)
 
 
 SIDES = ("top", "right", "bottom", "left")
 BOX_PROPERTY = re.compile(r"(margin|padding|border)(?:-(top|right|bottom|left))?(?:-(width|style|color))?")
+RGB_COMPONENT = re.compile(r"([+-]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)(%?)")
+
+
+def color_parts(color):
+    if isinstance(color, tuple):
+        return color
+    return color, 1.0
+
+
+def parse_rgb_component(token, max_value):
+    match = RGB_COMPONENT.fullmatch(token)
+    if not match:
+        return None
+    raw = float(match[1])
+    if math.isnan(raw):
+        return None
+    percent = bool(match[2])
+    value = raw * max_value / 100 if percent else raw
+    return max(0.0, min(float(max_value), value)), percent
 
 
 def css_color(value):
@@ -824,6 +844,53 @@ def css_color(value):
         return "#" + "".join(c * 2 for c in value[1:])
     if re.fullmatch(r"#[0-9a-f]{6}", value):
         return value
+    if value.endswith(")") and (value.startswith("rgb(") or value.startswith("rgba(")):
+        body = value[value.index("(") + 1:-1].strip()
+        if not body:
+            return None
+        if "," in body:
+            if "/" in body:
+                return None
+            parts = [part.strip() for part in body.split(",")]
+            if len(parts) not in (3, 4) or any(not part for part in parts):
+                return None
+            rgb_tokens, alpha_token = parts[:3], parts[3] if len(parts) == 4 else None
+            legacy = True
+        else:
+            if "/" in body:
+                sides = body.split("/")
+                if len(sides) != 2:
+                    return None
+                rgb_tokens = sides[0].split()
+                alpha_tokens = sides[1].split()
+                if len(rgb_tokens) != 3 or len(alpha_tokens) != 1:
+                    return None
+                alpha_token = alpha_tokens[0]
+            else:
+                rgb_tokens = body.split()
+                if len(rgb_tokens) != 3:
+                    return None
+                alpha_token = None
+            legacy = False
+        channels = []
+        kinds = set()
+        for token in rgb_tokens:
+            parsed = parse_rgb_component(token, 255)
+            if parsed is None:
+                return None
+            val, percent = parsed
+            channels.append(round(val))
+            kinds.add(percent)
+        if legacy and len(kinds) > 1:
+            return None
+        alpha = 1.0
+        if alpha_token is not None:
+            parsed = parse_rgb_component(alpha_token, 1)
+            if parsed is None:
+                return None
+            alpha = parsed[0]
+        hex_color = f"#{channels[0]:02x}{channels[1]:02x}{channels[2]:02x}"
+        return hex_color if alpha == 1.0 else (hex_color, alpha)
 
 
 MATH_OPEN = re.compile(r"(?<![\w-])(?:calc|min|max|clamp)\(", re.I)
@@ -1070,7 +1137,8 @@ def box_edges(props, color, parent, opacity, cq=None, block_auto=False, keep_hid
         if ink == "currentcolor":
             ink = color
         elif ink != "transparent":
-            ink = composite(ink, parent.paper, parent.background, opacity)
+            ink_rgb, ink_alpha = color_parts(ink)
+            ink = composite(ink_rgb, parent.paper, parent.background, opacity * ink_alpha)
         margin = props.get(("margin", side), 0)
         padding = props.get(("padding", side), 0)
         if isinstance(margin, Relative):
@@ -2726,7 +2794,7 @@ StickyEntry = namedtuple("StickyEntry", "rows top bottom top_px bottom_px xspec 
 # z_index は配置済み要素の整数値。いずれも継承しない。
 def cell_style(style, fixed):
     # 段6et: 列の上に重なる背景を文字の幅だけ再び塗らない。
-    if not style.obg or style.opacity < 1:
+    if not style.obg or style.obg_alpha < 1:
         style = style._replace(cell_paper=True)
     # 段6dx: table-layout:fixed の表のセルでは、セル自身の width の内在寸法キーワードを数えない（従来どおり）。
     # 段6ec: min-width / max-width の内在寸法キーワードは残す（固定配置でも、長さの上下限と同じく列幅・中身へ反映する）。
@@ -3394,7 +3462,10 @@ def parse_value(name, value):
         if name == "background-color" and value == "transparent":
             result[name] = None
         elif color := css_color(value):
-            result[name] = color
+            if name == "background-color" and isinstance(color, tuple) and color[1] == 0:
+                result[name] = None
+            else:
+                result[name] = color
     elif name == "font-family":
         for family in value.split(","):
             if family.strip() in ("monospace", "serif", "sans-serif"):
@@ -5083,13 +5154,20 @@ class Stylesheet:
         # 透明なセルには親の背景が透ける。背景自体は継承しない。
         ink = props.get("color", parent.ink)
         opacity = parent.opacity * props.get("opacity", 1)
-        color = composite(ink, parent.paper, parent.background, opacity)
+        ink_rgb, ink_alpha = color_parts(ink)
+        color = composite(ink_rgb, parent.paper, parent.background, opacity * ink_alpha)
         boxes, inline = parent.boxes, parent.inline
         visible = props.get("visibility", parent.visible)
-        background = props.get("background-color") if visible else None
-        paper = background or parent.paper
-        if background:
-            background = composite(background, parent.paper, parent.background, opacity)
+        raw_bg = props.get("background-color") if visible else None
+        if raw_bg:
+            bg_rgb, bg_alpha = color_parts(raw_bg)
+            paper = composite(bg_rgb, parent.paper, parent.paper, bg_alpha) if bg_alpha < 1 else bg_rgb
+            background = composite(bg_rgb, parent.paper, parent.background, opacity * bg_alpha)
+            obg_ink, obg_alpha = bg_rgb, opacity * bg_alpha
+        else:
+            paper = parent.paper
+            background = None
+            obg_ink, obg_alpha = None, 1
         disp_val = props.get("display")
         table_role = None
         if (disp_val is not None and disp_val in TABLE_PART_DISPLAYS
@@ -5408,7 +5486,7 @@ class Stylesheet:
                      (props.get("text-overflow") if props.get("overflow") in ("hidden", "clip") else None)
                      if display != "inline" or "text-overflow" in props else parent.tover,
                      props.get("list-style-type", parent.ltype), props.get("list-style-position", parent.lpos),
-                     row_paint, parent.cell_paper and not background)
+                     row_paint, parent.cell_paper and not background, obg_ink, obg_alpha)
 
 
 class Disclosure:
@@ -6178,10 +6256,14 @@ class Document(PageParser):
         parent_style = self.stack[-1][1]
         shown = props.get("visibility", parent_style.visible)
         opacity = parent_style.opacity * props.get("opacity", 1)
-        ink = composite(props.get("color", parent_style.ink), parent_style.paper, parent_style.background, opacity)
-        background = props.get("background-color") if shown else None
-        if background:
-            background = composite(background, parent_style.paper, parent_style.background, opacity)
+        ink_rgb, ink_alpha = color_parts(props.get("color", parent_style.ink))
+        ink = composite(ink_rgb, parent_style.paper, parent_style.background, opacity * ink_alpha)
+        raw_bg = props.get("background-color") if shown else None
+        if raw_bg:
+            bg_rgb, bg_alpha = color_parts(raw_bg)
+            background = composite(bg_rgb, parent_style.paper, parent_style.background, opacity * bg_alpha)
+        else:
+            background = None
         paint = paint_spec(background, box_edges(props, ink, parent_style, opacity, cq, keep_hidden=True) if shown else None)
         if grouped:
             paint = merge_paint(paint, group_background(self.colgroups[-1][5][2]))
@@ -6561,8 +6643,8 @@ class Document(PageParser):
         cell.group_id = self.tables[-1].group_id
         row = group = False
         cell_style = self.stack[-1][1]
-        if cell.own_bg and cell_style.opacity < 1:
-            cell.overlay = (cell_style.paper, cell_style.opacity)
+        if cell.own_bg and cell_style.obg_alpha < 1:
+            cell.overlay = (cell_style.obg_ink, cell_style.obg_alpha)
         for tag, style, _ in reversed(self.stack[:-1] if own else self.stack):
             role = style.table_role or tag
             # 段6cf: セル（td・th・table-cell）を越えた外側の行・行グループは、内側の表には及ばない。
@@ -6582,8 +6664,12 @@ class Document(PageParser):
                 continue
             if style.obg:
                 # 行・行グループの色は親の合成済み背景にも反映済み。
-                cell.own_bg = cell.own_bg or style.obg
-                cell.overlay = None
+                if not cell.own_bg:
+                    cell.own_bg = style.obg
+                    if style.obg_alpha < 1:
+                        cell.overlay = (style.obg_ink, style.obg_alpha)
+                else:
+                    cell.overlay = None
 
     def list_item(self, style, value, type_text=None):
         # 段6cc: li のマーカー。種類は list-style-type（継承。指定がなければ ul・menu は「・」、ol は「1. 」）。
