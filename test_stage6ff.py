@@ -381,7 +381,7 @@ class OklchColorSyntaxTests(unittest.TestCase):
             ["#ff0000", "#00ff00", "#0000ff", "#80c080", "#80c080", "#80c080", "#856caa", "#697e49", "#88497e"],
         )
         runs = layout(
-            '<p style="color:#112233;color:color(xyz-d50 1 0 0)">a</p>'
+            '<p style="color:#112233;color:color(xyz-d65 1 0 0)">a</p>'
             '<p style="color:#112233;color:oklch(62.7955% 0.257683 29.2339 / 0.5) !important">b</p>'.encode(),
             320, 100,
         )

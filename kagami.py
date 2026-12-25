@@ -989,6 +989,14 @@ _XYZ65_TO_SRGB_ROWS = (
     (705 / 12673, -2585 / 12673, 705 / 667),
 )
 
+# 段6fn: XYZ (D50) -> 線形 sRGB（CSS Color 4 §19 の Bradford 色順応 D50 -> D65 行列と XYZ (D65) -> 線形 sRGB の
+# 有理数行列の積を有理数で厳密に計算して最近接の float にしたもの。段6fc の lab_to_rgb の LAB_D50・Bradford と同じ導出）。
+_XYZ50_TO_SRGB_ROWS = (
+    (3.1341358529001178, -1.617385998018042, -0.49066221791109754),
+    (-0.9787954765557777, 1.9162543773959884, 0.03344287339036693),
+    (0.07195539255794735, -0.22897675981518203, 1.4053860351131182),
+)
+
 
 def _xyz_identity(c):
     return c
@@ -1461,7 +1469,8 @@ def css_color(value):
         # 段6fj: color(a98-rgb r g b) / color(a98-rgb r g b / alpha) を追加。
         # 段6fk: prophoto-rgb を追加。
         # 段6fl: rec2020 を追加。
-        # 段6fm: xyz（xyz-d65 の別名）を追加。空白区切り（と / のアルファ）だけを受け付け、
+        # 段6fm: xyz（xyz-d65 の別名）を追加。
+        # 段6fn: xyz-d50 を追加。空白区切り（と / のアルファ）だけを受け付け、
         # カンマ区切り・相対色構文・none・他の色空間名・カスタム色空間（--*）は無効。
         body = value[value.index("(") + 1:-1].strip()
         if not body or "," in body:
@@ -1481,7 +1490,7 @@ def css_color(value):
                 return None
             alpha_token = None
         space = color_tokens[0].lower()
-        if space not in ("srgb", "srgb-linear", "display-p3", "a98-rgb", "prophoto-rgb", "rec2020", "xyz"):
+        if space not in ("srgb", "srgb-linear", "display-p3", "a98-rgb", "prophoto-rgb", "rec2020", "xyz", "xyz-d50"):
             return None
         raw_channels = []
         for token in color_tokens[1:]:
@@ -1512,6 +1521,8 @@ def css_color(value):
             )
         elif space == "xyz":
             r, g, b = _predefined_rgb_to_rgb(raw_channels, _XYZ65_TO_SRGB_ROWS, _xyz_identity, 1.0)
+        elif space == "xyz-d50":
+            r, g, b = _predefined_rgb_to_rgb(raw_channels, _XYZ50_TO_SRGB_ROWS, _xyz_identity, 1.0)
         else:
             # 最終 RGB 成分は 0〜1 に切り詰めて 0〜255 に丸める（ガマット外の既存方針と同じ）。
             r, g, b = (max(0, min(255, round(max(0.0, min(1.0, c)) * 255))) for c in raw_channels)
