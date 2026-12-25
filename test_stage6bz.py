@@ -230,11 +230,12 @@ class ReviewFixTests(unittest.TestCase):
 
     def test_rowspan_left_border_is_merged_in_the_overlap_since_6ca(self):
         # 段6ca: 跨ぐセルの左辺も、重なる区間だけ統合する（段6bz は rowspan のセルを統合の対象外にしていた）。
-        # ここでは跨ぐセルの罫線の高さが左のセルと同じなので、左辺は全区間が重なって省かれ、境界には a の右辺の 1 本が残る。
+        # 段6ex: b の左辺は 2 行目の下端まで伸びる。1 行目は a の右辺が勝ち、罫線のない c の隣には b の左辺が残る。
         html = ('<table style="border-collapse:collapse"><tr><td style="border-right:1px solid #000">a</td>'
                 '<td rowspan="2" style="border-left:1px solid #000">b</td></tr><tr><td>c</td></tr></table>')
-        flat = [s for side in sides(html) for s in side]
-        self.assertEqual((flat.count(1), flat.count(3)), (1, 0))
+        edges = [(side, top, bottom) for _, top, _, bottom, lines in borders(html)
+                 for side, *_ in lines if side in (1, 3)]
+        self.assertCountEqual(edges, [(1, 0, 20), (3, 20, 40)])
 
     def test_child_border_is_not_a_cell_border(self):
         html = ('<table style="border-collapse:collapse"><tr><td style="border-right:1px solid #000">a</td>'
