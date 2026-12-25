@@ -945,6 +945,21 @@ def _a98_to_linear(c):
     return math.copysign(abs(c) ** _A98_GAMMA, c)
 
 
+# CSS Color 4 conversions.js の XYZ_to_lin_sRGB × D50_to_D65（Bradford）× lin_ProPhoto_to_XYZ。
+_PROPHOTO_TO_SRGB_ROWS = (
+    (2.0343808495169955, -0.7276357899341349, -0.30674505958286163),
+    (-0.2288257316330504, 1.231742541190105, -0.002916809557054527),
+    (-0.008558828783917418, -0.15326670213803723, 1.1618255309219545),
+)
+_PROPHOTO_GAMMA = 1.8
+
+
+def _prophoto_to_linear(c):
+    if abs(c) <= 16 / 512:
+        return c / 16
+    return math.copysign(abs(c) ** _PROPHOTO_GAMMA, c)
+
+
 def _predefined_rgb_to_rgb(comps, rows, to_linear, exponent):
     # 線形化した成分に線形 -> 線形 sRGB の行列 rows を掛けてから既存のガンマ補正へ渡す。XYZ を経由すると、極端な値で
     # 大きな項どうしの桁落ちが符号を壊すため、積を先に取った行列を使う。sRGB ガマット外は最終 RGB 成分を 0〜1 に
@@ -958,7 +973,7 @@ def _predefined_rgb_to_rgb(comps, rows, to_linear, exponent):
         if peak > 1e100:
             # 極端な有限値ではべき乗があふれる。成分ごとに頭打ちすると線形値の比率が変わり飽和結果が変わるため、
             # この行に効く最大の成分で割って比率を保ったまま線形化する（伝達関数の定数項は 1e100 に対して無視でき、
-            # 小さい成分は 0 に潰れる）。最大成分は線形で 1e200 以上なので、正の結果は 1 以上へ、0 以下は 0 へ飽和する。
+            # 小さい成分は 0 に潰れる）。最大成分は線形で 1e180 以上なので、正の結果は 1 以上へ、0 以下は 0 へ飽和する。
             lin = [math.copysign((abs(c) / peak) ** exponent, c) if k != 0.0 else 0.0 for c, k in zip(comps, row)]
             saturated.append(sum(k * v for k, v in zip(row, lin)) > 0.0)
             linear.append(None)
@@ -1410,7 +1425,7 @@ def css_color(value):
         # 段6fh: color(srgb-linear r g b) / color(srgb-linear r g b / alpha) を追加。
         # 段6fi: color(display-p3 r g b) / color(display-p3 r g b / alpha) を追加。
         # 段6fj: color(a98-rgb r g b) / color(a98-rgb r g b / alpha) を追加。
-        # 定義済み色空間は srgb / srgb-linear / display-p3 / a98-rgb だけ。空白区切り（と / のアルファ）だけを受け付け、
+        # 段6fk: prophoto-rgb を追加。空白区切り（と / のアルファ）だけを受け付け、
         # カンマ区切り・相対色構文・none・他の色空間名・カスタム色空間（--*）は無効。
         body = value[value.index("(") + 1:-1].strip()
         if not body or "," in body:
@@ -1430,7 +1445,7 @@ def css_color(value):
                 return None
             alpha_token = None
         space = color_tokens[0].lower()
-        if space not in ("srgb", "srgb-linear", "display-p3", "a98-rgb"):
+        if space not in ("srgb", "srgb-linear", "display-p3", "a98-rgb", "prophoto-rgb"):
             return None
         raw_channels = []
         for token in color_tokens[1:]:
@@ -1451,6 +1466,10 @@ def css_color(value):
             r, g, b = _display_p3_to_rgb(*raw_channels)
         elif space == "a98-rgb":
             r, g, b = _a98_rgb_to_rgb(*raw_channels)
+        elif space == "prophoto-rgb":
+            r, g, b = _predefined_rgb_to_rgb(
+                raw_channels, _PROPHOTO_TO_SRGB_ROWS, _prophoto_to_linear, _PROPHOTO_GAMMA
+            )
         else:
             # 最終 RGB 成分は 0〜1 に切り詰めて 0〜255 に丸める（ガマット外の既存方針と同じ）。
             r, g, b = (max(0, min(255, round(max(0.0, min(1.0, c)) * 255))) for c in raw_channels)
