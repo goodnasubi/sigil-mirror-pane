@@ -144,6 +144,26 @@ class ColorDisplayP3SyntaxTests(unittest.TestCase):
             ["#ff0000", "#00ff00", "#0000ff", "#ffff00", "#ff0080", "#ff006e", "#ff00ff", "#ff0000", "#000000", "#ff7600"],
         )
 
+    def test_extreme_components_keep_their_ratio(self):
+        # 成分ごとに頭打ちすると線形値の比率が変わり、飽和結果が変わる（Codex 指摘）。
+        # 期待値は 500 桁の十進演算で、仕様の線形 Display P3 -> 線形 sRGB 行列と sRGB 伝達関数から独立に求めた。
+        cases = [
+            ("color(display-p3 1e40 1e50 0)", "#00ff00"),
+            ("color(display-p3 1e150 1e149 1e148)", "#ff0000"),
+            ("color(display-p3 1e35 1e31 1e30)", "#ff0000"),
+            ("color(display-p3 1e300 1e299 0)", "#ff0000"),
+            ("color(display-p3 1.5e308 1.4e308 0)", "#ffff00"),
+            ("color(display-p3 1e120 1e119 1e118)", "#ff0000"),
+            ("color(display-p3 -1e200 1e200 1e199)", "#00ff00"),
+            ("color(display-p3 1e200 -1e200 0)", "#ff00ff"),
+            ("color(display-p3 1 3.8014648869964827e+107 -5.31491707028735e+242)", "#00ff00"),
+            ("color(display-p3 1 0.5 -4.72508652986592e+136)", "#ff7600"),
+            ("color(display-p3 0 1 -5.667870679762942e+183)", "#00ff00"),
+            ("color(display-p3 0 -1 -525576236870733.5)", "#820000"),
+            ("color(display-p3 0.5 1 2.3779471799968254e+58)", "#36ffff"),
+        ]
+        self.assertEqual(colors_of([v for v, _ in cases]), [e for _, e in cases])
+
     def test_alpha_clamping_and_equivalence(self):
         # アルファの範囲外切り詰め（1 超は 1、負値は 0）。
         html = (

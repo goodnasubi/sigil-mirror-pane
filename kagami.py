@@ -918,30 +918,57 @@ def _linear_srgb_to_rgb(lr, lg, lb, snap=False):
     return tuple(out)
 
 
+_P3_TO_SRGB_ROWS = (
+    (1.2249401762805598, -0.22494017628055996, 0.0),
+    (-0.04205695470968816, 1.0420569547096881, 0.0),
+    (-0.019637554590334432, -0.07863604555063188, 1.0982736001409764),
+)
+
+
 def _display_p3_to_rgb(pr, pg, pb):
     # CSS Color 4 §10.2・§10.3 の display-p3: sRGB と同じ伝達関数の逆変換で線形 Display P3 にし、
-    # §19 (conversions.js) の行列で XYZ (D65) へ、さらに既存の XYZ (D65) -> 線形 sRGB -> ガンマ補正へ渡す。
-    # sRGB ガマット外は最終 RGB 成分を 0〜1 に切り詰める（厳密なガマットマッピングは対象外）。
-    # 極端な有限値でべき乗がオーバーフローしないよう、成分を ±1e30 に頭打ちする（最終 RGB は 0/255 に飽和する）。
-    lin = []
-    for val in (pr, pg, pb):
-        val = max(-1e30, min(1e30, val))
-        mag = abs(val)
-        mag = mag / 12.92 if mag <= 0.04045 else ((mag + 0.055) / 1.055) ** 2.4
-        lin.append(math.copysign(mag, val))
-    lr, lg, lb = lin
-    x65 = 0.4865709486482162 * lr + 0.26566769316909306 * lg + 0.1982172852343625 * lb
-    y65 = 0.2289745640697488 * lr + 0.6917385218365064 * lg + 0.079286914093745 * lb
-    z65 = 0.04511338185890264 * lg + 1.043944368900976 * lb
-    return _xyz65_to_rgb(x65, y65, z65, snap=True)
+    # 線形 Display P3 -> XYZ (D65) -> 線形 sRGB（§19 conversions.js の行列の積）を 1 つの行列にまとめた
+    # 係数で線形 sRGB へ変換して、既存のガンマ補正へ渡す。XYZ を経由すると、極端な値で大きな項どうしの
+    # 桁落ちが符号を壊すため、積を先に取った行列を使う。sRGB ガマット外は最終 RGB 成分を 0〜1 に切り詰める
+    # （厳密なガマットマッピングは対象外）。
+    comps = (pr, pg, pb)
+    linear = []
+    saturated = []
+    for row in _P3_TO_SRGB_ROWS:
+        # この出力成分に効く入力（行列の係数が 0 でないもの）の最大値。
+        used = [c for c, k in zip(comps, row) if k != 0.0]
+        peak = max(abs(c) for c in used)
+        if peak > 1e100:
+            # 極端な有限値では ^2.4 がオーバーフローする。成分ごとに頭打ちすると線形値の比率が変わり飽和結果が変わるため、
+            # この行に効く最大の成分で割って比率を保ったまま線形化する（0.055 の項は 1e100 に対して無視でき、
+            # 小さい成分は 0 に潰れる）。最大成分は線形で 1e240 以上なので、正の結果は 1 以上へ、0 以下は 0 へ飽和する。
+            lin = [math.copysign((abs(c) / peak) ** 2.4, c) if k != 0.0 else 0.0 for c, k in zip(comps, row)]
+            saturated.append(sum(k * v for k, v in zip(row, lin)) > 0.0)
+            linear.append(None)
+        else:
+            lin = []
+            for c, k in zip(comps, row):
+                if k == 0.0:
+                    lin.append(0.0)  # この出力成分に効かない入力は、大きくてもべき乗しない
+                    continue
+                mag = abs(c)
+                mag = mag / 12.92 if mag <= 0.04045 else ((mag + 0.055) / 1.055) ** 2.4
+                lin.append(math.copysign(mag, c))
+            saturated.append(None)
+            linear.append(sum(k * v for k, v in zip(row, lin)))
+    exact = _linear_srgb_to_rgb(*(v if v is not None else 0.0 for v in linear), snap=True)
+    return tuple(
+        (255 if sat else 0) if sat is not None else value
+        for sat, value in zip(saturated, exact)
+    )
 
 
-def _xyz65_to_rgb(x65, y65, z65, snap=False):
+def _xyz65_to_rgb(x65, y65, z65):
     # XYZ (D65) -> 線形 sRGB（CSS Color 4 §19 の有理数行列）-> ガンマ補正。sRGB ガマット外は最終 RGB 成分を 0〜1 に切り詰める。
     lr = (12831 / 3959) * x65 + (-329 / 214) * y65 + (-1974 / 3959) * z65
     lg = (-851781 / 878810) * x65 + (1648619 / 878810) * y65 + (36519 / 878810) * z65
     lb = (705 / 12673) * x65 + (-2585 / 12673) * y65 + (705 / 667) * z65
-    return _linear_srgb_to_rgb(lr, lg, lb, snap)
+    return _linear_srgb_to_rgb(lr, lg, lb)
 
 
 def lab_to_rgb(lightness, a_axis, b_axis):
