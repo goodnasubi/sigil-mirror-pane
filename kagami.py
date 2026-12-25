@@ -1259,7 +1259,8 @@ def css_color(value):
         hex_color = f"#{r:02x}{g:02x}{b:02x}"
         return hex_color if alpha == 1.0 else (hex_color, alpha)
     if lower.endswith(")") and lower.startswith("lab("):
-        # 段6fc: lab()。空白区切り（と / のアルファ）だけを受け付ける。カンマ区切り・相対色構文・none は無効。
+        # 段6fc: lab()、段6fp: lab() の none 成分（L・a・b・アルファ）。
+        # 空白区切り（と / のアルファ）だけを受け付ける。カンマ区切り・相対色構文は無効。
         body = value[value.index("(") + 1:-1].strip()
         if not body or "," in body:
             return None
@@ -1277,16 +1278,23 @@ def css_color(value):
             if len(lab_tokens) != 3:
                 return None
             alpha_token = None
-        l_match = RGB_COMPONENT.fullmatch(lab_tokens[0])
-        if not l_match:
-            return None
-        l_raw = float(l_match[1])
-        if not math.isfinite(l_raw):
-            return None
-        # 明度 L は 0〜100（100% = 100）。0 未満は 0、100 超は 100 に切り詰める。
-        l_val = max(0.0, min(100.0, l_raw))
+        if lab_tokens[0].lower() == "none":
+            # CSS Color 4 §4.4: 直接描画・色空間変換では欠落成分を 0 として扱う。
+            l_val = 0.0
+        else:
+            l_match = RGB_COMPONENT.fullmatch(lab_tokens[0])
+            if not l_match:
+                return None
+            l_raw = float(l_match[1])
+            if not math.isfinite(l_raw):
+                return None
+            # 明度 L は 0〜100（100% = 100）。0 未満は 0、100 超は 100 に切り詰める。
+            l_val = max(0.0, min(100.0, l_raw))
         ab_values = []
         for token in lab_tokens[1:]:
+            if token.lower() == "none":
+                ab_values.append(0.0)
+                continue
             match = RGB_COMPONENT.fullmatch(token)
             if not match:
                 return None
@@ -1300,14 +1308,18 @@ def css_color(value):
             ab_values.append(ab_val)
         alpha = 1.0
         if alpha_token is not None:
-            a_match = RGB_COMPONENT.fullmatch(alpha_token)
-            if not a_match:
-                return None
-            a_raw = float(a_match[1])
-            if not math.isfinite(a_raw):
-                return None
-            a_val = a_raw / 100.0 if a_match[2] else a_raw
-            alpha = max(0.0, min(1.0, a_val))
+            if alpha_token.lower() == "none":
+                # CSS Color 4 §4.2・§4.4: 現代構文のアルファも none を許し、直接描画では 0（透明）として扱う。
+                alpha = 0.0
+            else:
+                a_match = RGB_COMPONENT.fullmatch(alpha_token)
+                if not a_match:
+                    return None
+                a_raw = float(a_match[1])
+                if not math.isfinite(a_raw):
+                    return None
+                a_val = a_raw / 100.0 if a_match[2] else a_raw
+                alpha = max(0.0, min(1.0, a_val))
         r, g, b = lab_to_rgb(l_val, ab_values[0], ab_values[1])
         hex_color = f"#{r:02x}{g:02x}{b:02x}"
         return hex_color if alpha == 1.0 else (hex_color, alpha)
