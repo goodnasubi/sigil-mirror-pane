@@ -286,3 +286,10 @@
 - 対応範囲: 色パーサ（`color`・`background-color`・枠色等）で CSS Color Module Level 5 §3 の `color-mix(in srgb, <color> [<percentage>]?, <color> [<percentage>]?)` を受け付けます。補間色空間は `srgb` のみ対応し、関数名・`in`・色空間名の大文字小文字は区別しません。2色は既存の対応済み色構文（名前色・16進表記・`rgb()`〜`oklch()`・`hwb()`・`color()`・各色関数の `none` 成分・`transparent`）を受け付け、割合（`0%`〜`100%`）は各色の前後どちらにも書けます。割合の正規化（両方省略は各 50%、片方省略は残り、合計 100% 超は合計 100% に正規化、合計 100% 未満は正規化しつつ合計をアルファ乗数として un-premultiply 後に適用、現行 CSS Color 5 §3.3 の合計 0% は `alpha_mult = 0`・進捗 0.5 の透明色）と、CSS Color 4 §12.2・§13.4・§13.5 の欠落成分（`none`）の類似成分引き継ぎ（RGB 系・XYZ 系の R/X・G/Y・B/Z、全色空間のアルファ、および全色成分欠落）・片側欠落の補完・アルファ事前乗算補間（premultiplied）に従い、最終 sRGB 成分を 0〜1 に切り詰めて 0〜255 に丸め、段6ey〜6fw の既存合成経路（`opacity` 併用や表列・セル背景との合成を含む）へ接続します。補間色空間の省略・`srgb` 以外の補間色空間・色相補間法の指定・色の数が2色以外・割合の重複や範囲外（負値・100%超）・未知の単位・非有限値・入れ子の `color-mix()`・`light-dark()`・相対色構文・`currentcolor`・括弧不正を含む宣言は無視します。回帰試験は `test_stage6fx.py` です。
 - 現行維持: 名前色・16進表記・`#rgba` / `#rrggbbaa`・`rgb()` / `rgba()`・`hsl()` / `hsla()`・`hwb()`・`lab()`・`lch()`・`oklab()`・`oklch()`・`color()` 各定義済み色空間・各色関数の `none` 成分・`transparent`・`currentcolor`、表セル背景の重なり順・枠・揃え、`MAX_*` と信頼境界（画像・動画・サブリソース取得なし）。
 - 未対応: `color-mix()` の `srgb` 以外の補間色空間（`srgb-linear`・`oklab`・`oklch`・`lab`・`lch`・`hsl`・`hwb` 等）・補間色空間の省略・色相補間法・3色以上・入れ子・`currentcolor` との混合、カスタム色空間、相対色構文、`light-dark()`、厳密なガマットマッピング、背景画像、半透明の複数の祖先を含む厳密なグループ合成。
+
+## 段6fy　`color-mix()`（`srgb-linear` 補間）
+
+- 対応範囲は段6fxの `srgb` と、本段で追加した `srgb-linear` です。文字色・背景色・枠色などで `color-mix(in srgb-linear, red 30%, blue)` は `#9500da` になります。赤と青を等量で混ぜると、`srgb` の `#800080` より明るい `#bc00bc` になります。
+- [CSS Color 4 の補間手順](https://drafts.csswg.org/css-color-4/#interpolation)に従い、RGB 成分を丸めずに線形化し、欠落成分を引き継いでアルファ事前乗算補間を行います。事前乗算を戻した後に sRGB 伝達関数を適用し、0〜1 に切り詰めて 8 ビットに丸めます。
+- 現行維持の項目は、段6fxの入力色構文、割合の前置・後置と正規化、合計が 100% 未満の場合のアルファ調整、`none` の補完、`opacity` や表列背景との合成、不正宣言の無視です。回帰試験は `test_stage6fx.py` と `test_stage6fy.py` です。
+- [CSS Color 5 の色混合](https://drafts.csswg.org/css-color-5/#color-mix)のうち、補間色空間の省略、他の色空間、色相補間法、2色以外、入れ子、`currentcolor` との混合は未対応です。相対色、`light-dark()`、カスタム色空間、厳密なガマットマッピング、背景画像、複数の半透明祖先の厳密なグループ合成も対象外です。

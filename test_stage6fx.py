@@ -177,7 +177,6 @@ class ColorMixSrgbTests(unittest.TestCase):
             "color-mix(in, red, blue)",
             "color-mix(in oklab, red, blue)",
             "color-mix(in oklch, red, blue)",
-            "color-mix(in srgb-linear, red, blue)",
             "color-mix(in hsl, red, blue)",
             "color-mix(in lab, red, blue)",
             "color-mix(in display-p3, red, blue)",
@@ -213,6 +212,8 @@ class ColorMixSrgbTests(unittest.TestCase):
             "color-mix(in srgb, red, blue",
             "color-mix(in srgb, red, blue))",
         ]
+        # 段6fy でも同じ不正引数・色相補間法を拒否する。
+        invalid += [v.replace("in srgb", "in srgb-linear", 1) for v in invalid if "in srgb" in v]
         for bad in invalid:
             with self.subTest(bad=bad):
                 self.assertIsNone(css_color(bad))
