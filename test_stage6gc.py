@@ -93,7 +93,7 @@ class ColorMixDisplayP3Tests(unittest.TestCase):
     def test_invalid_declarations_ignored(self):
         invalid = [
             "color-mix(display-p3, red, blue)", "color-mix(in display-p4, red, blue)",
-            "color-mix(in rec2020, red, blue)", "color-mix(in display-p3 longer hue, red, blue)",
+            "color-mix(in xyz-d65, red, blue)", "color-mix(in display-p3 longer hue, red, blue)",
             "color-mix(in display-p3, red)", "color-mix(in display-p3, red, blue, red)",
             "color-mix(in display-p3, red 10% 20%, blue)", "color-mix(in display-p3, red -1%, blue)",
             "color-mix(in display-p3, red 101%, blue)", "color-mix(in display-p3, red 1px, blue)",
@@ -106,7 +106,7 @@ class ColorMixDisplayP3Tests(unittest.TestCase):
         for bad in invalid:
             with self.subTest(bad=bad):
                 self.assertIsNone(css_color(bad))
-        html = '<p style="color:#112233;color:color-mix(in rec2020, red, blue);background-color:red">A</p>'
+        html = '<p style="color:#112233;color:color-mix(in xyz-d65, red, blue);background-color:red">A</p>'
         self.assertEqual(layout(html.encode(), 320, 100),
                          layout(b'<p style="color:#112233;background-color:red">A</p>', 320, 100))
 
