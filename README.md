@@ -74,7 +74,7 @@ CI（`.github/workflows/ci.yml`）は main への push と Pull Request ごと�
   - [13-aspect-and-tables.md](docs/spec/13-aspect-and-tables.md) — aspect-ratio・内在寸法と表の寸法（段6dp〜段6ei）
   - [14-tables-3.md](docs/spec/14-tables-3.md) — 表の表示（4）（段6ej〜段6ex）
   - [15-color-1.md](docs/spec/15-color-1.md) — CSS色構文（1）（段6ey〜段6fb）
-  - [16-color-2.md](docs/spec/16-color-2.md) — CSS色構文（2）（段6fc〜段6fr）
+  - [16-color-2.md](docs/spec/16-color-2.md) — CSS色構文（2）（段6fc〜段6fs）
 - [docs/defect-discovery.md](docs/defect-discovery.md) — 不具合発見の手順（レビュー時に読む文書）。
 
 新しい段の記録は、READMEではなく、関係する分野の `docs/spec/` 配下の文書へ追記し、[索引](docs/spec/README.md) に1行足してください。
