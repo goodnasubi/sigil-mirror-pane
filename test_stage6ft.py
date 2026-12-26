@@ -91,7 +91,7 @@ class RgbNoneTests(unittest.TestCase):
             # 他の色関数の none 成分は対象外で無効のまま
             "hsl(none, 50%, 50%)",
             "hsla(none, 50%, 50%, 0.5)",
-            "hwb(none 0% 0%)",
+            "hwb(none, 0%, 0%)",
             "color(srgb none 0 0)",
             "color(xyz-d65 1 0 0 / none)",
         ]:

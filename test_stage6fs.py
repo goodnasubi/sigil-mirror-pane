@@ -65,7 +65,7 @@ class OklchNoneTests(unittest.TestCase):
             "oklch(none none none / none / 1)",
             "hsl(none, 50%, 50%)",
             "hsla(none, 50%, 50%, 0.5)",
-            "hwb(none 0% 0%)",
+            "hwb(none, 0%, 0%)",
             "color(srgb none 0 0)",
             "color(xyz-d65 1 0 0 / none)",
         ]:

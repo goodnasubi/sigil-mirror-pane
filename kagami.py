@@ -1244,6 +1244,10 @@ def css_color(value):
             if len(hwb_tokens) != 3:
                 return None
             alpha_token = None
+        # 段6fv: 欠落成分 none は直接描画で 0（色相は 0 度）として扱う。
+        hwb_tokens = ["0" if token.lower() == "none" else token for token in hwb_tokens]
+        if alpha_token is not None and alpha_token.lower() == "none":
+            alpha_token = "0"
         hue = parse_hue_component(hwb_tokens[0])
         if hue is None:
             return None
