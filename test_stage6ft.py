@@ -92,8 +92,8 @@ class RgbNoneTests(unittest.TestCase):
             "hsl(none, 50%, 50%)",
             "hsla(none, 50%, 50%, 0.5)",
             "hwb(none, 0%, 0%)",
-            "color(srgb none 0 0)",
-            "color(xyz-d65 1 0 0 / none)",
+            "color(srgb, none, 0, 0)",
+            "color(xyz-d65 1 0 0 / none%)",
         ]:
             with self.subTest(bad=bad):
                 self.assertIsNone(css_color(bad))

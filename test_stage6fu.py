@@ -97,7 +97,7 @@ class HslNoneTests(unittest.TestCase):
             "hsl(none 100px 50%)", "hsl(none 1e999 50%)", "hsl(none 100% 50% / inf)",
             "hsl (none 100% 50%)", "hsl(none 100% 50%",
             # 他の色関数の none は本段対象外
-            "hwb(none, 0%, 0%)", "color(srgb none 0 0)", "color(xyz-d65 1 0 0 / none)",
+            "hwb(none, 0%, 0%)", "color(srgb, none, 0, 0)", "color(xyz-d65 1 0 0 / none%)",
         ]
         for bad in invalid:
             with self.subTest(bad=bad):

@@ -94,8 +94,8 @@ class HwbNoneTests(unittest.TestCase):
             "hwb(none% 0% 0%)", "hwb(-none 0% 0%)", "hwb(nonedeg 0% 0%)",
             "hwb(none 1px 0%)", "hwb(none 1e999 0%)", "hwb(none 0% 0% / inf)",
             "hwb (none 0% 0%)", "hwba(none 0% 0%)", "hwb(none 0% 0%",
-            # color() の none は本段対象外
-            "color(srgb none 0 0)", "color(xyz-d65 1 0 0 / none)",
+            # 不正な color() の none 表記は無効のまま
+            "color(srgb, none, 0, 0)", "color(xyz-d65 1 0 0 / none%)",
         ]
         for bad in invalid:
             with self.subTest(bad=bad):

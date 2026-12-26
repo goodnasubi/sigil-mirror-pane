@@ -54,9 +54,9 @@ class ColorXyzD65Tests(unittest.TestCase):
     def test_invalid_declarations(self):
         for body in [
             "xyz-d65 1 0", "xyz-d65 1 0 0 0", "xyz-d65, 1, 0, 0",
-            "from red xyz-d65 x y z", "xyz-d65 none 0 0", "--custom 1 0 0",
+            "from red xyz-d65 x y z", "xyz-d65 none% 0 0", "--custom 1 0 0",
             "xyz-unknown 1 0 0", "xyz-d65 1px 0 0", "xyz-d65 NaN 0 0",
-            "xyz-d65 1 0 0 /", "xyz-d65 1 0 0 / none", "xyz-d65 1 0 0 / inf",
+            "xyz-d65 1 0 0 /", "xyz-d65 1 0 0 / none%", "xyz-d65 1 0 0 / inf",
             "xyz-d65 " + "9" * 400 + " 0 0",
         ]:
             with self.subTest(body=body):

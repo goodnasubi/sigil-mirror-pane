@@ -61,7 +61,7 @@ class ProPhotoTests(unittest.TestCase):
     def test_invalid_declarations(self):
         for body in [
             "prophoto-rgb 1 0", "prophoto-rgb 1 0 0 0", "prophoto-rgb, 1, 0, 0",
-            "from red prophoto-rgb r g b", "prophoto-rgb none 0 0", "prophoto-rgb 1 0 0 / none",
+            "from red prophoto-rgb r g b", "prophoto-rgb none% 0 0", "prophoto-rgb 1 0 0 / none%",
             "rec2020-linear 1 0 0", "--custom 1 0 0", "prophoto-rgb 1px 0 0",
             "prophoto-rgb 1e999 0 0", "prophoto-rgb 1 0 0 / 1e999",
         ]:
