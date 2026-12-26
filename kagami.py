@@ -960,7 +960,7 @@ _A98_TO_SRGB_ROWS = (
 _A98_GAMMA = 563 / 256
 
 
-def _p3_to_linear(c):
+def _srgb_to_linear(c):
     mag = abs(c)
     mag = mag / 12.92 if mag <= 0.04045 else ((mag + 0.055) / 1.055) ** 2.4
     return math.copysign(mag, c)
@@ -1058,7 +1058,7 @@ def _predefined_rgb_to_rgb(comps, rows, to_linear, exponent):
 def _display_p3_to_rgb(pr, pg, pb):
     # CSS Color 4 §10.2・§10.3 の display-p3: sRGB と同じ伝達関数の逆変換で線形 Display P3 にし、
     # 線形 Display P3 -> XYZ (D65) -> 線形 sRGB（§19 conversions.js の行列の積）で線形 sRGB へ。
-    return _predefined_rgb_to_rgb((pr, pg, pb), _P3_TO_SRGB_ROWS, _p3_to_linear, 2.4)
+    return _predefined_rgb_to_rgb((pr, pg, pb), _P3_TO_SRGB_ROWS, _srgb_to_linear, 2.4)
 
 
 def _a98_rgb_to_rgb(ar, ag, ab):
@@ -1676,7 +1676,7 @@ def _parse_mix_percentage(token):
 
 
 def _parse_color_to_srgb(value):
-    # color-mix(in srgb, ...) の引数色を (r, g, b, alpha) に変換する。
+    # color-mix() の引数色を (r, g, b, alpha) に変換する。
     # 各成分は float または None（欠落成分 none）。入れ子の color-mix()・light-dark()・相対色構文・currentcolor は無効（None）。
     lower = value.lower()
     if lower == "transparent":
@@ -2161,7 +2161,7 @@ def _parse_color_to_srgb(value):
             if space == "srgb-linear":
                 srgb = _linear_srgb_to_srgb_float(*raw_channels)
             elif space == "display-p3":
-                srgb = _predefined_rgb_to_srgb_float(raw_channels, _P3_TO_SRGB_ROWS, _p3_to_linear, 2.4)
+                srgb = _predefined_rgb_to_srgb_float(raw_channels, _P3_TO_SRGB_ROWS, _srgb_to_linear, 2.4)
             elif space == "a98-rgb":
                 srgb = _predefined_rgb_to_srgb_float(raw_channels, _A98_TO_SRGB_ROWS, _a98_to_linear, _A98_GAMMA)
             elif space == "prophoto-rgb":
@@ -2185,16 +2185,18 @@ def _parse_color_to_srgb(value):
 
 
 def _parse_color_mix(value):
-    # 段6fx: CSS Color Module Level 5 §3 の color-mix(in srgb, <color> [<percentage>]?, <color> [<percentage>]?)。
-    # 補間色空間は srgb のみ受け付け、2色・非入れ子に限定して既存の合成経路へ接続する。
+    # 段6fx・6fy: CSS Color 5 の color-mix() を2色・非入れ子に限定する。
     body = value[value.index("(") + 1:-1].strip()
     if not body:
         return None
     parts = _split_top_level_comma(body)
     if parts is None or len(parts) != 3:
         return None
-    method_tokens = parts[0].split()
-    if len(method_tokens) != 2 or method_tokens[0].lower() != "in" or method_tokens[1].lower() != "srgb":
+    method_tokens = parts[0].lower().split()
+    if len(method_tokens) != 2 or method_tokens[0] != "in":
+        return None
+    space = method_tokens[1]
+    if space not in ("srgb", "srgb-linear"):
         return None
     items = []
     for part in parts[1:]:
@@ -2240,6 +2242,15 @@ def _parse_color_mix(value):
             w1, w2, alpha_mult = p1 / total, p2 / total, total / 100.0
         else:
             w1, w2, alpha_mult = p1 / total, p2 / total, 1.0
+    if space == "srgb-linear":
+        # sRGB と Display P3 は同じ伝達関数を使う。欠落とアルファは変換しない。
+        def linearize(color):
+            return tuple(None if c is None else _srgb_to_linear(c) for c in color[:3]) + (color[3],)
+
+        try:
+            c1, c2 = linearize(c1), linearize(c2)
+        except OverflowError:
+            return None
     # CSS Color 4 §13.4: 片方だけ欠落（None）の成分は他方の成分値で補う。
     r1, g1, b1, a1 = c1
     r2, g2, b2, a2 = c2
@@ -2278,6 +2289,8 @@ def _parse_color_mix(value):
                 out_rgb.append((w1 * v1 * a1 + w2 * v2 * a2) / a_interp)
         # CSS Color 5 §3.3 / §3.5: un-premultiply の後に alpha_mult を掛ける。
         a_out = max(0.0, min(1.0, a_interp * alpha_mult))
+    if space == "srgb-linear":
+        out_rgb = _linear_srgb_to_srgb_float(*out_rgb)
     r, g, b = (_srgb_float_to_byte(c, snap=True) for c in out_rgb)
     hex_color = f"#{r:02x}{g:02x}{b:02x}"
     return hex_color if a_out == 1.0 else (hex_color, a_out)
