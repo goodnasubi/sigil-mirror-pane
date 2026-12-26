@@ -860,7 +860,15 @@ def parse_hue_component(token):
     return 0.0 if hue >= 360.0 else hue
 
 
-def hsl_to_rgb(hue, sat, light):
+def _srgb_float_to_byte(val, snap=False):
+    scaled = max(0.0, min(1.0, val)) * 255
+    if snap:
+        # 行列や補間の丸め誤差（約 1e-13）で 127.5 のような丸め境界が割れないよう、9 桁に揃えてから丸める。
+        scaled = round(scaled, 9)
+    return max(0, min(255, round(scaled)))
+
+
+def _hsl_to_srgb_float(hue, sat, light):
     # CSS Color Module Level 4 §7.1 の HSL -> sRGB 変換算法。
     s = sat / 100.0
     l = light / 100.0
@@ -868,32 +876,53 @@ def hsl_to_rgb(hue, sat, light):
 
     def channel(n):
         k = (n + hue / 30.0) % 12.0
-        val = l - a * max(-1.0, min(k - 3.0, 9.0 - k, 1.0))
-        return max(0, min(255, round(val * 255)))
+        return l - a * max(-1.0, min(k - 3.0, 9.0 - k, 1.0))
 
     return channel(0), channel(8), channel(4)
 
 
-def hwb_to_rgb(hue, white, black):
+def hsl_to_rgb(hue, sat, light):
+    return tuple(max(0, min(255, round(v * 255))) for v in _hsl_to_srgb_float(hue, sat, light))
+
+
+def _hwb_to_srgb_float(hue, white, black):
     # CSS Color Module Level 4 §8.1 の HWB -> sRGB 変換算法。白み・黒みは 0〜1 の割合で、負値や 1 超は変換前に切り詰めず
-    # 式どおりに計算し、最終の RGB 成分だけを 0〜1 に切り詰める。
+    # 式どおりに計算する。
     if white + black >= 1.0:
         gray = white / (white + black)
-        rgb = (gray, gray, gray)
-    else:
-        def channel(n):
-            k = (n + hue / 30.0) % 12.0
-            return 0.5 - 0.5 * max(-1.0, min(k - 3.0, 9.0 - k, 1.0))
+        return gray, gray, gray
 
-        scale = 1.0 - white - black
-        rgb = tuple(channel(n) * scale + white for n in (0, 8, 4))
-    return tuple(max(0, min(255, round(max(0.0, min(1.0, v)) * 255))) for v in rgb)
+    def channel(n):
+        k = (n + hue / 30.0) % 12.0
+        return 0.5 - 0.5 * max(-1.0, min(k - 3.0, 9.0 - k, 1.0))
+
+    scale = 1.0 - white - black
+    return tuple(channel(n) * scale + white for n in (0, 8, 4))
+
+
+def hwb_to_rgb(hue, white, black):
+    return tuple(_srgb_float_to_byte(v) for v in _hwb_to_srgb_float(hue, white, black))
 
 
 LAB_D50 = (0.3457 / 0.3585, 1.0, (1.0 - 0.3457 - 0.3585) / 0.3585)
 LAB_KAPPA = 24389 / 27
 LAB_EPSILON = 216 / 24389
 LAB_CBRT_EPSILON = 6 / 29
+
+
+def _linear_srgb_to_srgb_float(lr, lg, lb):
+    # 線形 sRGB -> sRGB 伝達関数（CSS Color 4 §10.2 / §19、符号を保つ拡張定義）。
+    out = []
+    for val in (lr, lg, lb):
+        mag = abs(val)
+        if mag > 1e100:
+            srgb = math.copysign(1.0, val)
+        elif mag > 0.0031308:
+            srgb = math.copysign(1.055 * (mag ** (1.0 / 2.4)) - 0.055, val)
+        else:
+            srgb = 12.92 * val
+        out.append(srgb)
+    return tuple(out)
 
 
 def _linear_srgb_to_rgb(lr, lg, lb, snap=False):
@@ -910,11 +939,7 @@ def _linear_srgb_to_rgb(lr, lg, lb, snap=False):
             srgb = 1.055 * (val ** (1.0 / 2.4)) - 0.055
         else:
             srgb = 12.92 * val
-        scaled = max(0.0, min(1.0, srgb)) * 255
-        if snap:
-            # 行列の丸め誤差（約 1e-13）で 127.5 のような丸め境界の無彩色が割れないよう、9 桁に揃えてから丸める。
-            scaled = round(scaled, 9)
-        out.append(max(0, min(255, round(scaled))))
+        out.append(_srgb_float_to_byte(srgb, snap=snap))
     return tuple(out)
 
 
@@ -1002,33 +1027,32 @@ def _xyz_identity(c):
     return c
 
 
-def _predefined_rgb_to_rgb(comps, rows, to_linear, exponent):
-    # 線形化した成分に線形 -> 線形 sRGB の行列 rows を掛けてから既存のガンマ補正へ渡す。XYZ を経由すると、極端な値で
-    # 大きな項どうしの桁落ちが符号を壊すため、積を先に取った行列を使う。sRGB ガマット外は最終 RGB 成分を 0〜1 に
-    # 切り詰める（厳密なガマットマッピングは対象外）。
+def _predefined_rgb_to_srgb_float(comps, rows, to_linear, exponent):
     linear = []
     saturated = []
     for row in rows:
-        # この出力成分に効く入力（行列の係数が 0 でないもの）の最大値。
         used = [c for c, k in zip(comps, row) if k != 0.0]
         peak = max(abs(c) for c in used)
         if peak > 1e100:
-            # 極端な有限値ではべき乗があふれる。成分ごとに頭打ちすると線形値の比率が変わり飽和結果が変わるため、
-            # この行に効く最大の成分で割って比率を保ったまま線形化する（伝達関数の定数項は 1e100 に対して無視でき、
-            # 小さい成分は 0 に潰れる）。最大成分は線形で 1e180 以上なので、正の結果は 1 以上へ、0 以下は 0 へ飽和する。
             lin = [math.copysign((abs(c) / peak) ** exponent, c) if k != 0.0 else 0.0 for c, k in zip(comps, row)]
             saturated.append(sum(k * v for k, v in zip(row, lin)) > 0.0)
             linear.append(None)
         else:
-            # この出力成分に効かない入力は、大きくてもべき乗しない。
             lin = [to_linear(c) if k != 0.0 else 0.0 for c, k in zip(comps, row)]
             saturated.append(None)
             linear.append(sum(k * v for k, v in zip(row, lin)))
-    exact = _linear_srgb_to_rgb(*(v if v is not None else 0.0 for v in linear), snap=True)
+    exact = _linear_srgb_to_srgb_float(*(v if v is not None else 0.0 for v in linear))
     return tuple(
-        (255 if sat else 0) if sat is not None else value
+        (1.0 if sat else 0.0) if sat is not None else value
         for sat, value in zip(saturated, exact)
     )
+
+
+def _predefined_rgb_to_rgb(comps, rows, to_linear, exponent):
+    # 線形化した成分に線形 -> 線形 sRGB の行列 rows を掛けてから既存のガンマ補正へ渡す。XYZ を経由すると、極端な値で
+    # 大きな項どうしの桁落ちが符号を壊すため、積を先に取った行列を使う。sRGB ガマット外は最終 RGB 成分を 0〜1 に
+    # 切り詰める（厳密なガマットマッピングは対象外）。
+    return tuple(_srgb_float_to_byte(v, snap=True) for v in _predefined_rgb_to_srgb_float(comps, rows, to_linear, exponent))
 
 
 def _display_p3_to_rgb(pr, pg, pb):
@@ -1043,6 +1067,13 @@ def _a98_rgb_to_rgb(ar, ag, ab):
     return _predefined_rgb_to_rgb((ar, ag, ab), _A98_TO_SRGB_ROWS, _a98_to_linear, _A98_GAMMA)
 
 
+def _xyz65_to_srgb_float(x65, y65, z65):
+    lr = (12831 / 3959) * x65 + (-329 / 214) * y65 + (-1974 / 3959) * z65
+    lg = (-851781 / 878810) * x65 + (1648619 / 878810) * y65 + (36519 / 878810) * z65
+    lb = (705 / 12673) * x65 + (-2585 / 12673) * y65 + (705 / 667) * z65
+    return _linear_srgb_to_srgb_float(lr, lg, lb)
+
+
 def _xyz65_to_rgb(x65, y65, z65):
     # XYZ (D65) -> 線形 sRGB（CSS Color 4 §19 の有理数行列）-> ガンマ補正。sRGB ガマット外は最終 RGB 成分を 0〜1 に切り詰める。
     lr = (12831 / 3959) * x65 + (-329 / 214) * y65 + (-1974 / 3959) * z65
@@ -1051,9 +1082,7 @@ def _xyz65_to_rgb(x65, y65, z65):
     return _linear_srgb_to_rgb(lr, lg, lb)
 
 
-def lab_to_rgb(lightness, a_axis, b_axis):
-    # CSS Color Module Level 4 §9.3・§19 (conversions.js) の CIE Lab (D50) -> XYZ (D50) ->
-    # XYZ (D65, Bradford 色順応) -> 線形 sRGB -> ガンマ補正。sRGB ガマット外は最終 RGB 成分を 0〜1 に切り詰める。
+def _lab_to_srgb_float(lightness, a_axis, b_axis):
     l_clamped = max(0.0, min(100.0, lightness))
     lightness116 = l_clamped / 116.0
     a500 = a_axis / 500.0
@@ -1062,26 +1091,27 @@ def lab_to_rgb(lightness, a_axis, b_axis):
     f0 = f1 + a500
     f2 = f1 - b200
 
-    # 極端な有限値で 3 乗がオーバーフローしないよう、sRGB 境界から十分遠い上限で頭打ちする。
     x_r = min(f0, 1e90) ** 3 if f0 > LAB_CBRT_EPSILON else (lightness116 + a500) * (116.0 / LAB_KAPPA)
     y_r = ((l_clamped + 16.0) / 116.0) ** 3 if l_clamped > LAB_KAPPA * LAB_EPSILON else l_clamped / LAB_KAPPA
     z_r = min(f2, 1e90) ** 3 if f2 > LAB_CBRT_EPSILON else (lightness116 - b200) * (116.0 / LAB_KAPPA)
 
     x50, y50, z50 = x_r * LAB_D50[0], y_r * LAB_D50[1], z_r * LAB_D50[2]
 
-    # Bradford 色順応 (D50 -> D65)
     x65 = 0.955473421488075 * x50 - 0.02309845494876471 * y50 + 0.06325924320057072 * z50
     y65 = -0.0283697093338637 * x50 + 1.0099953980813041 * y50 + 0.021041441191917323 * z50
     z65 = 0.012314014864481998 * x50 - 0.020507649298898964 * y50 + 1.330365926242124 * z50
 
-    return _xyz65_to_rgb(x65, y65, z65)
+    return _xyz65_to_srgb_float(x65, y65, z65)
 
 
-def oklab_to_rgb(lightness, a_axis, b_axis):
-    # CSS Color Module Level 4 §9.2・§19 (conversions.js) の Oklab -> LMS (立方) ->
-    # XYZ (D65) -> 線形 sRGB -> ガンマ補正。sRGB ガマット外は最終 RGB 成分を 0〜1 に切り詰める。
+def lab_to_rgb(lightness, a_axis, b_axis):
+    # CSS Color Module Level 4 §9.3・§19 (conversions.js) の CIE Lab (D50) -> XYZ (D50) ->
+    # XYZ (D65, Bradford 色順応) -> 線形 sRGB -> ガンマ補正。sRGB ガマット外は最終 RGB 成分を 0〜1 に切り詰める。
+    return tuple(_srgb_float_to_byte(v) for v in _lab_to_srgb_float(lightness, a_axis, b_axis))
+
+
+def _oklab_to_srgb_float(lightness, a_axis, b_axis):
     l_clamped = max(0.0, min(1.0, lightness))
-    # 極端な有限値で 3 乗や乗算がオーバーフローしないよう、方向を保ったまま sRGB 境界から十分遠い上限へ縮小する。
     peak = max(abs(a_axis), abs(b_axis))
     if peak > 1e90:
         scale = 1e90 / peak
@@ -1100,7 +1130,13 @@ def oklab_to_rgb(lightness, a_axis, b_axis):
     y65 = -0.0405757452148008 * l_c + 1.1122868032803170 * m_c - 0.0717110580655164 * s_c
     z65 = -0.0763729366746601 * l_c - 0.4214933324022432 * m_c + 1.5869240198367816 * s_c
 
-    return _xyz65_to_rgb(x65, y65, z65)
+    return _xyz65_to_srgb_float(x65, y65, z65)
+
+
+def oklab_to_rgb(lightness, a_axis, b_axis):
+    # CSS Color Module Level 4 §9.2・§19 (conversions.js) の Oklab -> LMS (立方) ->
+    # XYZ (D65) -> 線形 sRGB -> ガンマ補正。sRGB ガマット外は最終 RGB 成分を 0〜1 に切り詰める。
+    return tuple(_srgb_float_to_byte(v) for v in _oklab_to_srgb_float(lightness, a_axis, b_axis))
 
 
 def css_color(value):
@@ -1585,6 +1621,667 @@ def css_color(value):
                 alpha = max(0.0, min(1.0, a_val))
         hex_color = f"#{r:02x}{g:02x}{b:02x}"
         return hex_color if alpha == 1.0 else (hex_color, alpha)
+    if lower.endswith(")") and lower.startswith("color-mix("):
+        return _parse_color_mix(value)
+
+
+def _split_top_level_comma(text):
+    parts = []
+    start = depth = 0
+    for i, ch in enumerate(text):
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth < 0:
+                return None
+        elif not depth and ch == ",":
+            parts.append(text[start:i].strip())
+            start = i + 1
+    if depth != 0:
+        return None
+    parts.append(text[start:].strip())
+    return parts
+
+
+def _split_top_level_ws(text):
+    tokens = []
+    start = depth = 0
+    for i, ch in enumerate(text):
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth < 0:
+                return None
+        elif not depth and ch.isspace():
+            if start < i:
+                tokens.append(text[start:i])
+            start = i + 1
+    if depth != 0:
+        return None
+    if start < len(text):
+        tokens.append(text[start:])
+    return tokens
+
+
+def _parse_mix_percentage(token):
+    match = RGB_COMPONENT.fullmatch(token)
+    if not match or not match[2]:
+        return None
+    val = float(match[1])
+    if not math.isfinite(val) or val < 0.0 or val > 100.0:
+        return None
+    return val
+
+
+def _parse_color_to_srgb(value):
+    # color-mix(in srgb, ...) の引数色を (r, g, b, alpha) に変換する。
+    # 各成分は float または None（欠落成分 none）。入れ子の color-mix()・light-dark()・相対色構文・currentcolor は無効（None）。
+    lower = value.lower()
+    if lower == "transparent":
+        return 0.0, 0.0, 0.0, 0.0
+    if lower in NAMED_COLORS:
+        h = NAMED_COLORS[lower]
+        return int(h[1:3], 16) / 255.0, int(h[3:5], 16) / 255.0, int(h[5:7], 16) / 255.0, 1.0
+    if re.fullmatch(r"#[0-9a-f]{3}", lower):
+        return (
+            int(lower[1] * 2, 16) / 255.0,
+            int(lower[2] * 2, 16) / 255.0,
+            int(lower[3] * 2, 16) / 255.0,
+            1.0,
+        )
+    if re.fullmatch(r"#[0-9a-f]{4}", lower):
+        return (
+            int(lower[1] * 2, 16) / 255.0,
+            int(lower[2] * 2, 16) / 255.0,
+            int(lower[3] * 2, 16) / 255.0,
+            int(lower[4] * 2, 16) / 255.0,
+        )
+    if re.fullmatch(r"#[0-9a-f]{6}", lower):
+        return (
+            int(lower[1:3], 16) / 255.0,
+            int(lower[3:5], 16) / 255.0,
+            int(lower[5:7], 16) / 255.0,
+            1.0,
+        )
+    if re.fullmatch(r"#[0-9a-f]{8}", lower):
+        return (
+            int(lower[1:3], 16) / 255.0,
+            int(lower[3:5], 16) / 255.0,
+            int(lower[5:7], 16) / 255.0,
+            int(lower[7:9], 16) / 255.0,
+        )
+    if not lower.endswith("(") and lower.endswith(")"):
+        if lower.startswith("rgb(") or lower.startswith("rgba("):
+            body = value[value.index("(") + 1:-1].strip()
+            if not body:
+                return None
+            if "," in body:
+                if "/" in body:
+                    return None
+                parts = [part.strip() for part in body.split(",")]
+                if len(parts) not in (3, 4) or any(not part for part in parts):
+                    return None
+                rgb_tokens, alpha_token = parts[:3], parts[3] if len(parts) == 4 else None
+                legacy = True
+            else:
+                if "/" in body:
+                    sides = body.split("/")
+                    if len(sides) != 2:
+                        return None
+                    rgb_tokens = sides[0].split()
+                    alpha_tokens = sides[1].split()
+                    if len(rgb_tokens) != 3 or len(alpha_tokens) != 1:
+                        return None
+                    alpha_token = alpha_tokens[0]
+                else:
+                    rgb_tokens = body.split()
+                    if len(rgb_tokens) != 3:
+                        return None
+                    alpha_token = None
+                legacy = False
+            channels = []
+            kinds = set()
+            for token in rgb_tokens:
+                if not legacy and token.lower() == "none":
+                    channels.append(None)
+                    continue
+                parsed = parse_rgb_component(token, 255)
+                if parsed is None:
+                    return None
+                val, percent = parsed
+                channels.append(val / 255.0)
+                kinds.add(percent)
+            if legacy and len(kinds) > 1:
+                return None
+            alpha = 1.0
+            if alpha_token is not None:
+                if not legacy and alpha_token.lower() == "none":
+                    alpha = None
+                else:
+                    parsed = parse_rgb_component(alpha_token, 1)
+                    if parsed is None:
+                        return None
+                    alpha = parsed[0]
+            return channels[0], channels[1], channels[2], alpha
+
+        if lower.startswith("hsl(") or lower.startswith("hsla("):
+            body = value[value.index("(") + 1:-1].strip()
+            if not body:
+                return None
+            if "," in body:
+                if "/" in body:
+                    return None
+                parts = [part.strip() for part in body.split(",")]
+                if len(parts) not in (3, 4) or any(not part for part in parts):
+                    return None
+                hsl_tokens, alpha_token = parts[:3], parts[3] if len(parts) == 4 else None
+                legacy = True
+            else:
+                if "/" in body:
+                    sides = body.split("/")
+                    if len(sides) != 2:
+                        return None
+                    hsl_tokens = sides[0].split()
+                    alpha_tokens = sides[1].split()
+                    if len(hsl_tokens) != 3 or len(alpha_tokens) != 1:
+                        return None
+                    alpha_token = alpha_tokens[0]
+                else:
+                    hsl_tokens = body.split()
+                    if len(hsl_tokens) != 3:
+                        return None
+                    alpha_token = None
+                legacy = False
+            all_missing = not legacy and all(t.lower() == "none" for t in hsl_tokens)
+            alpha_missing = not legacy and alpha_token is not None and alpha_token.lower() == "none"
+            if not legacy:
+                hsl_tokens = ["0" if token.lower() == "none" else token for token in hsl_tokens]
+                if alpha_missing:
+                    alpha_token = "0"
+            hue = parse_hue_component(hsl_tokens[0])
+            if hue is None:
+                return None
+            sl_values = []
+            for token in hsl_tokens[1:]:
+                parsed = parse_rgb_component(token, 100)
+                if parsed is None:
+                    return None
+                val, percent = parsed
+                if legacy and not percent:
+                    return None
+                sl_values.append(val)
+            alpha = 1.0
+            if alpha_token is not None:
+                parsed = parse_rgb_component(alpha_token, 1)
+                if parsed is None:
+                    return None
+                alpha = None if alpha_missing else parsed[0]
+            if all_missing:
+                return None, None, None, alpha
+            r, g, b = _hsl_to_srgb_float(hue, sl_values[0], sl_values[1])
+            return r, g, b, alpha
+
+        if lower.startswith("hwb("):
+            body = value[value.index("(") + 1:-1].strip()
+            if not body or "," in body:
+                return None
+            if "/" in body:
+                sides = body.split("/")
+                if len(sides) != 2:
+                    return None
+                hwb_tokens = sides[0].split()
+                alpha_tokens = sides[1].split()
+                if len(hwb_tokens) != 3 or len(alpha_tokens) != 1:
+                    return None
+                alpha_token = alpha_tokens[0]
+            else:
+                hwb_tokens = body.split()
+                if len(hwb_tokens) != 3:
+                    return None
+                alpha_token = None
+            all_missing = all(t.lower() == "none" for t in hwb_tokens)
+            alpha_missing = alpha_token is not None and alpha_token.lower() == "none"
+            hwb_tokens = ["0" if token.lower() == "none" else token for token in hwb_tokens]
+            if alpha_missing:
+                alpha_token = "0"
+            hue = parse_hue_component(hwb_tokens[0])
+            if hue is None:
+                return None
+            wb_values = []
+            for token in hwb_tokens[1:]:
+                match = RGB_COMPONENT.fullmatch(token)
+                if not match:
+                    return None
+                raw = float(match[1])
+                if not math.isfinite(raw):
+                    return None
+                wb_values.append(raw / 100.0)
+            alpha = 1.0
+            if alpha_token is not None:
+                parsed = parse_rgb_component(alpha_token, 1)
+                if parsed is None:
+                    return None
+                alpha = None if alpha_missing else parsed[0]
+            if all_missing:
+                return None, None, None, alpha
+            r, g, b = _hwb_to_srgb_float(hue, wb_values[0], wb_values[1])
+            return r, g, b, alpha
+
+        if lower.startswith("lab("):
+            body = value[value.index("(") + 1:-1].strip()
+            if not body or "," in body:
+                return None
+            if "/" in body:
+                sides = body.split("/")
+                if len(sides) != 2:
+                    return None
+                lab_tokens = sides[0].split()
+                alpha_tokens = sides[1].split()
+                if len(lab_tokens) != 3 or len(alpha_tokens) != 1:
+                    return None
+                alpha_token = alpha_tokens[0]
+            else:
+                lab_tokens = body.split()
+                if len(lab_tokens) != 3:
+                    return None
+                alpha_token = None
+            all_missing = all(t.lower() == "none" for t in lab_tokens)
+            alpha_missing = alpha_token is not None and alpha_token.lower() == "none"
+            if lab_tokens[0].lower() == "none":
+                l_val = 0.0
+            else:
+                l_match = RGB_COMPONENT.fullmatch(lab_tokens[0])
+                if not l_match:
+                    return None
+                l_raw = float(l_match[1])
+                if not math.isfinite(l_raw):
+                    return None
+                l_val = max(0.0, min(100.0, l_raw))
+            ab_values = []
+            for token in lab_tokens[1:]:
+                if token.lower() == "none":
+                    ab_values.append(0.0)
+                    continue
+                match = RGB_COMPONENT.fullmatch(token)
+                if not match:
+                    return None
+                raw = float(match[1])
+                if not math.isfinite(raw):
+                    return None
+                ab_val = raw * 1.25 if match[2] else raw
+                if not math.isfinite(ab_val):
+                    return None
+                ab_values.append(ab_val)
+            alpha = 1.0
+            if alpha_token is not None:
+                if alpha_missing:
+                    alpha = None
+                else:
+                    a_match = RGB_COMPONENT.fullmatch(alpha_token)
+                    if not a_match:
+                        return None
+                    a_raw = float(a_match[1])
+                    if not math.isfinite(a_raw):
+                        return None
+                    a_val = a_raw / 100.0 if a_match[2] else a_raw
+                    alpha = max(0.0, min(1.0, a_val))
+            if all_missing:
+                return None, None, None, alpha
+            r, g, b = _lab_to_srgb_float(l_val, ab_values[0], ab_values[1])
+            return r, g, b, alpha
+
+        if lower.startswith("lch("):
+            body = value[value.index("(") + 1:-1].strip()
+            if not body or "," in body:
+                return None
+            if "/" in body:
+                sides = body.split("/")
+                if len(sides) != 2:
+                    return None
+                lch_tokens = sides[0].split()
+                alpha_tokens = sides[1].split()
+                if len(lch_tokens) != 3 or len(alpha_tokens) != 1:
+                    return None
+                alpha_token = alpha_tokens[0]
+            else:
+                lch_tokens = body.split()
+                if len(lch_tokens) != 3:
+                    return None
+                alpha_token = None
+            all_missing = all(t.lower() == "none" for t in lch_tokens)
+            alpha_missing = alpha_token is not None and alpha_token.lower() == "none"
+            lch_tokens = ["0" if token.lower() == "none" else token for token in lch_tokens]
+            if alpha_missing:
+                alpha_token = "0"
+            l_match = RGB_COMPONENT.fullmatch(lch_tokens[0])
+            c_match = RGB_COMPONENT.fullmatch(lch_tokens[1])
+            if not l_match or not c_match:
+                return None
+            l_raw = float(l_match[1])
+            c_raw = float(c_match[1])
+            if not math.isfinite(l_raw) or not math.isfinite(c_raw):
+                return None
+            l_val = max(0.0, min(100.0, l_raw))
+            c_val = max(0.0, c_raw * 1.5 if c_match[2] else c_raw)
+            if not math.isfinite(c_val):
+                return None
+            hue = parse_hue_component(lch_tokens[2])
+            if hue is None:
+                return None
+            alpha = 1.0
+            if alpha_token is not None:
+                if alpha_missing:
+                    alpha = None
+                else:
+                    a_match = RGB_COMPONENT.fullmatch(alpha_token)
+                    if not a_match:
+                        return None
+                    a_raw = float(a_match[1])
+                    if not math.isfinite(a_raw):
+                        return None
+                    a_val = a_raw / 100.0 if a_match[2] else a_raw
+                    alpha = max(0.0, min(1.0, a_val))
+            if all_missing:
+                return None, None, None, alpha
+            radians = math.radians(hue)
+            r, g, b = _lab_to_srgb_float(l_val, c_val * math.cos(radians), c_val * math.sin(radians))
+            return r, g, b, alpha
+
+        if lower.startswith("oklab("):
+            body = value[value.index("(") + 1:-1].strip()
+            if not body or "," in body:
+                return None
+            if "/" in body:
+                sides = body.split("/")
+                if len(sides) != 2:
+                    return None
+                oklab_tokens = sides[0].split()
+                alpha_tokens = sides[1].split()
+                if len(oklab_tokens) != 3 or len(alpha_tokens) != 1:
+                    return None
+                alpha_token = alpha_tokens[0]
+            else:
+                oklab_tokens = body.split()
+                if len(oklab_tokens) != 3:
+                    return None
+                alpha_token = None
+            all_missing = all(t.lower() == "none" for t in oklab_tokens)
+            alpha_missing = alpha_token is not None and alpha_token.lower() == "none"
+            oklab_tokens = ["0" if token.lower() == "none" else token for token in oklab_tokens]
+            if alpha_missing:
+                alpha_token = "0"
+            l_match = RGB_COMPONENT.fullmatch(oklab_tokens[0])
+            if not l_match:
+                return None
+            l_raw = float(l_match[1])
+            if not math.isfinite(l_raw):
+                return None
+            l_val = max(0.0, min(1.0, l_raw / 100.0 if l_match[2] else l_raw))
+            ab_values = []
+            for token in oklab_tokens[1:]:
+                match = RGB_COMPONENT.fullmatch(token)
+                if not match:
+                    return None
+                raw = float(match[1])
+                if not math.isfinite(raw):
+                    return None
+                ab_val = raw * 0.004 if match[2] else raw
+                if not math.isfinite(ab_val):
+                    return None
+                ab_values.append(ab_val)
+            alpha = 1.0
+            if alpha_token is not None:
+                if alpha_missing:
+                    alpha = None
+                else:
+                    a_match = RGB_COMPONENT.fullmatch(alpha_token)
+                    if not a_match:
+                        return None
+                    a_raw = float(a_match[1])
+                    if not math.isfinite(a_raw):
+                        return None
+                    a_val = a_raw / 100.0 if a_match[2] else a_raw
+                    alpha = max(0.0, min(1.0, a_val))
+            if all_missing:
+                return None, None, None, alpha
+            r, g, b = _oklab_to_srgb_float(l_val, ab_values[0], ab_values[1])
+            return r, g, b, alpha
+
+        if lower.startswith("oklch("):
+            body = value[value.index("(") + 1:-1].strip()
+            if not body or "," in body:
+                return None
+            if "/" in body:
+                sides = body.split("/")
+                if len(sides) != 2:
+                    return None
+                oklch_tokens = sides[0].split()
+                alpha_tokens = sides[1].split()
+                if len(oklch_tokens) != 3 or len(alpha_tokens) != 1:
+                    return None
+                alpha_token = alpha_tokens[0]
+            else:
+                oklch_tokens = body.split()
+                if len(oklch_tokens) != 3:
+                    return None
+                alpha_token = None
+            all_missing = all(t.lower() == "none" for t in oklch_tokens)
+            alpha_missing = alpha_token is not None and alpha_token.lower() == "none"
+            oklch_tokens = ["0" if token.lower() == "none" else token for token in oklch_tokens]
+            if alpha_missing:
+                alpha_token = "0"
+            l_match = RGB_COMPONENT.fullmatch(oklch_tokens[0])
+            c_match = RGB_COMPONENT.fullmatch(oklch_tokens[1])
+            if not l_match or not c_match:
+                return None
+            l_raw = float(l_match[1])
+            c_raw = float(c_match[1])
+            if not math.isfinite(l_raw) or not math.isfinite(c_raw):
+                return None
+            l_val = max(0.0, min(1.0, l_raw / 100.0 if l_match[2] else l_raw))
+            c_val = max(0.0, c_raw * 0.004 if c_match[2] else c_raw)
+            if not math.isfinite(c_val):
+                return None
+            hue = parse_hue_component(oklch_tokens[2])
+            if hue is None:
+                return None
+            alpha = 1.0
+            if alpha_token is not None:
+                if alpha_missing:
+                    alpha = None
+                else:
+                    a_match = RGB_COMPONENT.fullmatch(alpha_token)
+                    if not a_match:
+                        return None
+                    a_raw = float(a_match[1])
+                    if not math.isfinite(a_raw):
+                        return None
+                    a_val = a_raw / 100.0 if a_match[2] else a_raw
+                    alpha = max(0.0, min(1.0, a_val))
+            if all_missing:
+                return None, None, None, alpha
+            radians = math.radians(hue)
+            r, g, b = _oklab_to_srgb_float(l_val, c_val * math.cos(radians), c_val * math.sin(radians))
+            return r, g, b, alpha
+
+        if lower.startswith("color("):
+            body = value[value.index("(") + 1:-1].strip()
+            if not body or "," in body:
+                return None
+            if "/" in body:
+                sides = body.split("/")
+                if len(sides) != 2:
+                    return None
+                color_tokens = sides[0].split()
+                alpha_tokens = sides[1].split()
+                if len(color_tokens) != 4 or len(alpha_tokens) != 1:
+                    return None
+                alpha_token = alpha_tokens[0]
+            else:
+                color_tokens = body.split()
+                if len(color_tokens) != 4:
+                    return None
+                alpha_token = None
+            space = color_tokens[0].lower()
+            if space == "xyz-d65":
+                space = "xyz"
+            if space not in ("srgb", "srgb-linear", "display-p3", "a98-rgb", "prophoto-rgb", "rec2020", "xyz", "xyz-d50"):
+                return None
+            missing_flags = [t.lower() == "none" for t in color_tokens[1:]]
+            raw_channels = []
+            for token, is_missing in zip(color_tokens[1:], missing_flags):
+                if is_missing:
+                    raw_channels.append(0.0)
+                    continue
+                match = RGB_COMPONENT.fullmatch(token)
+                if not match:
+                    return None
+                raw = float(match[1])
+                if not math.isfinite(raw):
+                    return None
+                channel = raw / 100.0 if match[2] else raw
+                if not math.isfinite(channel):
+                    return None
+                raw_channels.append(channel)
+            alpha = 1.0
+            if alpha_token is not None:
+                if alpha_token.lower() == "none":
+                    alpha = None
+                else:
+                    a_match = RGB_COMPONENT.fullmatch(alpha_token)
+                    if not a_match:
+                        return None
+                    a_raw = float(a_match[1])
+                    if not math.isfinite(a_raw):
+                        return None
+                    a_val = a_raw / 100.0 if a_match[2] else a_raw
+                    alpha = max(0.0, min(1.0, a_val))
+            if space == "srgb-linear":
+                srgb = _linear_srgb_to_srgb_float(*raw_channels)
+            elif space == "display-p3":
+                srgb = _predefined_rgb_to_srgb_float(raw_channels, _P3_TO_SRGB_ROWS, _p3_to_linear, 2.4)
+            elif space == "a98-rgb":
+                srgb = _predefined_rgb_to_srgb_float(raw_channels, _A98_TO_SRGB_ROWS, _a98_to_linear, _A98_GAMMA)
+            elif space == "prophoto-rgb":
+                srgb = _predefined_rgb_to_srgb_float(
+                    raw_channels, _PROPHOTO_TO_SRGB_ROWS, _prophoto_to_linear, _PROPHOTO_GAMMA
+                )
+            elif space == "rec2020":
+                srgb = _predefined_rgb_to_srgb_float(
+                    raw_channels, _REC2020_TO_SRGB_ROWS, _rec2020_to_linear, _REC2020_EXPONENT
+                )
+            elif space == "xyz":
+                srgb = _predefined_rgb_to_srgb_float(raw_channels, _XYZ65_TO_SRGB_ROWS, _xyz_identity, 1.0)
+            elif space == "xyz-d50":
+                srgb = _predefined_rgb_to_srgb_float(raw_channels, _XYZ50_TO_SRGB_ROWS, _xyz_identity, 1.0)
+            else:
+                srgb = tuple(raw_channels)
+            # CSS Color 4 §12.2・§13.4: 定義済み RGB/XYZ 系色空間（R/X・G/Y・B/Z）は sRGB の R/G/B と類似成分として欠落を引き継ぐ。
+            r, g, b = (None if is_missing else c for c, is_missing in zip(srgb, missing_flags))
+            return r, g, b, alpha
+    return None
+
+
+def _parse_color_mix(value):
+    # 段6fx: CSS Color Module Level 5 §3 の color-mix(in srgb, <color> [<percentage>]?, <color> [<percentage>]?)。
+    # 補間色空間は srgb のみ受け付け、2色・非入れ子に限定して既存の合成経路へ接続する。
+    body = value[value.index("(") + 1:-1].strip()
+    if not body:
+        return None
+    parts = _split_top_level_comma(body)
+    if parts is None or len(parts) != 3:
+        return None
+    method_tokens = parts[0].split()
+    if len(method_tokens) != 2 or method_tokens[0].lower() != "in" or method_tokens[1].lower() != "srgb":
+        return None
+    items = []
+    for part in parts[1:]:
+        if not part:
+            return None
+        tokens = _split_top_level_ws(part)
+        if tokens is None or len(tokens) not in (1, 2):
+            return None
+        if len(tokens) == 1:
+            color = _parse_color_to_srgb(tokens[0])
+            if color is None:
+                return None
+            items.append((color, None))
+        else:
+            p0 = _parse_mix_percentage(tokens[0])
+            p1 = _parse_mix_percentage(tokens[1])
+            if (p0 is None) == (p1 is None):
+                return None
+            if p0 is not None:
+                color = _parse_color_to_srgb(tokens[1])
+                pct = p0
+            else:
+                color = _parse_color_to_srgb(tokens[0])
+                pct = p1
+            if color is None:
+                return None
+            items.append((color, pct))
+    (c1, p1), (c2, p2) = items
+    # CSS Color 5 §3.2 / §3.3 の割合正規化とアルファ乗数。
+    if p1 is None and p2 is None:
+        w1, w2, alpha_mult = 0.5, 0.5, 1.0
+    elif p2 is None:
+        w1, w2, alpha_mult = p1 / 100.0, (100.0 - p1) / 100.0, 1.0
+    elif p1 is None:
+        w1, w2, alpha_mult = (100.0 - p2) / 100.0, p2 / 100.0, 1.0
+    else:
+        total = p1 + p2
+        if total == 0.0:
+            # 現行 CSS Color 5 §3.3（2026-12-18 版）: 合計 0% は無効ではなく leftover=100%（alpha_mult=0）、
+            # 補間進捗 0.5 で補間して最後にアルファへ 0 を掛ける。
+            w1, w2, alpha_mult = 0.5, 0.5, 0.0
+        elif total < 100.0:
+            w1, w2, alpha_mult = p1 / total, p2 / total, total / 100.0
+        else:
+            w1, w2, alpha_mult = p1 / total, p2 / total, 1.0
+    # CSS Color 4 §13.4: 片方だけ欠落（None）の成分は他方の成分値で補う。
+    r1, g1, b1, a1 = c1
+    r2, g2, b2, a2 = c2
+    if r1 is None and r2 is not None:
+        r1 = r2
+    elif r2 is None and r1 is not None:
+        r2 = r1
+    if g1 is None and g2 is not None:
+        g1 = g2
+    elif g2 is None and g1 is not None:
+        g2 = g1
+    if b1 is None and b2 is not None:
+        b1 = b2
+    elif b2 is None and b1 is not None:
+        b2 = b1
+    if a1 is None and a2 is not None:
+        a1 = a2
+    elif a2 is None and a1 is not None:
+        a2 = a1
+    # CSS Color 4 §13.5: アルファ事前乗算補間。両方欠落アルファのときは事前乗算せず補間し、描画時は透明（0.0）。
+    if a1 is None and a2 is None:
+        out_rgb = [
+            0.0 if (v1 is None and v2 is None) else (w1 * v1 + w2 * v2)
+            for v1, v2 in ((r1, r2), (g1, g2), (b1, b2))
+        ]
+        a_out = 0.0
+    else:
+        a_interp = w1 * a1 + w2 * a2
+        out_rgb = []
+        for v1, v2 in ((r1, r2), (g1, g2), (b1, b2)):
+            if v1 is None and v2 is None:
+                out_rgb.append(0.0)
+            elif a_interp == 0.0:
+                out_rgb.append(w1 * v1 + w2 * v2)
+            else:
+                out_rgb.append((w1 * v1 * a1 + w2 * v2 * a2) / a_interp)
+        # CSS Color 5 §3.3 / §3.5: un-premultiply の後に alpha_mult を掛ける。
+        a_out = max(0.0, min(1.0, a_interp * alpha_mult))
+    r, g, b = (_srgb_float_to_byte(c, snap=True) for c in out_rgb)
+    hex_color = f"#{r:02x}{g:02x}{b:02x}"
+    return hex_color if a_out == 1.0 else (hex_color, a_out)
+
 
 
 MATH_OPEN = re.compile(r"(?<![\w-])(?:calc|min|max|clamp)\(", re.I)
