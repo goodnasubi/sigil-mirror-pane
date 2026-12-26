@@ -1120,10 +1120,6 @@ def _xyz65_to_oklab(x65, y65, z65):
     )
 
 
-def _srgb_to_oklab(r, g, b):
-    return _xyz65_to_oklab(*_linear_srgb_to_xyz65(_srgb_to_linear(r), _srgb_to_linear(g), _srgb_to_linear(b)))
-
-
 def _xyz65_to_srgb_float(x65, y65, z65):
     lr = (12831 / 3959) * x65 + (-329 / 214) * y65 + (-1974 / 3959) * z65
     lg = (-851781 / 878810) * x65 + (1648619 / 878810) * y65 + (36519 / 878810) * z65
@@ -1941,7 +1937,12 @@ def _parse_color_to_srgb(value, target="srgb"):
             if all_missing:
                 return None, None, None, alpha
             r, g, b = _hwb_to_srgb_float(hue, wb_values[0], wb_values[1])
-            return (*_srgb_to_mix_space(r, g, b, target), alpha) if target != "srgb" else (r, g, b, alpha)
+            if target != "srgb":
+                try:
+                    return (*_srgb_to_mix_space(r, g, b, target), alpha)
+                except OverflowError:
+                    return None
+            return r, g, b, alpha
 
         if lower.startswith("lab("):
             body = value[value.index("(") + 1:-1].strip()

@@ -58,7 +58,8 @@ class ColorMixLabTests(unittest.TestCase):
     def test_alpha_and_missing_components(self):
         self.check([
             ("color-mix(in lab, rgb(255 0 0 / 0.5), rgb(0 0 255 / 0.5))", ("#c10088", 0.5)),
-            ("color-mix(in lab, rgb(255 0 0 / 0.25), blue)", css_color("color-mix(in lab, rgb(255 0 0 / 25%), blue)")),
+            # 異なるアルファの事前乗算（赤 0.25・青 1）。
+            ("color-mix(in lab, rgb(255 0 0 / 0.25), blue)", ("#8400ce", 0.625)),
             ("color-mix(in lab, transparent, red)", ("#ff0000", 0.5)),
             # 欠落成分は相手の値を引き継ぐ。
             ("color-mix(in lab, lab(none 20 20), lab(60% -10 -10))", css_color("lab(60% 5 5)")),
@@ -70,6 +71,16 @@ class ColorMixLabTests(unittest.TestCase):
         ])
         value, alpha = css_color("color-mix(in lab, rgb(255 0 0 / none), rgb(0 0 255 / none))")
         self.assertEqual((value, alpha), ("#c10088", 0.0))
+
+    def test_extreme_hwb_does_not_raise(self):
+        # hwb() の極端な負値は sRGB 値が巨大になる。例外を出さず、宣言を無効にする。
+        for space in ("oklab", "lab"):
+            for bad in ("hwb(0 -1e200% 0%)", "hwb(0 0% -1e200%)"):
+                with self.subTest(space=space, bad=bad):
+                    self.assertIsNone(css_color(f"color-mix(in {space}, {bad}, blue)"))
+                    self.assertIsNone(css_color(f"color-mix(in {space}, blue, {bad})"))
+        html = '<p style="color:#112233;color:color-mix(in lab, hwb(0 -1e200% 0%), blue)">A</p>'
+        self.assertEqual(layout(html.encode(), 320, 100), layout(b'<p style="color:#112233">A</p>', 320, 100))
 
     def test_minimal_repro_table_cell(self):
         html = (
