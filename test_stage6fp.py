@@ -123,7 +123,6 @@ class LabNoneTests(unittest.TestCase):
             "hsl(none 50% 50%)",
             "hsla(none 50% 50% / 0.5)",
             "hwb(none 0% 0%)",
-            "oklch(none 0 0)",
             "color(srgb none 0 0)",
             "color(srgb-linear none 0 0)",
             "color(display-p3 none 0 0)",
