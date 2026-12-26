@@ -1074,6 +1074,14 @@ _SRGB_TO_XYZ65_ROWS = (
 )
 
 
+# CSS Color 4 §19 (conversions.js) の XYZ_to_lin_P3。
+_XYZ65_TO_P3_ROWS = (
+    (446124 / 178915, -333277 / 357830, -72051 / 178915),
+    (-14852 / 17905, 63121 / 35810, 423 / 17905),
+    (11844 / 330415, -50337 / 660830, 316169 / 330415),
+)
+
+
 def _linear_srgb_to_xyz65(lr, lg, lb):
     return tuple(r0 * lr + r1 * lg + r2 * lb for r0, r1, r2 in _SRGB_TO_XYZ65_ROWS)
 
@@ -1733,8 +1741,11 @@ def _parse_mix_percentage(token):
     return val
 
 
+_RGB_LIKE_TARGETS = ("xyz", "display-p3")
+
+
 def _srgb_to_mix_space(r, g, b, target):
-    # target は "oklab"・"lab"・"xyz" のいずれか。
+    # target は "oklab"・"lab"・"xyz"・"display-p3" のいずれか。
     xyz = _linear_srgb_to_xyz65(_srgb_to_linear(r), _srgb_to_linear(g), _srgb_to_linear(b))
     return _xyz65_to_mix_space(xyz, target)
 
@@ -1742,11 +1753,14 @@ def _srgb_to_mix_space(r, g, b, target):
 def _xyz65_to_mix_space(xyz, target):
     if target == "xyz":
         return xyz
+    if target == "display-p3":
+        # Display P3 の伝達関数は sRGB と同じ。
+        return _linear_srgb_to_srgb_float(*(sum(k * v for k, v in zip(row, xyz)) for row in _XYZ65_TO_P3_ROWS))
     return _xyz65_to_lab(*xyz) if target == "lab" else _xyz65_to_oklab(*xyz)
 
 
 def _parse_color_to_srgb(value, target="srgb"):
-    # color-mix() の引数色を (c0, c1, c2, alpha) に変換する（target="srgb" は sRGB、target="oklab" は Oklab、target="lab" は CIE Lab（D50）、target="xyz" は XYZ（D65））。
+    # color-mix() の引数色を (c0, c1, c2, alpha) に変換する（target="srgb" は sRGB、target="oklab" は Oklab、target="lab" は CIE Lab（D50）、target="xyz" は XYZ（D65）、target="display-p3" は Display P3）。
     # 各成分は float または None（欠落成分 none）。入れ子の color-mix()・light-dark()・相対色構文・currentcolor は無効（None）。
     lower = value.lower()
     if lower == "transparent":
@@ -1826,7 +1840,7 @@ def _parse_color_to_srgb(value, target="srgb"):
                     return None, None, None, alpha
                 try:
                     coords = _srgb_to_mix_space(*(0.0 if c is None else c for c in channels), target)
-                    if target == "xyz":
+                    if target in _RGB_LIKE_TARGETS:
                         # CSS Color 4: R/G/B と X/Y/Z はそれぞれ類似成分。変換後に欠落を戻す。
                         coords = [None if c is None else v for c, v in zip(channels, coords)]
                     return (*coords, alpha)
@@ -1892,7 +1906,7 @@ def _parse_color_to_srgb(value, target="srgb"):
             r, g, b = _hsl_to_srgb_float(hue, sl_values[0], sl_values[1])
             if target != "srgb":
                 okl, oka, okb = _srgb_to_mix_space(r, g, b, target)
-                if target == "xyz":
+                if target in _RGB_LIKE_TARGETS:
                     return okl, oka, okb, alpha
                 if missing[2]:
                     okl = None
@@ -2013,8 +2027,8 @@ def _parse_color_to_srgb(value, target="srgb"):
                     alpha = max(0.0, min(1.0, a_val))
             if all_missing:
                 return None, None, None, alpha
-            if target == "xyz":
-                return (*_lab_to_xyz65(l_val, *ab_values), alpha)
+            if target in _RGB_LIKE_TARGETS:
+                return (*_xyz65_to_mix_space(_lab_to_xyz65(l_val, *ab_values), target), alpha)
             if target != "srgb":
                 if target == "lab":
                     okl, oka, okb = l_val, ab_values[0], ab_values[1]
@@ -2084,8 +2098,8 @@ def _parse_color_to_srgb(value, target="srgb"):
             if all_missing:
                 return None, None, None, alpha
             radians = math.radians(hue)
-            if target == "xyz":
-                return (*_lab_to_xyz65(l_val, c_val * math.cos(radians), c_val * math.sin(radians)), alpha)
+            if target in _RGB_LIKE_TARGETS:
+                return (*_xyz65_to_mix_space(_lab_to_xyz65(l_val, c_val * math.cos(radians), c_val * math.sin(radians)), target), alpha)
             if target != "srgb":
                 if target == "lab":
                     okl, oka, okb = l_val, c_val * math.cos(radians), c_val * math.sin(radians)
@@ -2159,8 +2173,8 @@ def _parse_color_to_srgb(value, target="srgb"):
                     alpha = max(0.0, min(1.0, a_val))
             if all_missing:
                 return None, None, None, alpha
-            if target == "xyz":
-                return (*_oklab_to_xyz65(l_val, *ab_values), alpha)
+            if target in _RGB_LIKE_TARGETS:
+                return (*_xyz65_to_mix_space(_oklab_to_xyz65(l_val, *ab_values), target), alpha)
             if target != "srgb":
                 if target == "lab":
                     l_val, *ab_values = _xyz65_to_lab(*_oklab_to_xyz65(l_val, ab_values[0], ab_values[1]))
@@ -2230,8 +2244,8 @@ def _parse_color_to_srgb(value, target="srgb"):
             radians = math.radians(hue)
             if target != "srgb":
                 okl, oka, okb = l_val, c_val * math.cos(radians), c_val * math.sin(radians)
-                if target == "xyz":
-                    return (*_oklab_to_xyz65(okl, oka, okb), alpha)
+                if target in _RGB_LIKE_TARGETS:
+                    return (*_xyz65_to_mix_space(_oklab_to_xyz65(okl, oka, okb), target), alpha)
                 if target == "lab":
                     okl, oka, okb = _xyz65_to_lab(*_oklab_to_xyz65(okl, oka, okb))
                 if missing[0]:
@@ -2298,7 +2312,9 @@ def _parse_color_to_srgb(value, target="srgb"):
                 if all(missing_flags):
                     return None, None, None, alpha
                 try:
-                    if space == "xyz":
+                    if space == "display-p3" and target == "display-p3":
+                        coords = raw_channels  # 補間先と同じ空間は往復変換しない。
+                    elif space == "xyz":
                         coords = _xyz65_to_mix_space(raw_channels, target)
                     elif space == "xyz-d50":
                         coords = _xyz65_to_mix_space(_xyz50_to_xyz65(*raw_channels), target)
@@ -2318,7 +2334,7 @@ def _parse_color_to_srgb(value, target="srgb"):
                         coords = _xyz65_to_mix_space(_linear_srgb_to_xyz65(*lin_srgb), target)
                 except OverflowError:
                     return None
-                if target == "xyz":
+                if target in _RGB_LIKE_TARGETS:
                     coords = [None if missing else v for missing, v in zip(missing_flags, coords)]
                 return (*coords, alpha)
             if space == "srgb-linear":
@@ -2348,7 +2364,7 @@ def _parse_color_to_srgb(value, target="srgb"):
 
 
 def _parse_color_mix(value):
-    # 段6fx・6fy・6fz・6ga・6gb: CSS Color 5 の color-mix() を2色・非入れ子に限定する。
+    # 段6fx・6fy・6fz・6ga・6gb・6gc: CSS Color 5 の color-mix() を2色・非入れ子に限定する。
     body = value[value.index("(") + 1:-1].strip()
     if not body:
         return None
@@ -2359,9 +2375,9 @@ def _parse_color_mix(value):
     if len(method_tokens) != 2 or method_tokens[0] != "in":
         return None
     space = method_tokens[1]
-    if space not in ("srgb", "srgb-linear", "oklab", "lab", "xyz"):
+    if space not in ("srgb", "srgb-linear", "oklab", "lab", "xyz", "display-p3"):
         return None
-    target = space if space in ("oklab", "lab", "xyz") else "srgb"
+    target = space if space in ("oklab", "lab", "xyz", "display-p3") else "srgb"
     items = []
     for part in parts[1:]:
         if not part:
@@ -2459,6 +2475,8 @@ def _parse_color_mix(value):
         out_rgb = _linear_srgb_to_srgb_float(*out_rgb)
     elif space == "xyz":
         out_rgb = _predefined_rgb_to_srgb_float(out_rgb, _XYZ65_TO_SRGB_ROWS, _xyz_identity, 1.0)
+    elif space == "display-p3":
+        out_rgb = _predefined_rgb_to_srgb_float(out_rgb, _P3_TO_SRGB_ROWS, _srgb_to_linear, 2.4)
     elif space == "oklab":
         out_rgb = _oklab_to_srgb_float(*out_rgb, clamp_l=False)
     elif space == "lab":
