@@ -1182,7 +1182,7 @@ def _xyz65_to_rgb(x65, y65, z65):
     return _linear_srgb_to_rgb(lr, lg, lb)
 
 
-def _lab_to_xyz65(lightness, a_axis, b_axis, clamp_l=True):
+def _lab_to_xyz50(lightness, a_axis, b_axis, clamp_l=True):
     l_clamped = max(0.0, min(100.0, lightness)) if clamp_l else lightness
     lightness116 = l_clamped / 116.0
     a500 = a_axis / 500.0
@@ -1195,8 +1195,11 @@ def _lab_to_xyz65(lightness, a_axis, b_axis, clamp_l=True):
     y_r = (min(l_clamped + 16.0, 1e92) / 116.0) ** 3 if l_clamped > LAB_KAPPA * LAB_EPSILON else l_clamped / LAB_KAPPA
     z_r = min(f2, 1e90) ** 3 if f2 > LAB_CBRT_EPSILON else (lightness116 - b200) * (116.0 / LAB_KAPPA)
 
-    x50, y50, z50 = x_r * LAB_D50[0], y_r * LAB_D50[1], z_r * LAB_D50[2]
-    return _xyz50_to_xyz65(x50, y50, z50)
+    return x_r * LAB_D50[0], y_r * LAB_D50[1], z_r * LAB_D50[2]
+
+
+def _lab_to_xyz65(lightness, a_axis, b_axis, clamp_l=True):
+    return _xyz50_to_xyz65(*_lab_to_xyz50(lightness, a_axis, b_axis, clamp_l=clamp_l))
 
 
 def _lab_to_srgb_float(lightness, a_axis, b_axis, clamp_l=True):
@@ -1780,11 +1783,11 @@ def _parse_mix_percentage(token):
     return val
 
 
-_RGB_LIKE_TARGETS = ("xyz", "display-p3", "display-p3-linear", "a98-rgb", "prophoto-rgb", "rec2020")
+_RGB_LIKE_TARGETS = ("xyz", "xyz-d50", "display-p3", "display-p3-linear", "a98-rgb", "prophoto-rgb", "rec2020")
 
 
 def _srgb_to_mix_space(r, g, b, target):
-    # target は "oklab"・"lab"・"xyz"・"display-p3"・"display-p3-linear"・"a98-rgb"・"prophoto-rgb"・"rec2020" のいずれか。
+    # target は "oklab"・"lab"・"xyz"・"xyz-d50"・"display-p3"・"display-p3-linear"・"a98-rgb"・"prophoto-rgb"・"rec2020" のいずれか。
     xyz = _linear_srgb_to_xyz65(_srgb_to_linear(r), _srgb_to_linear(g), _srgb_to_linear(b))
     return _xyz65_to_mix_space(xyz, target)
 
@@ -1792,6 +1795,8 @@ def _srgb_to_mix_space(r, g, b, target):
 def _xyz65_to_mix_space(xyz, target):
     if target == "xyz":
         return xyz
+    if target == "xyz-d50":
+        return _xyz65_to_xyz50(*xyz)
     if target == "a98-rgb":
         linear = (sum(k * v for k, v in zip(row, xyz)) for row in _XYZ65_TO_A98_ROWS)
         return tuple(math.copysign(abs(c) ** (1 / _A98_GAMMA), c) for c in linear)
@@ -1811,7 +1816,7 @@ def _xyz65_to_mix_space(xyz, target):
 
 
 def _parse_color_to_srgb(value, target="srgb"):
-    # color-mix() の引数色を (c0, c1, c2, alpha) に変換する（target="srgb" は sRGB、target="oklab" は Oklab、target="lab" は CIE Lab（D50）、target="xyz" は XYZ（D65）、target="display-p3" は Display P3、target="display-p3-linear" は線形 Display P3、target="a98-rgb" は A98 RGB、target="prophoto-rgb" は ProPhoto RGB、target="rec2020" は Rec.2020）。
+    # color-mix() の引数色を (c0, c1, c2, alpha) に変換する（target="srgb" は sRGB、target="oklab" は Oklab、target="lab" は CIE Lab（D50）、target="xyz" は XYZ（D65）、target="xyz-d50" は XYZ（D50）、target="display-p3" は Display P3、target="display-p3-linear" は線形 Display P3、target="a98-rgb" は A98 RGB、target="prophoto-rgb" は ProPhoto RGB、target="rec2020" は Rec.2020）。
     # 各成分は float または None（欠落成分 none）。入れ子の color-mix()・light-dark()・相対色構文・currentcolor は無効（None）。
     lower = value.lower()
     if lower == "transparent":
@@ -2078,6 +2083,8 @@ def _parse_color_to_srgb(value, target="srgb"):
                     alpha = max(0.0, min(1.0, a_val))
             if all_missing:
                 return None, None, None, alpha
+            if target == "xyz-d50":
+                return (*_lab_to_xyz50(l_val, *ab_values), alpha)
             if target in _RGB_LIKE_TARGETS:
                 return (*_xyz65_to_mix_space(_lab_to_xyz65(l_val, *ab_values), target), alpha)
             if target != "srgb":
@@ -2149,6 +2156,8 @@ def _parse_color_to_srgb(value, target="srgb"):
             if all_missing:
                 return None, None, None, alpha
             radians = math.radians(hue)
+            if target == "xyz-d50":
+                return (*_lab_to_xyz50(l_val, c_val * math.cos(radians), c_val * math.sin(radians)), alpha)
             if target in _RGB_LIKE_TARGETS:
                 return (*_xyz65_to_mix_space(_lab_to_xyz65(l_val, c_val * math.cos(radians), c_val * math.sin(radians)), target), alpha)
             if target != "srgb":
@@ -2366,7 +2375,7 @@ def _parse_color_to_srgb(value, target="srgb"):
                     if space == "display-p3" and target == "display-p3-linear":
                         # 同じ原色なので伝達関数の逆変換だけで線形化する（XYZ を往復しない）。
                         coords = tuple(_srgb_to_linear(c) for c in raw_channels)
-                    elif space == target and target in ("display-p3", "a98-rgb", "prophoto-rgb", "rec2020"):
+                    elif space == target and target in ("display-p3", "a98-rgb", "prophoto-rgb", "rec2020", "xyz-d50"):
                         coords = raw_channels  # 補間先と同じ空間は往復変換しない。
                     elif space == "xyz":
                         coords = _xyz65_to_mix_space(raw_channels, target)
@@ -2418,7 +2427,7 @@ def _parse_color_to_srgb(value, target="srgb"):
 
 
 def _parse_color_mix(value):
-    # 段6fx・6fy・6fz・6ga・6gb・6gc・6gd・6ge・6gf・6gg: CSS Color 5 の color-mix() を2色・非入れ子に限定する。
+    # 段6fx・6fy・6fz・6ga・6gb・6gc・6gd・6ge・6gf・6gg・6gh: CSS Color 5 の color-mix() を2色・非入れ子に限定する。
     body = value[value.index("(") + 1:-1].strip()
     if not body:
         return None
@@ -2429,9 +2438,9 @@ def _parse_color_mix(value):
     if len(method_tokens) != 2 or method_tokens[0] != "in":
         return None
     space = method_tokens[1]
-    if space not in ("srgb", "srgb-linear", "oklab", "lab", "xyz", "display-p3", "display-p3-linear", "a98-rgb", "prophoto-rgb", "rec2020"):
+    if space not in ("srgb", "srgb-linear", "oklab", "lab", "xyz", "xyz-d50", "display-p3", "display-p3-linear", "a98-rgb", "prophoto-rgb", "rec2020"):
         return None
-    target = space if space in ("oklab", "lab", "xyz", "display-p3", "display-p3-linear", "a98-rgb", "prophoto-rgb", "rec2020") else "srgb"
+    target = space if space in ("oklab", "lab", "xyz", "xyz-d50", "display-p3", "display-p3-linear", "a98-rgb", "prophoto-rgb", "rec2020") else "srgb"
     items = []
     for part in parts[1:]:
         if not part:
@@ -2529,6 +2538,8 @@ def _parse_color_mix(value):
         out_rgb = _linear_srgb_to_srgb_float(*out_rgb)
     elif space == "xyz":
         out_rgb = _predefined_rgb_to_srgb_float(out_rgb, _XYZ65_TO_SRGB_ROWS, _xyz_identity, 1.0)
+    elif space == "xyz-d50":
+        out_rgb = _predefined_rgb_to_srgb_float(out_rgb, _XYZ50_TO_SRGB_ROWS, _xyz_identity, 1.0)
     elif space == "display-p3":
         out_rgb = _predefined_rgb_to_srgb_float(out_rgb, _P3_TO_SRGB_ROWS, _srgb_to_linear, 2.4)
     elif space == "display-p3-linear":
