@@ -178,7 +178,7 @@ class ColorMixSrgbTests(unittest.TestCase):
             "color-mix(in oklch, red, blue)",
             "color-mix(in hsl, red, blue)",
             "color-mix(in lch, red, blue)",
-            "color-mix(in display-p3, red, blue)",
+            "color-mix(in rec2020, red, blue)",
             "color-mix(in unknown, red, blue)",
             "color-mix(in srgb shorter hue, red, blue)",
             "color-mix(in hsl longer hue, red, blue)",
