@@ -1200,6 +1200,10 @@ def css_color(value):
                     return None
                 alpha_token = None
             legacy = False
+            # 段6fu: 空白区切り＋/ 形式では欠落成分 none を直接描画で 0（色相は 0 度）として扱う。
+            hsl_tokens = ["0" if token.lower() == "none" else token for token in hsl_tokens]
+            if alpha_token is not None and alpha_token.lower() == "none":
+                alpha_token = "0"
         hue = parse_hue_component(hsl_tokens[0])
         if hue is None:
             return None
