@@ -87,6 +87,12 @@ class ColorMixSrgbTests(unittest.TestCase):
             ("color-mix(in srgb, color(srgb none 0 0), color(srgb 1 0 1))", "#ff0080"),
             # RGB 系色空間（display-p3）の欠落 R は sRGB の類似成分 R へ引き継がれる
             ("color-mix(in srgb, color(display-p3 none 0.5 0), rgb(255 0 0))", "#ff4100"),
+            # XYZ 系色空間（xyz・xyz-d65・xyz-d50）の欠落 X/Y/Z は類似成分規則（X/R・Y/G・Z/B）で sRGB へ引き継がれる
+            ("color-mix(in srgb, color(xyz none 0 0), white)", "#ff8080"),
+            ("color-mix(in srgb, color(xyz-d65 0 none 0), white)", "#80ff80"),
+            ("color-mix(in srgb, color(xyz-d50 0 0 none), white)", "#8080ff"),
+            ("color-mix(in srgb, color(xyz none none 0), white)", "#ffff80"),
+            ("color-mix(in srgb, color(xyz none 0.5 0), rgb(255 0 0))", "#ff7c00"),
             # 欠落アルファは他方のアルファ（0.5）で補われる
             ("color-mix(in srgb, rgb(255 0 0 / none), rgb(0 0 255 / 0.5))", ("#800080", 0.5)),
             # 両方欠落した成分は直接描画で 0

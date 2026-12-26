@@ -2178,13 +2178,8 @@ def _parse_color_to_srgb(value):
                 srgb = _predefined_rgb_to_srgb_float(raw_channels, _XYZ50_TO_SRGB_ROWS, _xyz_identity, 1.0)
             else:
                 srgb = tuple(raw_channels)
-            if space in ("srgb", "srgb-linear", "display-p3", "a98-rgb", "prophoto-rgb", "rec2020"):
-                # CSS Color 4 §12.2: RGB 系色空間同士の R/G/B は類似成分として欠落を引き継ぐ。
-                r, g, b = (None if is_missing else c for c, is_missing in zip(srgb, missing_flags))
-            elif all(missing_flags):
-                r, g, b = None, None, None
-            else:
-                r, g, b = srgb
+            # CSS Color 4 §12.2・§13.4: 定義済み RGB/XYZ 系色空間（R/X・G/Y・B/Z）は sRGB の R/G/B と類似成分として欠落を引き継ぐ。
+            r, g, b = (None if is_missing else c for c, is_missing in zip(srgb, missing_flags))
             return r, g, b, alpha
     return None
 
