@@ -1013,6 +1013,14 @@ def _rec2020_to_linear(c):
     return math.copysign(((mag + _REC2020_ALPHA - 1) / _REC2020_ALPHA) ** _REC2020_EXPONENT, c)
 
 
+def _linear_to_rec2020(c):
+    # BT.2020 伝達関数の順変換（CSS Color 4 §10.8 / §19 gam_2020）。
+    mag = abs(c)
+    if mag > _REC2020_BETA:
+        return math.copysign(_REC2020_ALPHA * (mag ** 0.45) - (_REC2020_ALPHA - 1), c)
+    return 4.5 * c
+
+
 # 段6fm: XYZ (D65) -> 線形 sRGB（CSS Color 4 §19 の有理数行列。段6fc〜6fk の lab()/lch()/oklab()/oklch() と同じ行列）。
 # color(xyz …) の成分は線形なので伝達関数の逆変換は無く、恒等と指数 1 で共通の変換経路（極端値の比率保存を含む）を使う。
 _XYZ65_TO_SRGB_ROWS = (
@@ -1102,6 +1110,14 @@ _XYZ50_TO_PROPHOTO_ROWS = (
     (1.34578688164715830, -0.25557208737979464, -0.05110186497554526),
     (-0.54463070512490190, 1.50824774284514680, 0.02052744743642139),
     (0.0, 0.0, 1.21196754563894520),
+)
+
+
+# CSS Color 4 §19 (conversions.js) の XYZ_to_lin_2020（BT.2020 原色と D65 白色点から導出した有理数行列）。
+_XYZ65_TO_REC2020_ROWS = (
+    (30757411 / 17917100, -6372589 / 17917100, -4539589 / 17917100),
+    (-19765991 / 29648200, 47925759 / 29648200, 467509 / 29648200),
+    (792561 / 44930125, -1921689 / 44930125, 42328811 / 44930125),
 )
 
 
@@ -1764,11 +1780,11 @@ def _parse_mix_percentage(token):
     return val
 
 
-_RGB_LIKE_TARGETS = ("xyz", "display-p3", "a98-rgb", "prophoto-rgb")
+_RGB_LIKE_TARGETS = ("xyz", "display-p3", "a98-rgb", "prophoto-rgb", "rec2020")
 
 
 def _srgb_to_mix_space(r, g, b, target):
-    # target は "oklab"・"lab"・"xyz"・"display-p3"・"a98-rgb"・"prophoto-rgb" のいずれか。
+    # target は "oklab"・"lab"・"xyz"・"display-p3"・"a98-rgb"・"prophoto-rgb"・"rec2020" のいずれか。
     xyz = _linear_srgb_to_xyz65(_srgb_to_linear(r), _srgb_to_linear(g), _srgb_to_linear(b))
     return _xyz65_to_mix_space(xyz, target)
 
@@ -1783,6 +1799,9 @@ def _xyz65_to_mix_space(xyz, target):
         xyz50 = _xyz65_to_xyz50(*xyz)
         linear = (sum(k * v for k, v in zip(row, xyz50)) for row in _XYZ50_TO_PROPHOTO_ROWS)
         return tuple(_linear_to_prophoto(c) for c in linear)
+    if target == "rec2020":
+        linear = (sum(k * v for k, v in zip(row, xyz)) for row in _XYZ65_TO_REC2020_ROWS)
+        return tuple(_linear_to_rec2020(c) for c in linear)
     if target == "display-p3":
         # Display P3 の伝達関数は sRGB と同じ。
         return _linear_srgb_to_srgb_float(*(sum(k * v for k, v in zip(row, xyz)) for row in _XYZ65_TO_P3_ROWS))
@@ -1790,7 +1809,7 @@ def _xyz65_to_mix_space(xyz, target):
 
 
 def _parse_color_to_srgb(value, target="srgb"):
-    # color-mix() の引数色を (c0, c1, c2, alpha) に変換する（target="srgb" は sRGB、target="oklab" は Oklab、target="lab" は CIE Lab（D50）、target="xyz" は XYZ（D65）、target="display-p3" は Display P3、target="a98-rgb" は A98 RGB、target="prophoto-rgb" は ProPhoto RGB）。
+    # color-mix() の引数色を (c0, c1, c2, alpha) に変換する（target="srgb" は sRGB、target="oklab" は Oklab、target="lab" は CIE Lab（D50）、target="xyz" は XYZ（D65）、target="display-p3" は Display P3、target="a98-rgb" は A98 RGB、target="prophoto-rgb" は ProPhoto RGB、target="rec2020" は Rec.2020）。
     # 各成分は float または None（欠落成分 none）。入れ子の color-mix()・light-dark()・相対色構文・currentcolor は無効（None）。
     lower = value.lower()
     if lower == "transparent":
@@ -2342,7 +2361,7 @@ def _parse_color_to_srgb(value, target="srgb"):
                 if all(missing_flags):
                     return None, None, None, alpha
                 try:
-                    if space == target and target in ("display-p3", "a98-rgb", "prophoto-rgb"):
+                    if space == target and target in ("display-p3", "a98-rgb", "prophoto-rgb", "rec2020"):
                         coords = raw_channels  # 補間先と同じ空間は往復変換しない。
                     elif space == "xyz":
                         coords = _xyz65_to_mix_space(raw_channels, target)
@@ -2394,7 +2413,7 @@ def _parse_color_to_srgb(value, target="srgb"):
 
 
 def _parse_color_mix(value):
-    # 段6fx・6fy・6fz・6ga・6gb・6gc・6gd・6ge: CSS Color 5 の color-mix() を2色・非入れ子に限定する。
+    # 段6fx・6fy・6fz・6ga・6gb・6gc・6gd・6ge・6gf: CSS Color 5 の color-mix() を2色・非入れ子に限定する。
     body = value[value.index("(") + 1:-1].strip()
     if not body:
         return None
@@ -2405,9 +2424,9 @@ def _parse_color_mix(value):
     if len(method_tokens) != 2 or method_tokens[0] != "in":
         return None
     space = method_tokens[1]
-    if space not in ("srgb", "srgb-linear", "oklab", "lab", "xyz", "display-p3", "a98-rgb", "prophoto-rgb"):
+    if space not in ("srgb", "srgb-linear", "oklab", "lab", "xyz", "display-p3", "a98-rgb", "prophoto-rgb", "rec2020"):
         return None
-    target = space if space in ("oklab", "lab", "xyz", "display-p3", "a98-rgb", "prophoto-rgb") else "srgb"
+    target = space if space in ("oklab", "lab", "xyz", "display-p3", "a98-rgb", "prophoto-rgb", "rec2020") else "srgb"
     items = []
     for part in parts[1:]:
         if not part:
@@ -2512,6 +2531,10 @@ def _parse_color_mix(value):
     elif space == "prophoto-rgb":
         out_rgb = _predefined_rgb_to_srgb_float(
             out_rgb, _PROPHOTO_TO_SRGB_ROWS, _prophoto_to_linear, _PROPHOTO_GAMMA
+        )
+    elif space == "rec2020":
+        out_rgb = _predefined_rgb_to_srgb_float(
+            out_rgb, _REC2020_TO_SRGB_ROWS, _rec2020_to_linear, _REC2020_EXPONENT
         )
     elif space == "oklab":
         out_rgb = _oklab_to_srgb_float(*out_rgb, clamp_l=False)

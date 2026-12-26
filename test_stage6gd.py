@@ -94,7 +94,7 @@ class ColorMixA98RGBTests(unittest.TestCase):
     def test_invalid_declarations_ignored(self):
         invalid = [
             "color-mix(red, blue)", "color-mix(in display-p4, red, blue)",
-            "color-mix(in rec2020, red, blue)", "color-mix(in a98-rgb longer hue, red, blue)",
+            "color-mix(in xyz-d65, red, blue)", "color-mix(in a98-rgb longer hue, red, blue)",
             "color-mix(in a98-rgb, red)", "color-mix(in a98-rgb, red, blue, red)",
             "color-mix(in a98-rgb, red 10% 20%, blue)", "color-mix(in a98-rgb, red -1%, blue)",
             "color-mix(in a98-rgb, red 101%, blue)", "color-mix(in a98-rgb, red 1px, blue)",
