@@ -1377,7 +1377,7 @@ def css_color(value):
         hex_color = f"#{r:02x}{g:02x}{b:02x}"
         return hex_color if alpha == 1.0 else (hex_color, alpha)
     if lower.endswith(")") and lower.startswith("oklab("):
-        # 段6fe: oklab()。空白区切り（と / のアルファ）だけを受け付ける。カンマ区切り・相対色構文・none は無効。
+        # 段6fe: oklab()。空白区切り（と / のアルファ）だけを受け付ける。カンマ区切り・相対色構文は無効。
         body = value[value.index("(") + 1:-1].strip()
         if not body or "," in body:
             return None
@@ -1395,6 +1395,10 @@ def css_color(value):
             if len(oklab_tokens) != 3:
                 return None
             alpha_token = None
+        # 段6fr: 直接描画では欠落成分を 0 にする。アルファ省略時は従来どおり不透明。
+        oklab_tokens = ["0" if token.lower() == "none" else token for token in oklab_tokens]
+        if alpha_token is not None and alpha_token.lower() == "none":
+            alpha_token = "0"
         l_match = RGB_COMPONENT.fullmatch(oklab_tokens[0])
         if not l_match:
             return None
