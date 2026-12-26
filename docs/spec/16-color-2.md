@@ -305,3 +305,11 @@
 - 対応範囲: 色パーサ（`color`・`background-color`・枠色等）で `color-mix(in lab, <color> [<percentage>]?, <color> [<percentage>]?)` を追加で受け付けます。関数名・`in`・色空間名の大文字小文字は区別しません。各入力色は CIE Lab（D50 白色点）へ変換します（`lab()` はそのまま、`lch()` は極座標→直交座標、その他は XYZ D65 から Bradford 順応 D65→D50 と `XYZ_to_Lab`、CSS Color 4 §19）。欠落成分の引き継ぎ・片側欠落の補完・アルファ事前乗算・割合の正規化とアルファ乗数は段6fx〜6fz と同じ規則です（類似成分は Lightness・Opponent a・Opponent b・Alpha。`lch`/`oklch` の C・H 両欠落と `hsl` の h・s 両欠落は a・b の欠落になります）。補間後は Lab → XYZ（D50）→ XYZ（D65）→ sRGB とし、最終成分を 0〜1 に切り詰めて 8 ビットに丸めます。`color-mix(in lab, red 30%, blue)` は `#9c00b7`（`oklab` は `#5d4bc8`）、`color-mix(in lab, red, blue)` は `#c10088`、`color-mix(in lab, white, black)` は `#777777` です。回帰試験は `test_stage6ga.py` です。
 - 現行維持: 段6fx〜6fz の `color-mix(in srgb | srgb-linear | oklab, …)`、色空間ごとの色構文と `none`、`opacity` や表列背景との合成、不正宣言の無視、`MAX_*` と信頼境界（画像・動画・サブリソース取得なし）。`test_stage6fx.py`・`test_stage6fz.py` の未対応代表例は `in lab` から `in lch` へ差し替えました。
 - 未対応: `color-mix()` の上記以外の補間色空間（`oklch`・`lch`・`hsl`・`hwb`・`display-p3`・`xyz` 等）・補間色空間の省略・色相補間法・3色以上・入れ子・`currentcolor` との混合、カスタム色空間、相対色構文、`light-dark()`、厳密なガマットマッピング、背景画像、半透明の複数の祖先を含む厳密なグループ合成。
+
+## 段6gb　`color-mix()`（`xyz` 補間）
+
+- 対応範囲: 文字色・背景色・枠色などで `color-mix(in xyz, red 30%, blue)` を受け付ける（結果は `#9500da`）。関数名・`in`・色空間名は大小文字を区別しない。2色を CIE XYZ（D65）に変換し、アルファを事前乗算して補間する。乗算を戻してから sRGB に変換し、最後に各成分を 0〜1 に切り詰めて8ビットに丸める。
+- 各色の前後いずれかに 0〜100% を指定できる。両方省略は等分、片方省略は残り。両方指定は合計で正規化し、100% 未満なら合計の割合を結果のアルファに掛ける。合計 0% は等分してアルファを 0 にする。
+- `none` は変換時に 0 とし、R・G・B と X・Y・Z の対応を変換後に復元する。類似成分のない色空間では3成分すべてが欠落した場合にまとめて引き継ぐ。アルファを含め片方だけ欠落した成分は事前乗算前に他方から補う。表列背景や `opacity` との合成は既存経路を使う。
+- 現行維持: 色名・16進・各色関数・`transparent`、単独の `currentcolor` と、既存の `srgb`・`srgb-linear`・`oklab`・`lab` 補間。不正な宣言だけを無視する。
+- 未対応: 他の補間空間（`xyz-d65`・`xyz-d50` を含む。入力色の `color()` では使用可）、補間空間の省略、色相補間法、2色以外、入れ子、`currentcolor` 混合、相対色、`light-dark()`、カスタム色空間、厳密なガマットマッピング、背景画像、複数の半透明祖先の厳密なグループ合成。
