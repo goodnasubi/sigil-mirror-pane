@@ -172,8 +172,8 @@ class HslColorSyntaxTests(unittest.TestCase):
             "hsl(120%, 100%, 50%)",
             "hsl(120, 100px, 50%)",
             "hsl(120, 100%, 50%, 0.5px)",
-            "hsl(none 100% 50%)",
-            "hsl(120 100% 50% / none)",
+            "hsl(none, 100%, 50%)",
+            "hsl(120, 100%, 50%, none)",
             "hsl (120, 100%, 50%)",
             "hsl(1e500, 100%, 50%)",
         ]
