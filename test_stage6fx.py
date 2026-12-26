@@ -177,7 +177,7 @@ class ColorMixSrgbTests(unittest.TestCase):
             "color-mix(in, red, blue)",
             "color-mix(in oklch, red, blue)",
             "color-mix(in hsl, red, blue)",
-            "color-mix(in lab, red, blue)",
+            "color-mix(in lch, red, blue)",
             "color-mix(in display-p3, red, blue)",
             "color-mix(in unknown, red, blue)",
             "color-mix(in srgb shorter hue, red, blue)",
@@ -219,7 +219,7 @@ class ColorMixSrgbTests(unittest.TestCase):
             with self.subTest(bad=bad):
                 self.assertIsNone(css_color(bad))
 
-        html = '<p style="color:#112233;color:color-mix(in lab, red, blue);background-color:red">A</p>'
+        html = '<p style="color:#112233;color:color-mix(in lch, red, blue);background-color:red">A</p>'
         self.assertEqual(
             layout(html.encode(), 320, 100),
             layout(b'<p style="color:#112233;background-color:red">A</p>', 320, 100),
