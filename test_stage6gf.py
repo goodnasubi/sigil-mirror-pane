@@ -104,7 +104,7 @@ class ColorMixRec2020Tests(unittest.TestCase):
         invalid = [
             "color-mix(red, blue)",
             "color-mix(in display-p4, red, blue)",
-            "color-mix(in xyz-d65, red, blue)",
+            "color-mix(in oklch, red, blue)",
             "color-mix(in rec2020 longer hue, red, blue)",
             "color-mix(in rec2020, red)",
             "color-mix(in rec2020, red, blue, red)",
