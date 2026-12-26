@@ -120,8 +120,6 @@ class RgbColorSyntaxTests(unittest.TestCase):
             "rgb(255 0 0 /)",
             "rgb(255, 0, 0 / 0.5)",
             "rgb(255 0 0, 0.5)",
-            "rgb(none 0 0)",
-            "rgb(255 0 0 / none)",
             "rgb(255px, 0, 0)",
             "rgb (255, 0, 0)",
         ]

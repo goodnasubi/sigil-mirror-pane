@@ -118,8 +118,6 @@ class LabNoneTests(unittest.TestCase):
             "lab(50% none none / inf)",
             "lab(50% none none / NaN)",
             # 他の色関数の none 成分は本段対象外で無効のまま
-            "rgb(none 0 0)",
-            "rgba(none 0 0 / 0.5)",
             "hsl(none 50% 50%)",
             "hsla(none 50% 50% / 0.5)",
             "hwb(none 0% 0%)",

@@ -50,7 +50,7 @@ class OklabNoneTests(unittest.TestCase):
             "oklab(50% none nonepx)", "oklab(none 1e500 0)", "oklab(50% none NaN)",
             "oklab(50% none none / inf)", "oklab(50% none none / none%)",
             "oklab(none none none / none 1)", "oklab(none none none / none / 1)",
-            "rgb(none 0 0)", "color(srgb 1 0 0 / none)",
+            "color(srgb 1 0 0 / none)",
         ]:
             with self.subTest(bad=bad):
                 self.assertIsNone(css_color(bad))

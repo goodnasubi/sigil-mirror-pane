@@ -831,7 +831,7 @@ def parse_rgb_component(token, max_value):
     if not match:
         return None
     raw = float(match[1])
-    if math.isnan(raw):
+    if not math.isfinite(raw):
         return None
     percent = bool(match[2])
     value = raw * max_value / 100 if percent else raw
@@ -1120,7 +1120,8 @@ def css_color(value):
         hex_color = "#" + digits[:6]
         alpha_byte = int(digits[6:], 16)
         return hex_color if alpha_byte == 255 else (hex_color, alpha_byte / 255)
-    if value.endswith(")") and (value.startswith("rgb(") or value.startswith("rgba(")):
+    lower = value.lower()
+    if lower.endswith(")") and (lower.startswith("rgb(") or lower.startswith("rgba(")):
         body = value[value.index("(") + 1:-1].strip()
         if not body:
             return None
@@ -1148,6 +1149,10 @@ def css_color(value):
                     return None
                 alpha_token = None
             legacy = False
+            # 段6ft: 空白区切り＋/ 形式では欠落成分 none を直接描画で 0 として扱う。
+            rgb_tokens = ["0" if token.lower() == "none" else token for token in rgb_tokens]
+            if alpha_token is not None and alpha_token.lower() == "none":
+                alpha_token = "0"
         channels = []
         kinds = set()
         for token in rgb_tokens:
@@ -1167,7 +1172,6 @@ def css_color(value):
             alpha = parsed[0]
         hex_color = f"#{channels[0]:02x}{channels[1]:02x}{channels[2]:02x}"
         return hex_color if alpha == 1.0 else (hex_color, alpha)
-    lower = value.lower()
     if lower.endswith(")") and (lower.startswith("hsl(") or lower.startswith("hsla(")):
         body = value[value.index("(") + 1:-1].strip()
         if not body:
