@@ -1,6 +1,6 @@
 """段6eu　vertical-align: middle / bottom で、セルの枠・背景はセル箱全体に固定し、内容だけを揃える。
 
-仕様の整理（この環境ではネットワーク制限で仕様本文を直接参照できず、README 段6br・6bx・6es・6et の記録と
+仕様の整理（この環境ではネットワーク制限で仕様本文を直接参照できず、docs/spec の段6br・6bx・6es・6et の記録と
 CSS 2.1 §17.5.3 の記憶に依拠）:
 - CSS 2.1 §17.5.3 / CSS Tables 3: セルの箱は行の高さいっぱいに広がり、枠・背景もその箱に描かれる。
   vertical-align（baseline / top / middle / bottom）が決めるのは、セルの箱の中での内容の位置だけ（定義あり）。
