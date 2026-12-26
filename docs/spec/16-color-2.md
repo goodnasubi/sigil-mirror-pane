@@ -341,3 +341,10 @@
 - 割合は色の前後に指定できる。省略時の補完、正規化、合計100%未満のアルファ調整、合計0%の扱い、下地・`opacity`・表列背景との合成は段6fx〜6geと同じ。`none` は R/X・G/Y・B/Z の対応を変換後に復元し、片方の欠落を相手から補う。類似成分がない場合は3成分すべてが欠落したときにまとめて引き継ぐ。
 - 現行維持: 色名・16進・各色関数・`transparent`、単独の `currentcolor`、既存の `srgb`・`srgb-linear`・`oklab`・`lab`・`xyz`・`display-p3`・`a98-rgb`・`prophoto-rgb` 補間。不正な宣言だけを無視する。`test_stage6fx.py`・`test_stage6gc.py`・`test_stage6gd.py`・`test_stage6ge.py` の未対応代表例は `in rec2020` から `in xyz-d65` へ差し替えた。`MAX_*`・信頼境界は変更せず、画像・動画・サブリソース取得はしない。回帰試験は `test_stage6gf.py`。
 - 未対応: 他の補間空間（`display-p3-linear`・`xyz-d50`・`xyz-d65`・`oklch`・`lch`・`hsl`・`hwb` など）、補間空間の省略、色相補間法、2色以外、入れ子、`currentcolor` 混合、相対色、`light-dark()`、カスタム色空間、厳密なガマットマッピング、背景画像、複数の半透明祖先の厳密なグループ合成。
+
+## 段6gg　`color-mix()`（`display-p3-linear` 補間）
+
+- 対応範囲: 文字色・背景色・枠色などで `color-mix(in display-p3-linear, red 30%, blue)` を受け付ける（結果は `#9500da`。`display-p3` 補間では `#4d08bd`、`rec2020` 補間では `#7711bf`）。関数名・`in`・色空間名は大小文字を区別しない。2色を線形 Display P3（D65）に変換してアルファ事前乗算で補間し、乗算を戻してから sRGB に変換して、最後に各成分を 0〜1 に切り詰めて8ビットに丸める。`color(display-p3 …)` の入力は伝達関数の逆変換だけで線形化する。欠落成分がなければ、線形空間どうしの補間（`srgb-linear`・`xyz`）と同じ色になる。
+- 割合・アルファ・`none` は段6fx〜6gf と同じ規則。R・G・B（XYZ の入力は X・Y・Z）の欠落を引き継ぎ、類似成分のない色空間では3成分すべてが欠落した場合にまとめて引き継ぐ。
+- 現行維持: 色名・16進・各色関数・`transparent`、単独の `currentcolor` と、既存の `srgb`・`srgb-linear`・`oklab`・`lab`・`xyz`・`display-p3`・`a98-rgb`・`prophoto-rgb`・`rec2020` 補間。不正な宣言だけを無視する。回帰試験は `test_stage6gg.py`。
+- 未対応: 入力色の `color(display-p3-linear …)`、他の補間空間（`xyz-d50`・`xyz-d65`・`oklch`・`lch`・`hsl`・`hwb`）、補間空間の省略、色相補間法、2色以外、入れ子、`currentcolor` 混合、相対色、`light-dark()`、カスタム色空間、厳密なガマットマッピング、背景画像、複数の半透明祖先の厳密なグループ合成。
