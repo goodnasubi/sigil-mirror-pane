@@ -13,16 +13,19 @@ Under active staged development; it handles a growing subset of HTML/CSS/JS and 
 ```bash
 git clone https://github.com/goodnasubi/sigil-mirror-pane
 cd sigil-mirror-pane
+python3 -B viewer.py
 ```
 
-Build, test and usage commands are documented in the Japanese README of this repository; follow them exactly rather than guessing. Components written in Sigil need the Sigil toolchain from https://github.com/goodnasubi/sigil (build from source with Cargo).
+Usage and test commands are in the short Japanese README.md; follow them exactly rather than guessing. Components written in Sigil need the Sigil toolchain from https://github.com/goodnasubi/sigil (build from source with Cargo).
 
 ## Read next
 
-- README.md (Japanese)
-- docs/
-- kagami.py
+- README.md (Japanese, short entrance: what this is, current status, constraints, usage, tests)
+- docs/spec/README.md (Japanese index of the per-stage specification records)
+- docs/spec/ (Japanese, per-stage supported scope and known limitations, split by topic)
+
+Do not read the whole specification under docs/spec/. Search for the relevant stage number or keyword (for example `段6fr`, `oklch`, `border-collapse`) and read only the matching section. New stage records go into the relevant docs/spec/ file plus one line in docs/spec/README.md, not into README.md.
 
 ## 日本語の要約
 
-このリポジトリの文書は主に日本語です。詳細は README.md（日本語）を参照してください。このファイルは、AIエージェントと海外の開発者向けの英語の入口です。食い違いがある場合は日本語文書が正です。
+このリポジトリの文書は主に日本語です。入口は短い README.md、段ごとの対応範囲と未対応事項の詳細は docs/spec/ 配下に分野ごとに分かれています。全文を読まず、関係する段番号やキーワードで検索して該当する節だけを読んでください。このファイルは、AIエージェントと海外の開発者向けの英語の入口です。食い違いがある場合は日本語文書が正です。

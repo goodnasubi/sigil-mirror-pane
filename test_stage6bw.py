@@ -190,7 +190,7 @@ class InlineTableWrapTests(unittest.TestCase):
         self.assertEqual(at(got, "after words here"), (0, 20))
 
     def test_following_text_wraps_by_character_like_plain_text(self):
-        # 単語境界の折り返しは行わない（README の方針）。表の後ろでも通常の文字と同じ送りで折り返す。
+        # 単語境界の折り返しは行わない（docs/spec の記録の方針）。表の後ろでも通常の文字と同じ送りで折り返す。
         plain = spots("a" * 10 + "after words here")
         table = spots(self.CELL % ("a" * 10) + "after words here")
         self.assertEqual("".join(t for t, _, _ in plain), "".join(t for t, _, _ in table))

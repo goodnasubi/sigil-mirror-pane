@@ -1,6 +1,6 @@
 """段6er　表の max-height と、指定の height が内容より高いときの行高配分（display:table と inline-table、通常グリッドと縦並び）。
 
-仕様の整理（CSS 2.1 §17.5.3 / CSS Tables 3。この環境ではネットワーク制限で仕様本文を直接参照できず、README 段6bw・6bx・6eq の記録に依拠）:
+仕様の整理（CSS 2.1 §17.5.3 / CSS Tables 3。この環境ではネットワーク制限で仕様本文を直接参照できず、docs/spec の段6bw・6bx・6eq の記録に依拠）:
 - 表の height は最小の高さで、内容が高ければ内容に合わせる（定義あり。段6eq で inline-table も合わせた）。
 - 表の min-height / max-height の効果、および余った高さを行へどう配るかは CSS 2.1 が未定義。現行（段6bw・6bx）は、
   height を max-height で抑え、min-height を優先し、余りを行へ等しく配る（端数は最後の行）。これを根拠つきで固定する。

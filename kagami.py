@@ -1884,7 +1884,7 @@ def border_box_width(spec, edges):
 def border_box_height(value, edges):
     # 段6by: height / min-height / max-height も同様に、上下の padding・border を差し引いて内容の高さにする。
     # 上下 padding が calc() で % を含む場合は、基準（包含ブロックの幅）が枠の作成時に定まらないため、
-    # % の分は差し引かない（cq 単位の分は差し引く）。未対応の組み合わせとして README に明記する。
+    # % の分は差し引かない（cq 単位の分は差し引く）。未対応の組み合わせとして docs/spec の記録に明記する。
     if value is None or not edges:
         return value
     pair = (edges[0], edges[2])
