@@ -1324,7 +1324,7 @@ def css_color(value):
         hex_color = f"#{r:02x}{g:02x}{b:02x}"
         return hex_color if alpha == 1.0 else (hex_color, alpha)
     if lower.endswith(")") and lower.startswith("lch("):
-        # 段6fd: lch()。lab() の極座標形式。空白区切り（と / のアルファ）だけを受け付ける。カンマ区切り・相対色構文・none は無効。
+        # 段6fd: lch()。lab() の極座標形式。空白区切り（と / のアルファ）だけを受け付ける。カンマ区切り・相対色構文は無効。
         body = value[value.index("(") + 1:-1].strip()
         if not body or "," in body:
             return None
@@ -1342,6 +1342,10 @@ def css_color(value):
             if len(lch_tokens) != 3:
                 return None
             alpha_token = None
+        # 段6fq: 直接描画では欠落成分を 0（色相は 0 度）として変換する。
+        lch_tokens = ["0" if token.lower() == "none" else token for token in lch_tokens]
+        if alpha_token is not None and alpha_token.lower() == "none":
+            alpha_token = "0"
         l_match = RGB_COMPONENT.fullmatch(lch_tokens[0])
         c_match = RGB_COMPONENT.fullmatch(lch_tokens[1])
         if not l_match or not c_match:
