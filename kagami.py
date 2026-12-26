@@ -1506,8 +1506,11 @@ def css_color(value):
         # 段6fk: prophoto-rgb を追加。
         # 段6fl: rec2020 を追加。
         # 段6fm: xyz（xyz-d65 の別名）を追加。
-        # 段6fn: xyz-d50 を追加。空白区切り（と / のアルファ）だけを受け付け、
-        # カンマ区切り・相対色構文・none・他の色空間名・カスタム色空間（--*）は無効。
+        # 段6fn: xyz-d50 を追加。
+        # 段6fo: xyz-d65 を追加。
+        # 段6fw: 定義済み色空間すべてで各成分・アルファの欠落成分 none を受け付け、
+        # 直接描画では 0 として扱う。空白区切り（と / のアルファ）だけを受け付け、
+        # カンマ区切り・相対色構文・他の色空間名・カスタム色空間（--*）は無効。
         body = value[value.index("(") + 1:-1].strip()
         if not body or "," in body:
             return None
@@ -1532,6 +1535,9 @@ def css_color(value):
             return None
         raw_channels = []
         for token in color_tokens[1:]:
+            if token.lower() == "none":
+                raw_channels.append(0.0)
+                continue
             match = RGB_COMPONENT.fullmatch(token)
             if not match:
                 return None
@@ -1566,14 +1572,17 @@ def css_color(value):
             r, g, b = (max(0, min(255, round(max(0.0, min(1.0, c)) * 255))) for c in raw_channels)
         alpha = 1.0
         if alpha_token is not None:
-            a_match = RGB_COMPONENT.fullmatch(alpha_token)
-            if not a_match:
-                return None
-            a_raw = float(a_match[1])
-            if not math.isfinite(a_raw):
-                return None
-            a_val = a_raw / 100.0 if a_match[2] else a_raw
-            alpha = max(0.0, min(1.0, a_val))
+            if alpha_token.lower() == "none":
+                alpha = 0.0
+            else:
+                a_match = RGB_COMPONENT.fullmatch(alpha_token)
+                if not a_match:
+                    return None
+                a_raw = float(a_match[1])
+                if not math.isfinite(a_raw):
+                    return None
+                a_val = a_raw / 100.0 if a_match[2] else a_raw
+                alpha = max(0.0, min(1.0, a_val))
         hex_color = f"#{r:02x}{g:02x}{b:02x}"
         return hex_color if alpha == 1.0 else (hex_color, alpha)
 
