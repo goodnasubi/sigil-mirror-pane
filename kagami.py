@@ -1085,6 +1085,22 @@ def _xyz50_to_xyz65(x50, y50, z50):
     return x65, y65, z65
 
 
+def _xyz65_to_xyz50(x65, y65, z65):
+    x50 = 1.0479297925449969 * x65 + 0.022946870601609652 * y65 - 0.05019226628920524 * z65
+    y50 = 0.02962780877005599 * x65 + 0.9904344267538799 * y65 - 0.017073799063418826 * z65
+    z50 = -0.009243040646204504 * x65 + 0.015055191490298152 * y65 + 0.7518742814281371 * z65
+    return x50, y50, z50
+
+
+def _xyz65_to_lab(x65, y65, z65):
+    # CSS Color Module Level 4 §19 (conversions.js) の D65_to_D50（Bradford）と XYZ_to_Lab。
+    def f(v):
+        return _cbrt(v) if v > LAB_EPSILON else (LAB_KAPPA * v + 16.0) / 116.0
+
+    fx, fy, fz = (f(v / white) for v, white in zip(_xyz65_to_xyz50(x65, y65, z65), LAB_D50))
+    return 116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz)
+
+
 def _cbrt(val):
     if hasattr(math, "cbrt"):
         return math.cbrt(val)
@@ -1123,8 +1139,8 @@ def _xyz65_to_rgb(x65, y65, z65):
     return _linear_srgb_to_rgb(lr, lg, lb)
 
 
-def _lab_to_xyz65(lightness, a_axis, b_axis):
-    l_clamped = max(0.0, min(100.0, lightness))
+def _lab_to_xyz65(lightness, a_axis, b_axis, clamp_l=True):
+    l_clamped = max(0.0, min(100.0, lightness)) if clamp_l else lightness
     lightness116 = l_clamped / 116.0
     a500 = a_axis / 500.0
     b200 = b_axis / 200.0
@@ -1133,15 +1149,15 @@ def _lab_to_xyz65(lightness, a_axis, b_axis):
     f2 = f1 - b200
 
     x_r = min(f0, 1e90) ** 3 if f0 > LAB_CBRT_EPSILON else (lightness116 + a500) * (116.0 / LAB_KAPPA)
-    y_r = ((l_clamped + 16.0) / 116.0) ** 3 if l_clamped > LAB_KAPPA * LAB_EPSILON else l_clamped / LAB_KAPPA
+    y_r = (min(l_clamped + 16.0, 1e92) / 116.0) ** 3 if l_clamped > LAB_KAPPA * LAB_EPSILON else l_clamped / LAB_KAPPA
     z_r = min(f2, 1e90) ** 3 if f2 > LAB_CBRT_EPSILON else (lightness116 - b200) * (116.0 / LAB_KAPPA)
 
     x50, y50, z50 = x_r * LAB_D50[0], y_r * LAB_D50[1], z_r * LAB_D50[2]
     return _xyz50_to_xyz65(x50, y50, z50)
 
 
-def _lab_to_srgb_float(lightness, a_axis, b_axis):
-    return _xyz65_to_srgb_float(*_lab_to_xyz65(lightness, a_axis, b_axis))
+def _lab_to_srgb_float(lightness, a_axis, b_axis, clamp_l=True):
+    return _xyz65_to_srgb_float(*_lab_to_xyz65(lightness, a_axis, b_axis, clamp_l=clamp_l))
 
 
 def lab_to_rgb(lightness, a_axis, b_axis):
@@ -1151,6 +1167,10 @@ def lab_to_rgb(lightness, a_axis, b_axis):
 
 
 def _oklab_to_srgb_float(lightness, a_axis, b_axis, clamp_l=True):
+    return _xyz65_to_srgb_float(*_oklab_to_xyz65(lightness, a_axis, b_axis, clamp_l=clamp_l))
+
+
+def _oklab_to_xyz65(lightness, a_axis, b_axis, clamp_l=True):
     l_val = max(0.0, min(1.0, lightness)) if clamp_l else lightness
     peak = max(abs(a_axis), abs(b_axis)) if clamp_l else max(abs(l_val), abs(a_axis), abs(b_axis))
     if peak > 1e90:
@@ -1172,7 +1192,7 @@ def _oklab_to_srgb_float(lightness, a_axis, b_axis, clamp_l=True):
     y65 = -0.0405757452148008 * l_c + 1.1122868032803170 * m_c - 0.0717110580655164 * s_c
     z65 = -0.0763729366746601 * l_c - 0.4214933324022432 * m_c + 1.5869240198367816 * s_c
 
-    return _xyz65_to_srgb_float(x65, y65, z65)
+    return x65, y65, z65
 
 
 def oklab_to_rgb(lightness, a_axis, b_axis):
@@ -1717,8 +1737,18 @@ def _parse_mix_percentage(token):
     return val
 
 
+def _srgb_to_mix_space(r, g, b, target):
+    # target は "oklab" または "lab"。
+    xyz = _linear_srgb_to_xyz65(_srgb_to_linear(r), _srgb_to_linear(g), _srgb_to_linear(b))
+    return _xyz65_to_mix_space(xyz, target)
+
+
+def _xyz65_to_mix_space(xyz, target):
+    return _xyz65_to_lab(*xyz) if target == "lab" else _xyz65_to_oklab(*xyz)
+
+
 def _parse_color_to_srgb(value, target="srgb"):
-    # color-mix() の引数色を (c0, c1, c2, alpha) に変換する（target="srgb" は sRGB、target="oklab" は Oklab）。
+    # color-mix() の引数色を (c0, c1, c2, alpha) に変換する（target="srgb" は sRGB、target="oklab" は Oklab、target="lab" は CIE Lab（D50））。
     # 各成分は float または None（欠落成分 none）。入れ子の color-mix()・light-dark()・相対色構文・currentcolor は無効（None）。
     lower = value.lower()
     if lower == "transparent":
@@ -1726,21 +1756,21 @@ def _parse_color_to_srgb(value, target="srgb"):
     if lower in NAMED_COLORS:
         h = NAMED_COLORS[lower]
         r, g, b = int(h[1:3], 16) / 255.0, int(h[3:5], 16) / 255.0, int(h[5:7], 16) / 255.0
-        return (*_srgb_to_oklab(r, g, b), 1.0) if target == "oklab" else (r, g, b, 1.0)
+        return (*_srgb_to_mix_space(r, g, b, target), 1.0) if target != "srgb" else (r, g, b, 1.0)
     if re.fullmatch(r"#[0-9a-f]{3}", lower):
         r, g, b = int(lower[1] * 2, 16) / 255.0, int(lower[2] * 2, 16) / 255.0, int(lower[3] * 2, 16) / 255.0
-        return (*_srgb_to_oklab(r, g, b), 1.0) if target == "oklab" else (r, g, b, 1.0)
+        return (*_srgb_to_mix_space(r, g, b, target), 1.0) if target != "srgb" else (r, g, b, 1.0)
     if re.fullmatch(r"#[0-9a-f]{4}", lower):
         r, g, b = int(lower[1] * 2, 16) / 255.0, int(lower[2] * 2, 16) / 255.0, int(lower[3] * 2, 16) / 255.0
         a = int(lower[4] * 2, 16) / 255.0
-        return (*_srgb_to_oklab(r, g, b), a) if target == "oklab" else (r, g, b, a)
+        return (*_srgb_to_mix_space(r, g, b, target), a) if target != "srgb" else (r, g, b, a)
     if re.fullmatch(r"#[0-9a-f]{6}", lower):
         r, g, b = int(lower[1:3], 16) / 255.0, int(lower[3:5], 16) / 255.0, int(lower[5:7], 16) / 255.0
-        return (*_srgb_to_oklab(r, g, b), 1.0) if target == "oklab" else (r, g, b, 1.0)
+        return (*_srgb_to_mix_space(r, g, b, target), 1.0) if target != "srgb" else (r, g, b, 1.0)
     if re.fullmatch(r"#[0-9a-f]{8}", lower):
         r, g, b = int(lower[1:3], 16) / 255.0, int(lower[3:5], 16) / 255.0, int(lower[5:7], 16) / 255.0
         a = int(lower[7:9], 16) / 255.0
-        return (*_srgb_to_oklab(r, g, b), a) if target == "oklab" else (r, g, b, a)
+        return (*_srgb_to_mix_space(r, g, b, target), a) if target != "srgb" else (r, g, b, a)
     if not lower.endswith("(") and lower.endswith(")"):
         if lower.startswith("rgb(") or lower.startswith("rgba("):
             body = value[value.index("(") + 1:-1].strip()
@@ -1793,11 +1823,11 @@ def _parse_color_to_srgb(value, target="srgb"):
                     if parsed is None:
                         return None
                     alpha = parsed[0]
-            if target == "oklab":
+            if target != "srgb":
                 if all(c is None for c in channels):
                     return None, None, None, alpha
                 try:
-                    return (*_srgb_to_oklab(*(0.0 if c is None else c for c in channels)), alpha)
+                    return (*_srgb_to_mix_space(*(0.0 if c is None else c for c in channels), target), alpha)
                 except OverflowError:
                     return None
             return channels[0], channels[1], channels[2], alpha
@@ -1858,8 +1888,8 @@ def _parse_color_to_srgb(value, target="srgb"):
             if all_missing:
                 return None, None, None, alpha
             r, g, b = _hsl_to_srgb_float(hue, sl_values[0], sl_values[1])
-            if target == "oklab":
-                okl, oka, okb = _srgb_to_oklab(r, g, b)
+            if target != "srgb":
+                okl, oka, okb = _srgb_to_mix_space(r, g, b, target)
                 if missing[2]:
                     okl = None
                 if missing[0] and missing[1]:
@@ -1911,7 +1941,7 @@ def _parse_color_to_srgb(value, target="srgb"):
             if all_missing:
                 return None, None, None, alpha
             r, g, b = _hwb_to_srgb_float(hue, wb_values[0], wb_values[1])
-            return (*_srgb_to_oklab(r, g, b), alpha) if target == "oklab" else (r, g, b, alpha)
+            return (*_srgb_to_mix_space(r, g, b, target), alpha) if target != "srgb" else (r, g, b, alpha)
 
         if lower.startswith("lab("):
             body = value[value.index("(") + 1:-1].strip()
@@ -1974,8 +2004,11 @@ def _parse_color_to_srgb(value, target="srgb"):
                     alpha = max(0.0, min(1.0, a_val))
             if all_missing:
                 return None, None, None, alpha
-            if target == "oklab":
-                okl, oka, okb = _xyz65_to_oklab(*_lab_to_xyz65(l_val, ab_values[0], ab_values[1]))
+            if target != "srgb":
+                if target == "lab":
+                    okl, oka, okb = l_val, ab_values[0], ab_values[1]
+                else:
+                    okl, oka, okb = _xyz65_to_oklab(*_lab_to_xyz65(l_val, ab_values[0], ab_values[1]))
                 return (
                     None if missing[0] else okl,
                     None if missing[1] else oka,
@@ -2040,10 +2073,13 @@ def _parse_color_to_srgb(value, target="srgb"):
             if all_missing:
                 return None, None, None, alpha
             radians = math.radians(hue)
-            if target == "oklab":
-                okl, oka, okb = _xyz65_to_oklab(
-                    *_lab_to_xyz65(l_val, c_val * math.cos(radians), c_val * math.sin(radians))
-                )
+            if target != "srgb":
+                if target == "lab":
+                    okl, oka, okb = l_val, c_val * math.cos(radians), c_val * math.sin(radians)
+                else:
+                    okl, oka, okb = _xyz65_to_oklab(
+                        *_lab_to_xyz65(l_val, c_val * math.cos(radians), c_val * math.sin(radians))
+                    )
                 if missing[0]:
                     okl = None
                 if missing[1] and missing[2]:
@@ -2110,7 +2146,9 @@ def _parse_color_to_srgb(value, target="srgb"):
                     alpha = max(0.0, min(1.0, a_val))
             if all_missing:
                 return None, None, None, alpha
-            if target == "oklab":
+            if target != "srgb":
+                if target == "lab":
+                    l_val, *ab_values = _xyz65_to_lab(*_oklab_to_xyz65(l_val, ab_values[0], ab_values[1]))
                 return (
                     None if missing[0] else l_val,
                     None if missing[1] else ab_values[0],
@@ -2175,11 +2213,15 @@ def _parse_color_to_srgb(value, target="srgb"):
             if all_missing:
                 return None, None, None, alpha
             radians = math.radians(hue)
-            if target == "oklab":
-                okl = None if missing[0] else l_val
+            if target != "srgb":
+                okl, oka, okb = l_val, c_val * math.cos(radians), c_val * math.sin(radians)
+                if target == "lab":
+                    okl, oka, okb = _xyz65_to_lab(*_oklab_to_xyz65(okl, oka, okb))
+                if missing[0]:
+                    okl = None
                 if missing[1] and missing[2]:
-                    return okl, None, None, alpha
-                return okl, c_val * math.cos(radians), c_val * math.sin(radians), alpha
+                    oka = okb = None
+                return okl, oka, okb, alpha
             r, g, b = _oklab_to_srgb_float(l_val, c_val * math.cos(radians), c_val * math.sin(radians))
             return r, g, b, alpha
 
@@ -2235,18 +2277,18 @@ def _parse_color_to_srgb(value, target="srgb"):
                         return None
                     a_val = a_raw / 100.0 if a_match[2] else a_raw
                     alpha = max(0.0, min(1.0, a_val))
-            if target == "oklab":
+            if target != "srgb":
                 if all(missing_flags):
                     return None, None, None, alpha
                 try:
                     if space == "xyz":
-                        oklab = _xyz65_to_oklab(*raw_channels)
+                        oklab = _xyz65_to_mix_space(raw_channels, target)
                     elif space == "xyz-d50":
-                        oklab = _xyz65_to_oklab(*_xyz50_to_xyz65(*raw_channels))
+                        oklab = _xyz65_to_mix_space(_xyz50_to_xyz65(*raw_channels), target)
                     elif space == "srgb-linear":
-                        oklab = _xyz65_to_oklab(*_linear_srgb_to_xyz65(*raw_channels))
+                        oklab = _xyz65_to_mix_space(_linear_srgb_to_xyz65(*raw_channels), target)
                     elif space == "srgb":
-                        oklab = _srgb_to_oklab(*raw_channels)
+                        oklab = _srgb_to_mix_space(*raw_channels, target)
                     else:
                         rows, to_linear = {
                             "display-p3": (_P3_TO_SRGB_ROWS, _srgb_to_linear),
@@ -2256,7 +2298,7 @@ def _parse_color_to_srgb(value, target="srgb"):
                         }[space]
                         lin = [to_linear(c) for c in raw_channels]
                         lin_srgb = tuple(sum(k * v for k, v in zip(row, lin)) for row in rows)
-                        oklab = _xyz65_to_oklab(*_linear_srgb_to_xyz65(*lin_srgb))
+                        oklab = _xyz65_to_mix_space(_linear_srgb_to_xyz65(*lin_srgb), target)
                 except OverflowError:
                     return None
                 return (*oklab, alpha)
@@ -2287,7 +2329,7 @@ def _parse_color_to_srgb(value, target="srgb"):
 
 
 def _parse_color_mix(value):
-    # 段6fx・6fy・6fz: CSS Color 5 の color-mix() を2色・非入れ子に限定する。
+    # 段6fx・6fy・6fz・6ga: CSS Color 5 の color-mix() を2色・非入れ子に限定する。
     body = value[value.index("(") + 1:-1].strip()
     if not body:
         return None
@@ -2298,9 +2340,9 @@ def _parse_color_mix(value):
     if len(method_tokens) != 2 or method_tokens[0] != "in":
         return None
     space = method_tokens[1]
-    if space not in ("srgb", "srgb-linear", "oklab"):
+    if space not in ("srgb", "srgb-linear", "oklab", "lab"):
         return None
-    target = "oklab" if space == "oklab" else "srgb"
+    target = space if space in ("oklab", "lab") else "srgb"
     items = []
     for part in parts[1:]:
         if not part:
@@ -2398,6 +2440,12 @@ def _parse_color_mix(value):
         out_rgb = _linear_srgb_to_srgb_float(*out_rgb)
     elif space == "oklab":
         out_rgb = _oklab_to_srgb_float(*out_rgb, clamp_l=False)
+    elif space == "lab":
+        # 極端な値が立方で溢れないよう、比を保って縮める（結果は 0〜1 に切り詰められる）。
+        peak = max(abs(c) for c in out_rgb)
+        if peak > 1e90:
+            out_rgb = [c * (1e90 / peak) for c in out_rgb]
+        out_rgb = _lab_to_srgb_float(*out_rgb, clamp_l=False)
     r, g, b = (_srgb_float_to_byte(c, snap=True) for c in out_rgb)
     hex_color = f"#{r:02x}{g:02x}{b:02x}"
     return hex_color if a_out == 1.0 else (hex_color, a_out)
