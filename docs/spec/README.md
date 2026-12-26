@@ -226,3 +226,4 @@
 | 段6gb　`color-mix()`（`xyz` 補間） | [16-color-2.md](16-color-2.md) |
 | 段6gc　`color-mix()`（`display-p3` 補間） | [16-color-2.md](16-color-2.md) |
 | 段6gd　`color-mix()`（`a98-rgb` 補間） | [16-color-2.md](16-color-2.md) |
+| 段6ge　`color-mix()`（`prophoto-rgb` 補間） | [16-color-2.md](16-color-2.md) |
