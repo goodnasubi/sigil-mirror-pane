@@ -175,7 +175,6 @@ class ColorMixSrgbTests(unittest.TestCase):
             "color-mix(red, blue)",
             "color-mix(srgb, red, blue)",
             "color-mix(in, red, blue)",
-            "color-mix(in oklab, red, blue)",
             "color-mix(in oklch, red, blue)",
             "color-mix(in hsl, red, blue)",
             "color-mix(in lab, red, blue)",
@@ -212,13 +211,15 @@ class ColorMixSrgbTests(unittest.TestCase):
             "color-mix(in srgb, red, blue",
             "color-mix(in srgb, red, blue))",
         ]
-        # 段6fy でも同じ不正引数・色相補間法を拒否する。
-        invalid += [v.replace("in srgb", "in srgb-linear", 1) for v in invalid if "in srgb" in v]
+        # 段6fy・6fz でも同じ不正引数・色相補間法を拒否する。
+        srgb_bad = [v for v in invalid if "in srgb" in v]
+        invalid += [v.replace("in srgb", "in srgb-linear", 1) for v in srgb_bad]
+        invalid += [v.replace("in srgb", "in oklab", 1) for v in srgb_bad]
         for bad in invalid:
             with self.subTest(bad=bad):
                 self.assertIsNone(css_color(bad))
 
-        html = '<p style="color:#112233;color:color-mix(in oklab, red, blue);background-color:red">A</p>'
+        html = '<p style="color:#112233;color:color-mix(in lab, red, blue);background-color:red">A</p>'
         self.assertEqual(
             layout(html.encode(), 320, 100),
             layout(b'<p style="color:#112233;background-color:red">A</p>', 320, 100),
