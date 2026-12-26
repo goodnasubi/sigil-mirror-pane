@@ -1082,6 +1082,14 @@ _XYZ65_TO_P3_ROWS = (
 )
 
 
+# CSS Color 4 conversions.js の XYZ_to_lin_a98rgb。
+_XYZ65_TO_A98_ROWS = (
+    (1829569 / 896150, -506331 / 896150, -308931 / 896150),
+    (-851781 / 878810, 1648619 / 878810, 36519 / 878810),
+    (16779 / 1248040, -147721 / 1248040, 1266979 / 1248040),
+)
+
+
 def _linear_srgb_to_xyz65(lr, lg, lb):
     return tuple(r0 * lr + r1 * lg + r2 * lb for r0, r1, r2 in _SRGB_TO_XYZ65_ROWS)
 
@@ -1741,11 +1749,11 @@ def _parse_mix_percentage(token):
     return val
 
 
-_RGB_LIKE_TARGETS = ("xyz", "display-p3")
+_RGB_LIKE_TARGETS = ("xyz", "display-p3", "a98-rgb")
 
 
 def _srgb_to_mix_space(r, g, b, target):
-    # target は "oklab"・"lab"・"xyz"・"display-p3" のいずれか。
+    # target は "oklab"・"lab"・"xyz"・"display-p3"・"a98-rgb" のいずれか。
     xyz = _linear_srgb_to_xyz65(_srgb_to_linear(r), _srgb_to_linear(g), _srgb_to_linear(b))
     return _xyz65_to_mix_space(xyz, target)
 
@@ -1753,6 +1761,9 @@ def _srgb_to_mix_space(r, g, b, target):
 def _xyz65_to_mix_space(xyz, target):
     if target == "xyz":
         return xyz
+    if target == "a98-rgb":
+        linear = (sum(k * v for k, v in zip(row, xyz)) for row in _XYZ65_TO_A98_ROWS)
+        return tuple(math.copysign(abs(c) ** (1 / _A98_GAMMA), c) for c in linear)
     if target == "display-p3":
         # Display P3 の伝達関数は sRGB と同じ。
         return _linear_srgb_to_srgb_float(*(sum(k * v for k, v in zip(row, xyz)) for row in _XYZ65_TO_P3_ROWS))
@@ -1760,7 +1771,7 @@ def _xyz65_to_mix_space(xyz, target):
 
 
 def _parse_color_to_srgb(value, target="srgb"):
-    # color-mix() の引数色を (c0, c1, c2, alpha) に変換する（target="srgb" は sRGB、target="oklab" は Oklab、target="lab" は CIE Lab（D50）、target="xyz" は XYZ（D65）、target="display-p3" は Display P3）。
+    # color-mix() の引数色を (c0, c1, c2, alpha) に変換する（target="srgb" は sRGB、target="oklab" は Oklab、target="lab" は CIE Lab（D50）、target="xyz" は XYZ（D65）、target="display-p3" は Display P3、target="a98-rgb" は A98 RGB）。
     # 各成分は float または None（欠落成分 none）。入れ子の color-mix()・light-dark()・相対色構文・currentcolor は無効（None）。
     lower = value.lower()
     if lower == "transparent":
@@ -2312,7 +2323,7 @@ def _parse_color_to_srgb(value, target="srgb"):
                 if all(missing_flags):
                     return None, None, None, alpha
                 try:
-                    if space == "display-p3" and target == "display-p3":
+                    if space == target and target in ("display-p3", "a98-rgb"):
                         coords = raw_channels  # 補間先と同じ空間は往復変換しない。
                     elif space == "xyz":
                         coords = _xyz65_to_mix_space(raw_channels, target)
@@ -2364,7 +2375,7 @@ def _parse_color_to_srgb(value, target="srgb"):
 
 
 def _parse_color_mix(value):
-    # 段6fx・6fy・6fz・6ga・6gb・6gc: CSS Color 5 の color-mix() を2色・非入れ子に限定する。
+    # 段6fx・6fy・6fz・6ga・6gb・6gc・6gd: CSS Color 5 の color-mix() を2色・非入れ子に限定する。
     body = value[value.index("(") + 1:-1].strip()
     if not body:
         return None
@@ -2375,9 +2386,9 @@ def _parse_color_mix(value):
     if len(method_tokens) != 2 or method_tokens[0] != "in":
         return None
     space = method_tokens[1]
-    if space not in ("srgb", "srgb-linear", "oklab", "lab", "xyz", "display-p3"):
+    if space not in ("srgb", "srgb-linear", "oklab", "lab", "xyz", "display-p3", "a98-rgb"):
         return None
-    target = space if space in ("oklab", "lab", "xyz", "display-p3") else "srgb"
+    target = space if space in ("oklab", "lab", "xyz", "display-p3", "a98-rgb") else "srgb"
     items = []
     for part in parts[1:]:
         if not part:
@@ -2477,6 +2488,8 @@ def _parse_color_mix(value):
         out_rgb = _predefined_rgb_to_srgb_float(out_rgb, _XYZ65_TO_SRGB_ROWS, _xyz_identity, 1.0)
     elif space == "display-p3":
         out_rgb = _predefined_rgb_to_srgb_float(out_rgb, _P3_TO_SRGB_ROWS, _srgb_to_linear, 2.4)
+    elif space == "a98-rgb":
+        out_rgb = _predefined_rgb_to_srgb_float(out_rgb, _A98_TO_SRGB_ROWS, _a98_to_linear, _A98_GAMMA)
     elif space == "oklab":
         out_rgb = _oklab_to_srgb_float(*out_rgb, clamp_l=False)
     elif space == "lab":

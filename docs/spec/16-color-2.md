@@ -320,3 +320,10 @@
 - 割合・アルファ・`none` は段6fx〜6gb と同じ規則。`none` は R・G・B（XYZ の入力は X・Y・Z）の対応を変換後に復元し、類似成分のない色空間では3成分すべてが欠落した場合にまとめて引き継ぐ。
 - 現行維持: 色名・16進・各色関数・`transparent`、単独の `currentcolor` と、既存の `srgb`・`srgb-linear`・`oklab`・`lab`・`xyz` 補間。不正な宣言だけを無視する。`test_stage6fx.py` の未対応代表例は `in display-p3` から `in rec2020` へ差し替えた。回帰試験は `test_stage6gc.py`。
 - 未対応: 他の補間空間（`display-p3-linear`・`a98-rgb`・`prophoto-rgb`・`rec2020`・`xyz-d50`・`xyz-d65`・`oklch`・`lch`・`hsl`・`hwb`）、補間空間の省略、色相補間法、2色以外、入れ子、`currentcolor` 混合、相対色、`light-dark()`、カスタム色空間、厳密なガマットマッピング、背景画像、複数の半透明祖先の厳密なグループ合成。
+
+## 段6gd　`color-mix()`（`a98-rgb` 補間）
+
+- 対応範囲: 文字色・背景色・枠色などで `color-mix(in a98-rgb, red 30%, blue)` は `#4b00b4` になる（`display-p3` では `#4d08bd`）。関数名・`in`・色空間名は大小文字を区別しない。XYZ（D65）から線形 A98 RGB に変換し、符号を保って絶対値を 256/563 乗する。`color(a98-rgb …)` は成分をそのまま使う。アルファ事前乗算で補間し、乗算を戻して段6fjの変換（ガンマ 563/256）で sRGB に戻す。最後に 0〜1 に切り詰めて8ビットに丸める。
+- 割合は色の前後に指定できる。省略時の補完、正規化、合計100%未満のアルファ調整、下地との合成は段6fx〜6gcと同じ。`none` は R/X・G/Y・B/Z の対応を変換後に復元し、片方の欠落を相手から補う。類似成分がない場合は3成分すべてが欠落したときにまとめて引き継ぐ。
+- 現行維持: 色名・16進・各色関数・`transparent`、単独の `currentcolor`、既存の `srgb`・`srgb-linear`・`oklab`・`lab`・`xyz`・`display-p3` 補間。不正な宣言だけを無視する。回帰試験は `test_stage6gd.py`。
+- 未対応: 他の補間空間（`display-p3-linear`・`prophoto-rgb`・`rec2020`・`xyz-d50`・`xyz-d65`・`oklch`・`lch`・`hsl`・`hwb` など）、補間空間の省略、色相補間法、2色以外、入れ子、`currentcolor` 混合、相対色、`light-dark()`、カスタム色空間、厳密なガマットマッピング、背景画像、複数の半透明祖先の厳密なグループ合成。
