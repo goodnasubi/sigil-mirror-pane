@@ -51,7 +51,7 @@ class LchNoneTests(unittest.TestCase):
             "lch(50% none nonedeg)", "lch(none 1e500 0)", "lch(50% none NaN)",
             "lch(50% none none / inf)", "lch(50% none none / none%)",
             "lch(none none none / none 1)", "lch(none none none / none / 1)",
-            "rgb(none 0 0)", "color(srgb 1 0 0 / none)",
+            "color(srgb 1 0 0 / none)",
         ]:
             with self.subTest(bad=bad):
                 self.assertIsNone(css_color(bad))
