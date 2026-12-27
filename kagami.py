@@ -2873,10 +2873,6 @@ def _mix_colors(value, depth, current_color=None, used_current=None):
     omitted_pct = (100.0 - specified_sum) / omitted if omitted else 0.0
     raw_pcts = [omitted_pct if pct is None else pct for _, pct in items]
     total = sum(raw_pcts)
-    if total > 0.0:
-        norm_pcts = [p / total for p in raw_pcts]
-    else:
-        norm_pcts = [0.0] * len(raw_pcts)
     alpha_mult = total / 100.0 if total < 100.0 else 1.0
     colors = [color for color, _ in items]
     if space == "srgb-linear":
@@ -2889,9 +2885,10 @@ def _mix_colors(value, depth, current_color=None, used_current=None):
         except OverflowError:
             return None
     # CSS Color 5 §3.3: 1色は変換のみ、2色以上は先頭から逐次混合（左畳み込み）する。
+    # 全体正規化は全割合への定数倍であり各段の比は不変のため、微小割合間の比を保つよう raw_pcts から直接計算する。
     acc_color = colors[0]
-    acc_pct = norm_pcts[0]
-    for next_color, next_pct in zip(colors[1:], norm_pcts[1:]):
+    acc_pct = raw_pcts[0]
+    for next_color, next_pct in zip(colors[1:], raw_pcts[1:]):
         combined = acc_pct + next_pct
         if combined > 0.0:
             w1 = acc_pct / combined

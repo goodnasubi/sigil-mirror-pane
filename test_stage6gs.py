@@ -117,6 +117,14 @@ class ColorMixMultiTests(unittest.TestCase):
             "#ffffff",
         )
 
+        # 先頭2色が微小割合で後続が大きい場合でも、全体正規化でゼロへ丸めず 1:2 の比を保持すること。
+        subnormal_expr = "color-mix(in srgb, red 1e-322%, blue 2e-322%, rgb(none 0 0) 100%)"
+        self.assertEqual(css_color(subnormal_expr), "#550000")
+        self.assertEqual(
+            layout(f'<p style="background-color:{subnormal_expr}">A</p>'.encode(), 320, 100),
+            layout(b'<p style="background-color:#550000">A</p>', 320, 100),
+        )
+
     def test_sequential_order_and_hue_methods(self):
         # 直交空間では順序に依らず重み付き平均と一致する（W3C CSS Color 5 §3.3 の例も含む）。
         self.assertEqual(css_color("color-mix(in oklab, teal, olive, blue)"),
