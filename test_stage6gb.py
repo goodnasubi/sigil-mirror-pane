@@ -91,10 +91,10 @@ class ColorMixXYZTests(unittest.TestCase):
 
     def test_invalid_declarations_ignored(self):
         invalid = [
-            "color-mix(in hwb shorter hue, red, blue)", "color-mix(in xyz_d50, red, blue)",
+            "color-mix(in hwb shorter, red, blue)", "color-mix(in xyz_d50, red, blue)",
             "color-mix(in xyz, red 1e999%, blue)",
             "color-mix(, red, blue)", "color-mix(in, red, blue)", "color-mix(in xyz red, blue)",
-            "color-mix(in foo, red, blue)", "color-mix(in lch longer hue, red, blue)", "color-mix(in xyz longer hue, red, blue)",
+            "color-mix(in foo, red, blue)", "color-mix(in lch longer, red, blue)", "color-mix(in xyz longer hue, red, blue)",
             "color-mix(in xyz, red)", "color-mix(in xyz, red, blue, red)", "color-mix(in xyz, red 10% 20%, blue)",
             "color-mix(in xyz, red -1%, blue)", "color-mix(in xyz, red 101%, blue)", "color-mix(in xyz, red 1px, blue)",
             "color-mix(in xyz, color-mix(in xyz, red, blue), blue)", "color-mix(in xyz, light-dark(red, blue), blue)",

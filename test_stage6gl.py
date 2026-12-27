@@ -94,13 +94,13 @@ class ColorMixLchTests(unittest.TestCase):
             "color-mix(in lch, red, blue,)",
             "color-mix(in lch, red, green, blue)",
             "color-mix(in lch, red 30%, blue, green)",
-            "color-mix(in lch shorter hue, red, blue)",
-            "color-mix(in lch longer hue, red, blue)",
-            "color-mix(in lch increasing hue, red, blue)",
-            "color-mix(in lch decreasing hue, red, blue)",
+            "color-mix(in lch shorter, red, blue)",
+            "color-mix(in lch longer, red, blue)",
+            "color-mix(in lch increasing, red, blue)",
+            "color-mix(in lch decreasing, red, blue)",
             "color-mix(in foo, red, blue)",
-            "color-mix(in hsl shorter hue, red, blue)",
-            "color-mix(in hwb shorter hue, red, blue)",
+            "color-mix(in hsl shorter, red, blue)",
+            "color-mix(in hwb shorter, red, blue)",
             "color-mix(in lch, red 10% 20%, blue)",
             "color-mix(in lch, 30% red 40%, blue)",
             "color-mix(in lch, red -1%, blue)",
@@ -126,7 +126,7 @@ class ColorMixLchTests(unittest.TestCase):
         for bad in invalid:
             with self.subTest(bad=bad):
                 self.assertIsNone(css_color(bad))
-        html = b'<p style="color:#112233;color:color-mix(in lch shorter hue, red, blue);background-color:red">A</p>'
+        html = b'<p style="color:#112233;color:color-mix(in lch shorter, red, blue);background-color:red">A</p>'
         self.assertEqual(
             layout(html, 320, 100),
             layout(b'<p style="color:#112233;background-color:red">A</p>', 320, 100),

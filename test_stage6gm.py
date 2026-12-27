@@ -130,12 +130,12 @@ class ColorMixHslTests(unittest.TestCase):
             "color-mix(in hsl, red, blue,)",
             "color-mix(in hsl, red, green, blue)",
             "color-mix(in hsl, red 30%, blue, green)",
-            "color-mix(in hsl shorter hue, red, blue)",
-            "color-mix(in hsl longer hue, red, blue)",
-            "color-mix(in hsl increasing hue, red, blue)",
-            "color-mix(in hsl decreasing hue, red, blue)",
+            "color-mix(in hsl shorter, red, blue)",
+            "color-mix(in hsl longer, red, blue)",
+            "color-mix(in hsl increasing, red, blue)",
+            "color-mix(in hsl decreasing, red, blue)",
             "color-mix(in foo, red, blue)",
-            "color-mix(in hwb shorter hue, red, blue)",
+            "color-mix(in hwb shorter, red, blue)",
             "color-mix(in hsl, red 10% 20%, blue)",
             "color-mix(in hsl, 30% red 40%, blue)",
             "color-mix(in hsl, red -1%, blue)",
@@ -161,7 +161,7 @@ class ColorMixHslTests(unittest.TestCase):
         for bad in invalid:
             with self.subTest(bad=bad):
                 self.assertIsNone(css_color(bad))
-        html = b'<p style="color:#112233;color:color-mix(in hsl shorter hue, red, blue);background-color:red">A</p>'
+        html = b'<p style="color:#112233;color:color-mix(in hsl shorter, red, blue);background-color:red">A</p>'
         self.assertEqual(
             layout(html, 320, 100),
             layout(b'<p style="color:#112233;background-color:red">A</p>', 320, 100),
