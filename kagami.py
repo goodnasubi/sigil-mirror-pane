@@ -3509,7 +3509,7 @@ def box_edges(props, color, parent, opacity, cq=None, block_auto=False, keep_hid
             ink = resolve_color(ink, parent.ink if current_ink is None else current_ink)
             if ink is None:
                 ink = color
-            if ink != "transparent":
+            elif ink != "transparent":
                 ink_rgb, ink_alpha = color_parts(ink)
                 ink = composite(ink_rgb, parent.paper, parent.background, opacity * ink_alpha)
         margin = props.get(("margin", side), 0)

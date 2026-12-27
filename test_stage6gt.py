@@ -271,6 +271,13 @@ class RelativeRgbTests(unittest.TestCase):
         border_fail_ref = '<div style="color:red;border:1px solid red">B</div>'
         self.assertEqual(layout(border_fail_html.encode(), 400, 100), layout(border_fail_ref.encode(), 400, 100))
 
+        # P2 (5067850391): opacity < 1 のとき枠色フォールバックで opacity を二重適用しない。
+        border_opacity_html = (
+            '<div style="color:red;opacity:0.5;border:1px solid rgb(from currentcolor calc(1 / (r - 255)) 0 0)">B</div>'
+        )
+        border_opacity_ref = '<div style="color:red;opacity:0.5;border:1px solid currentcolor">B</div>'
+        self.assertEqual(layout(border_opacity_html.encode(), 400, 100), layout(border_opacity_ref.encode(), 400, 100))
+
         # P2 (5067768143): 相対色と color-mix() の入れ子深さ上限 MAX_COLOR_MIX_DEPTH = 8 を向きに依らず統一。
         mix7 = "color-mix(in srgb, " * 7 + "red" + ")" * 7
         mix8 = "color-mix(in srgb, " * 8 + "red" + ")" * 8
