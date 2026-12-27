@@ -2267,8 +2267,9 @@ def _parse_color_to_srgb(value, target="srgb"):
                     alpha,
                 )
             if target == "hsl":
+                c_eff = 0.0 if c_val <= _LCH_EPSILON else c_val
                 light, sat, angle = _xyz65_to_mix_space(
-                    _lab_to_xyz65(l_val, c_val * math.cos(radians), c_val * math.sin(radians)),
+                    _lab_to_xyz65(l_val, c_eff * math.cos(radians), c_eff * math.sin(radians)),
                     target,
                 )
                 return (
@@ -2438,7 +2439,8 @@ def _parse_color_to_srgb(value, target="srgb"):
                 return None, None, None, alpha
             if target in ("lch", "hsl"):
                 radians = math.radians(hue)
-                xyz = _oklab_to_xyz65(l_val, c_val * math.cos(radians), c_val * math.sin(radians))
+                c_eff = 0.0 if c_val < _OKLCH_EPSILON else c_val
+                xyz = _oklab_to_xyz65(l_val, c_eff * math.cos(radians), c_eff * math.sin(radians))
                 light, chroma, angle = _xyz65_to_mix_space(xyz, target)
                 return (
                     None if missing[0] else light,

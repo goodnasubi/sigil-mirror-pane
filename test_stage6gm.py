@@ -58,6 +58,11 @@ class ColorMixHslTests(unittest.TestCase):
             ("lch(100% 0 0), blue", "#9f9fdf"),
             ("oklch(100% 0 0), blue", "#9f9fdf"),
             ("lch(0.1 0 0), hsl(11 33 44)", "#42322f"),
+            # 変換前の source 空間で chroma が powerless 閾値以下なら 0 に正規化され、source 色相に依存しない（CSS Color 4 §13）
+            ("oklch(0.5 0.000003 0), blue", "#3939aa"),
+            ("oklch(0.5 0.000003 180), blue", "#3939aa"),
+            ("lch(50 0.0015 0), blue", "#3e3eb9"),
+            ("lch(50 0.0015 180), blue", "#3e3eb9"),
             ("transparent, red", ("#ff0000", 0.5)),
             ("transparent, hsl(30deg 30% 40%)", ("#856647", 0.5)),
             # hsl() 入力は同色空間のため S=0・L=100% でも明示色相を保持する（CSS Color 4 §4.4.1 / WPT）
