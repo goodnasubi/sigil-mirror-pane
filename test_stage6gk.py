@@ -59,8 +59,43 @@ class ColorMixOklchTests(unittest.TestCase):
         ])
         self.assertEqual(css_color("COLOR-MIX(IN OKLCH, RED 30%, BLUE)"), "#8800ec")
 
+    def test_powerless_before_conversion(self):
+        # LCH の中性灰は Oklab (66/116, 0, 0)。blue の色相を引き継ぐので
+        # blue の a,b を半分にし、L を平均。sRGB × 255 ≈ (54.341, 95.493, 190.617)。
+        self.check([
+            (f"lch(50 {c} {h}), blue", "#365fbf")
+            for c in ("0", "0.001", "0.0015", "0.001%")
+            for h in (0, 120, 240)
+        ] + [
+            ("lch(50 0.00151 0), blue", "#8345a6"),
+            ("lch(50 0.00151 120), blue", "#007f7f"),
+            ("lch(50 none 0), blue", "#0034ff"),
+        ])
+
+    def test_powerless_input_across_mix_spaces(self):
+        spaces = ("srgb srgb-linear oklab oklch lab lch hsl xyz xyz-d50 "
+                  "display-p3 display-p3-linear a98-rgb prophoto-rgb rec2020").split()
+        for source, boundary, neutral in (
+            ("lch", "50 0.0015 {}", "50 0 0"),
+            ("oklch", "0.5 0.000004 {}", "0.5 0 0"),
+            ("hsl", "{} 0.001% 50%", "0 0% 50%"),
+            ("hwb", "{} 50% 49.999%", "0 50% 50%"),
+            ("hwb", "{} none 99.999%", "0 0% 100%"),
+            ("hwb", "{} 99.999% none", "0 100% 0%"),
+        ):
+            for space in spaces:
+                if source == space:
+                    continue
+                mix = f"color-mix(in {space}, {source}({{}}), blue)"
+                expected = css_color(mix.format(neutral))
+                self.assertIsNotNone(expected)
+                for hue in (0, 120, 240):
+                    value = mix.format(boundary.format(hue))
+                    with self.subTest(value=value):
+                        self.assertEqual(css_color(value), expected)
+
     def test_achromatic_and_powerless_hue(self):
-        # 他色空間から変換された無彩色（C < 0.000004）は hue が powerless -> missing になり相手の hue を引き継ぐ。
+        # 他色空間から変換された無彩色（C <= 0.000004）は hue が powerless -> missing になり相手の hue を引き継ぐ。
         # white (1.0, 0, none) + blue (0.452014, 0.313214, 264.0520°) -> (0.726007, 0.156607, 264.0520°) -> #74a3ff
         # gray  (0.599871, 0, none) + red (0.627955, 0.257683, 29.2339°) -> (0.613913, 0.128842, 29.2339°) -> #c66356
         # 一方、元々 oklch() で明示された hue（変換不要）は C=0 でも保持される:
