@@ -127,7 +127,7 @@ class NestedColorMixTests(unittest.TestCase):
             "color-mix(in hsl sideways hue, red, blue)", "color-mix(in srgb, red 10% 20%, blue)",
             "color-mix(in srgb, red 101%, blue)", "color-mix(in srgb, red 1px, blue)",
             "color-mix(in srgb, oklch(from red l c h), blue)", "color-mix(in srgb, light-dark(red, blue), blue)",
-            "color-mix(in srgb, rgb(from red r g b), blue)",
+            "color-mix(in srgb, hsl(from red h s l), blue)",
             "color-mix(in srgb, color(display-p3-unknown 1 0 0), blue)",
             "color-mix(in srgb, color(srgb 1e999 0 0), blue)", "color-mix(in srgb, red, blue",
             "color-mix(in srgb, red, blue))", "light-dark(red, blue)", "lab(from red l a b)",

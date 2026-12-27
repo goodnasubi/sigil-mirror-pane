@@ -147,7 +147,7 @@ class ColorMixHslTests(unittest.TestCase):
             "color-mix(in hsl, color-mix(in hsl), blue)",
             "color-mix(in hsl, color-mix(), blue)",
             "color-mix(in hsl, light-dark(red, blue), green)",
-            "color-mix(in hsl, rgb(from red r g b), blue)",
+            "color-mix(in hsl, hsl(from red h s l), blue)",
             "color-mix(in hsl, hsl(from red h s l), blue)",
             "color-mix(in hsl, hsl(from red h s l), blue)",
             "color-mix(in hsl, color(display-p3-unknown 1 0 0), blue)",

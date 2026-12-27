@@ -1269,6 +1269,15 @@ def css_color(value, current_color=None):
         body = value[value.index("(") + 1:-1].strip()
         if not body:
             return None
+        sides = _split_top_level_slash(body)
+        if sides is None:
+            return None
+        if len(sides) <= 2:
+            head_tokens = _split_top_level_ws(sides[0])
+            if head_tokens is None:
+                return None
+            if head_tokens and head_tokens[0].lower() == "from":
+                return _parse_relative_rgb_css_color(value, sides, head_tokens, current_color=current_color)
         if "," in body:
             if "/" in body:
                 return None
@@ -1775,6 +1784,257 @@ def _split_top_level_ws(text):
     return tokens
 
 
+def _split_top_level_slash(text):
+    parts = []
+    start = depth = 0
+    for i, ch in enumerate(text):
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth < 0:
+                return None
+        elif not depth and ch == "/":
+            parts.append(text[start:i].strip())
+            start = i + 1
+    if depth != 0:
+        return None
+    parts.append(text[start:].strip())
+    return parts
+
+
+_REL_RGB_CALC_NUM = re.compile(r"((?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)(%|[A-Za-z_][A-Za-z0-9_-]*)?")
+_REL_RGB_CALC_IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*")
+
+
+def _eval_relative_rgb_calc(expr_body, keywords, max_value, deferred=False):
+    # CSS Color 5 §4.1 / CSS Values 4: r・g・b は 0〜255 基準の数値、alpha は 0〜1 基準の数値。
+    # 数値と百分率は別型として扱い、加算・減算での混在や % 同士の乗除算は無効とする。
+    tokens, i, n = [], 0, len(expr_body)
+    while i < n:
+        ch = expr_body[i]
+        if ch.isspace():
+            i += 1
+            continue
+        if len(tokens) > MAX_CALC_TOKENS:
+            return None
+        if expr_body[i:i + 5].lower() == "calc(":
+            tokens.append(("(",))
+            i += 5
+        elif ch in "()*/":
+            tokens.append((ch,))
+            i += 1
+        elif ch in "+-":
+            prev = tokens[-1] if tokens else None
+            sign = prev is None or prev[0] in ("(", "+", "-", "*", "/")
+            if sign and i + 1 < n and (expr_body[i + 1].isdigit() or expr_body[i + 1] == "."):
+                match = _REL_RGB_CALC_NUM.match(expr_body, i + 1)
+                if not match:
+                    return None
+                unit = match[2]
+                if unit is not None and unit != "%":
+                    return None
+                value = float(match[1]) * (-1.0 if ch == "-" else 1.0)
+                if not math.isfinite(value):
+                    return None
+                tokens.append(("num", value, unit == "%"))
+                i = match.end()
+            elif not sign and i > 0 and expr_body[i - 1].isspace() and i + 1 < n and expr_body[i + 1].isspace():
+                tokens.append((ch,))
+                i += 1
+            else:
+                return None
+        elif ch.isdigit() or ch == ".":
+            match = _REL_RGB_CALC_NUM.match(expr_body, i)
+            if not match:
+                return None
+            unit = match[2]
+            if unit is not None and unit != "%":
+                return None
+            value = float(match[1])
+            if not math.isfinite(value):
+                return None
+            tokens.append(("num", value, unit == "%"))
+            i = match.end()
+        else:
+            match = _REL_RGB_CALC_IDENT.match(expr_body, i)
+            if not match:
+                return None
+            ident = match[0].lower()
+            if ident not in ("r", "g", "b", "alpha"):
+                return None
+            # CSS Color 5 §4.4: 計算式中の欠落成分は 0 として扱う。
+            kw_val = keywords[ident]
+            tokens.append(("kw", 0.0 if kw_val is None else kw_val))
+            i = match.end()
+    if not tokens:
+        return None
+    pos = 0
+
+    def peek():
+        return tokens[pos][0] if pos < len(tokens) else None
+
+    def expr(depth):
+        nonlocal pos
+        left = term(depth)
+        while left is not None and peek() in ("+", "-"):
+            op = tokens[pos][0]
+            pos += 1
+            right = term(depth)
+            if right is None or right[0] != left[0]:
+                return None
+            has_kw = left[2] or right[2]
+            val = left[1] + right[1] if op == "+" else left[1] - right[1]
+            if not math.isfinite(val):
+                if not (deferred and has_kw):
+                    return None
+                val = 0.0
+            left = (left[0], val, has_kw)
+        return left
+
+    def term(depth):
+        nonlocal pos
+        left = factor(depth)
+        while left is not None and peek() in ("*", "/"):
+            op = tokens[pos][0]
+            pos += 1
+            right = factor(depth)
+            if right is None:
+                return None
+            has_kw = left[2] or right[2]
+            if op == "*":
+                if left[0] == "p" and right[0] == "p":
+                    return None
+                kind = "p" if (left[0] == "p" or right[0] == "p") else "n"
+                val = left[1] * right[1]
+                if not math.isfinite(val):
+                    if not (deferred and has_kw):
+                        return None
+                    val = 0.0
+                left = (kind, val, has_kw)
+            else:
+                if right[0] != "n":
+                    return None
+                if right[1] == 0.0:
+                    if not (deferred and right[2]):
+                        return None
+                    val = 0.0
+                else:
+                    val = left[1] / right[1]
+                    if not math.isfinite(val):
+                        if not (deferred and has_kw):
+                            return None
+                        val = 0.0
+                left = (left[0], val, has_kw)
+        return left
+
+    def factor(depth):
+        nonlocal pos
+        if depth > MAX_CALC_DEPTH or pos >= len(tokens):
+            return None
+        token = tokens[pos]
+        if token[0] == "(":
+            pos += 1
+            value = expr(depth + 1)
+            if value is None or peek() != ")":
+                return None
+            pos += 1
+            return value
+        if token[0] == "kw":
+            pos += 1
+            return ("n", token[1], True)
+        if token[0] == "num":
+            pos += 1
+            return ("p" if token[2] else "n", token[1], False)
+        return None
+
+    result = expr(0)
+    if result is None or pos != len(tokens):
+        return None
+    val = result[1] * (max_value / 100.0) if result[0] == "p" else result[1]
+    if not math.isfinite(val):
+        if not (deferred and result[2]):
+            return None
+        return 0.0
+    return val
+
+
+def _parse_relative_rgb_channel(token, keywords, max_value, deferred=False):
+    lower = token.lower()
+    if lower == "none":
+        return True, None
+    if lower in ("r", "g", "b", "alpha"):
+        return True, keywords[lower]
+    if lower.startswith("calc(") and token.endswith(")"):
+        val = _eval_relative_rgb_calc(token[token.index("(") + 1:-1], keywords, max_value, deferred=deferred)
+        return (False, None) if val is None else (True, val)
+    match = RGB_COMPONENT.fullmatch(token)
+    if not match:
+        return False, None
+    raw = float(match[1])
+    if not math.isfinite(raw):
+        return False, None
+    val = raw * (max_value / 100.0) if match[2] else raw
+    if not math.isfinite(val):
+        return False, None
+    return True, val
+
+
+def _parse_relative_rgb(sides, head_tokens, depth=1, current_color=None, used_current=None):
+    if depth > MAX_COLOR_MIX_DEPTH or len(head_tokens) != 5:
+        return None
+    alpha_token = None
+    if len(sides) == 2:
+        alpha_tokens = _split_top_level_ws(sides[1])
+        if alpha_tokens is None or len(alpha_tokens) != 1:
+            return None
+        alpha_token = alpha_tokens[0]
+    origin_used_current = [False]
+    origin = _parse_color_to_srgb(
+        head_tokens[1], target="srgb", depth=depth, current_color=current_color, used_current=origin_used_current
+    )
+    if origin is None:
+        return None
+    if origin_used_current[0] and used_current is not None:
+        used_current[0] = True
+    deferred = current_color is None and origin_used_current[0]
+    orig_r, orig_g, orig_b, orig_a = origin
+    keywords = {
+        "r": None if orig_r is None else orig_r * 255.0,
+        "g": None if orig_g is None else orig_g * 255.0,
+        "b": None if orig_b is None else orig_b * 255.0,
+        "alpha": orig_a,
+    }
+    channels = []
+    for token in head_tokens[2:]:
+        ok, val = _parse_relative_rgb_channel(token, keywords, 255.0, deferred=deferred)
+        if not ok:
+            return None
+        channels.append(val)
+    if alpha_token is None:
+        alpha = orig_a
+    else:
+        ok, a_val = _parse_relative_rgb_channel(alpha_token, keywords, 1.0, deferred=deferred)
+        if not ok:
+            return None
+        alpha = None if a_val is None else max(0.0, min(1.0, a_val))
+    return channels[0], channels[1], channels[2], alpha
+
+
+def _parse_relative_rgb_css_color(value, sides, head_tokens, current_color=None):
+    used_current = [False]
+    parsed = _parse_relative_rgb(sides, head_tokens, depth=1, current_color=current_color, used_current=used_current)
+    if parsed is None:
+        return None
+    if current_color is None and used_current[0]:
+        return CurrentColorMix(value)
+    r_val, g_val, b_val, alpha = parsed
+    r, g, b = (_srgb_float_to_byte(0.0 if c is None else c / 255.0, snap=True) for c in (r_val, g_val, b_val))
+    a_out = 0.0 if alpha is None else alpha
+    hex_color = f"#{r:02x}{g:02x}{b:02x}"
+    return hex_color if a_out == 1.0 else (hex_color, a_out)
+
+
 def _parse_mix_percentage(token):
     match = RGB_COMPONENT.fullmatch(token)
     if not match or not match[2]:
@@ -1986,6 +2246,36 @@ def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False, current_
             body = value[value.index("(") + 1:-1].strip()
             if not body:
                 return None
+            sides = _split_top_level_slash(body)
+            if sides is None:
+                return None
+            if len(sides) <= 2:
+                head_tokens = _split_top_level_ws(sides[0])
+                if head_tokens is None:
+                    return None
+                if head_tokens and head_tokens[0].lower() == "from":
+                    parsed_rel = _parse_relative_rgb(
+                        sides, head_tokens, depth=depth + 1, current_color=current_color, used_current=used_current
+                    )
+                    if parsed_rel is None:
+                        return None
+                    r_val, g_val, b_val, alpha = parsed_rel
+                    channels = [
+                        None if r_val is None else r_val / 255.0,
+                        None if g_val is None else g_val / 255.0,
+                        None if b_val is None else b_val / 255.0,
+                    ]
+                    if target != "srgb":
+                        if all(c is None for c in channels):
+                            return None, None, None, alpha
+                        try:
+                            coords = _srgb_to_mix_space(*(0.0 if c is None else c for c in channels), target)
+                            if target in _RGB_LIKE_TARGETS:
+                                coords = [None if c is None else v for c, v in zip(channels, coords)]
+                            return (*coords, alpha)
+                        except OverflowError:
+                            return None
+                    return channels[0], channels[1], channels[2], alpha
             if "," in body:
                 if "/" in body:
                     return None
@@ -3217,7 +3507,9 @@ def box_edges(props, color, parent, opacity, cq=None, block_auto=False, keep_hid
             ink = color
         else:
             ink = resolve_color(ink, parent.ink if current_ink is None else current_ink)
-            if ink != "transparent":
+            if ink is None:
+                ink = color
+            elif ink != "transparent":
                 ink_rgb, ink_alpha = color_parts(ink)
                 ink = composite(ink_rgb, parent.paper, parent.background, opacity * ink_alpha)
         margin = props.get(("margin", side), 0)
@@ -6300,7 +6592,10 @@ def container_prop_value(key, tag, props, style, attributes):
         if kind == "width":
             return props.get(key, 3 if props.get(("style", side), "none") != "none" else 0)
         val = props.get(key, "currentcolor")
-        return style.ink if val == "currentcolor" else resolve_color(val, style.ink)
+        if val == "currentcolor":
+            return style.ink
+        resolved = resolve_color(val, style.ink)
+        return style.ink if resolved is None else resolved
     if key == "color":
         return style.ink
     if key == "font-size":
@@ -7245,6 +7540,8 @@ class Stylesheet:
         display = props.get("display", "none" if "hidden" in attributes else "inline")
         # 透明なセルには親の背景が透ける。背景自体は継承しない。
         ink = resolve_color(props.get("color", parent.ink), parent.ink)
+        if ink is None:
+            ink = parent.ink
         opacity = parent.opacity * props.get("opacity", 1)
         ink_rgb, ink_alpha = color_parts(ink)
         color = composite(ink_rgb, parent.paper, parent.background, opacity * ink_alpha)
@@ -8352,6 +8649,8 @@ class Document(PageParser):
         shown = props.get("visibility", parent_style.visible)
         opacity = parent_style.opacity * props.get("opacity", 1)
         col_ink = resolve_color(props.get("color", parent_style.ink), parent_style.ink)
+        if col_ink is None:
+            col_ink = parent_style.ink
         ink_rgb, ink_alpha = color_parts(col_ink)
         ink = composite(ink_rgb, parent_style.paper, parent_style.background, opacity * ink_alpha)
         raw_bg = resolve_color(props.get("background-color"), col_ink) if shown else None
