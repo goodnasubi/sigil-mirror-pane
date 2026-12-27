@@ -112,7 +112,7 @@ class ColorMixRec2020Tests(unittest.TestCase):
             "color-mix(in rec2020, red -1%, blue)",
             "color-mix(in rec2020, red 101%, blue)",
             "color-mix(in rec2020, red 1px, blue)",
-            "color-mix(in rec2020, color-mix(in rec2020, red, blue), blue)",
+            "color-mix(in rec2020, color-mix(in rec2020, red, blue, red), blue)",
             "color-mix(in rec2020, light-dark(red, blue), blue)",
             "color-mix(in rec2020, rgb(from red r g b), blue)",
             "color-mix(in rec2020, currentcolor, blue)",

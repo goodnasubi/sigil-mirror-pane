@@ -910,12 +910,12 @@ LAB_EPSILON = 216 / 24389
 LAB_CBRT_EPSILON = 6 / 29
 
 
-def _linear_srgb_to_srgb_float(lr, lg, lb):
+def _linear_srgb_to_srgb_float(lr, lg, lb, saturate=True):
     # 線形 sRGB -> sRGB 伝達関数（CSS Color 4 §10.2 / §19、符号を保つ拡張定義）。
     out = []
     for val in (lr, lg, lb):
         mag = abs(val)
-        if mag > 1e100:
+        if saturate and mag > 1e100:
             srgb = math.copysign(1.0, val)
         elif mag > 0.0031308:
             srgb = math.copysign(1.055 * (mag ** (1.0 / 2.4)) - 0.055, val)
@@ -1042,13 +1042,13 @@ def _xyz_identity(c):
     return c
 
 
-def _predefined_rgb_to_srgb_float(comps, rows, to_linear, exponent):
+def _predefined_rgb_to_srgb_float(comps, rows, to_linear, exponent, saturate=True):
     linear = []
     saturated = []
     for row in rows:
         used = [c for c, k in zip(comps, row) if k != 0.0]
         peak = max(abs(c) for c in used)
-        if peak > 1e100:
+        if saturate and peak > 1e100:
             lin = [math.copysign((abs(c) / peak) ** exponent, c) if k != 0.0 else 0.0 for c, k in zip(comps, row)]
             saturated.append(sum(k * v for k, v in zip(row, lin)) > 0.0)
             linear.append(None)
@@ -1056,7 +1056,7 @@ def _predefined_rgb_to_srgb_float(comps, rows, to_linear, exponent):
             lin = [to_linear(c) if k != 0.0 else 0.0 for c, k in zip(comps, row)]
             saturated.append(None)
             linear.append(sum(k * v for k, v in zip(row, lin)))
-    exact = _linear_srgb_to_srgb_float(*(v if v is not None else 0.0 for v in linear))
+    exact = _linear_srgb_to_srgb_float(*(v if v is not None else 0.0 for v in linear), saturate=saturate)
     return tuple(
         (1.0 if sat else 0.0) if sat is not None else value
         for sat, value in zip(saturated, exact)
@@ -1788,6 +1788,7 @@ _OKLCH_EPSILON = 0.000004
 _LCH_EPSILON = 0.0015
 _HSL_EPSILON = 1e-5
 _POLAR_TARGETS = ("oklch", "lch", "hsl", "hwb")
+MAX_COLOR_MIX_DEPTH = 8   # 段6gp: color-mix() の入れ子の上限（最も外側を1と数える）。
 
 
 def _srgb_to_hwb(r, g, b):
@@ -1907,10 +1908,19 @@ def _xyz65_to_mix_space(xyz, target):
     return _xyz65_to_lab(*xyz) if target == "lab" else _xyz65_to_oklab(*xyz)
 
 
-def _parse_color_to_srgb(value, target="srgb"):
+def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False):
     # color-mix() の引数色を (c0, c1, c2, alpha) に変換する（target="srgb" は sRGB、target="oklab" は Oklab、target="oklch" は Oklch、target="lch" は CIE LCH、target="hwb" は HWB（内部順 W, B, H）、target="hsl" は HSL（内部順 L, S, H）、target="lab" は CIE Lab（D50）、target="xyz" は XYZ（D65）、target="xyz-d50" は XYZ（D50）、target="display-p3" は Display P3、target="display-p3-linear" は線形 Display P3、target="a98-rgb" は A98 RGB、target="prophoto-rgb" は ProPhoto RGB、target="rec2020" は Rec.2020）。
-    # 各成分は float または None（欠落成分 none）。入れ子の color-mix()・light-dark()・相対色構文・currentcolor は無効（None）。
+    # 各成分は float または None（欠落成分 none）。light-dark()・相対色構文・currentcolor は無効（None）。
+    # depth は呼び出し元の color-mix() の入れ子の深さ。computed=True は内側の color-mix() の結果の読み直しで、指定値の範囲への切り詰めをしない。
     lower = value.lower()
+    if lower.startswith("color-mix(") and lower.endswith(")"):
+        mixed = _mix_colors(value, depth + 1)
+        if mixed is None:
+            return None
+        try:
+            return _parse_color_to_srgb(_serialize_mixed(*mixed[:4]), target=target, computed=True)
+        except OverflowError:
+            return None
     if lower == "transparent":
         if target == "hwb":
             return 0.0, 1.0, None, 0.0
@@ -2044,7 +2054,7 @@ def _parse_color_to_srgb(value, target="srgb"):
                 val, percent = parsed
                 if legacy and not percent:
                     return None
-                sl_values.append(val)
+                sl_values.append(float(token) if computed else val)
             alpha = 1.0
             if alpha_token is not None:
                 parsed = parse_rgb_component(alpha_token, 1)
@@ -2189,7 +2199,7 @@ def _parse_color_to_srgb(value, target="srgb"):
                 l_raw = float(l_match[1])
                 if not math.isfinite(l_raw):
                     return None
-                l_val = max(0.0, min(100.0, l_raw))
+                l_val = l_raw if computed else max(0.0, min(100.0, l_raw))
             ab_values = []
             for token in lab_tokens[1:]:
                 if token.lower() == "none":
@@ -2221,34 +2231,34 @@ def _parse_color_to_srgb(value, target="srgb"):
             if all_missing:
                 return None, None, None, alpha
             if target == "xyz-d50":
-                return (*_lab_to_xyz50(l_val, *ab_values), alpha)
+                return (*_lab_to_xyz50(l_val, *ab_values, clamp_l=not computed), alpha)
             if target in _RGB_LIKE_TARGETS or target == "hwb":
-                return (*_xyz65_to_mix_space(_lab_to_xyz65(l_val, *ab_values), target), alpha)
+                return (*_xyz65_to_mix_space(_lab_to_xyz65(l_val, *ab_values, clamp_l=not computed), target), alpha)
             if target == "lch":
                 if missing[1] and missing[2]:
                     return l_val, None, None, alpha
                 light, chroma, hue = _lab_to_lch(l_val, *ab_values)
                 return None if missing[0] else light, chroma, hue, alpha
             if target == "hsl":
-                light, sat, hue = _xyz65_to_mix_space(_lab_to_xyz65(l_val, *ab_values), target)
+                light, sat, hue = _xyz65_to_mix_space(_lab_to_xyz65(l_val, *ab_values, clamp_l=not computed), target)
                 if missing[1] and missing[2]:
                     return None if missing[0] else light, None, None, alpha
                 return None if missing[0] else light, sat, hue, alpha
             if target == "oklch":
-                okl, okc, okh = _oklab_to_oklch(*_xyz65_to_oklab(*_lab_to_xyz65(l_val, ab_values[0], ab_values[1])))
+                okl, okc, okh = _oklab_to_oklch(*_xyz65_to_oklab(*_lab_to_xyz65(l_val, ab_values[0], ab_values[1], clamp_l=not computed)))
                 return None if missing[0] else okl, okc, okh, alpha
             if target != "srgb":
                 if target == "lab":
                     okl, oka, okb = l_val, ab_values[0], ab_values[1]
                 else:
-                    okl, oka, okb = _xyz65_to_oklab(*_lab_to_xyz65(l_val, ab_values[0], ab_values[1]))
+                    okl, oka, okb = _xyz65_to_oklab(*_lab_to_xyz65(l_val, ab_values[0], ab_values[1], clamp_l=not computed))
                 return (
                     None if missing[0] else okl,
                     None if missing[1] else oka,
                     None if missing[2] else okb,
                     alpha,
                 )
-            r, g, b = _lab_to_srgb_float(l_val, ab_values[0], ab_values[1])
+            r, g, b = _lab_to_srgb_float(l_val, ab_values[0], ab_values[1], clamp_l=not computed)
             return r, g, b, alpha
 
         if lower.startswith("lch("):
@@ -2283,7 +2293,7 @@ def _parse_color_to_srgb(value, target="srgb"):
             c_raw = float(c_match[1])
             if not math.isfinite(l_raw) or not math.isfinite(c_raw):
                 return None
-            l_val = max(0.0, min(100.0, l_raw))
+            l_val = l_raw if computed else max(0.0, min(100.0, l_raw))
             c_val = max(0.0, c_raw * 1.5 if c_match[2] else c_raw)
             if not math.isfinite(c_val):
                 return None
@@ -2310,9 +2320,9 @@ def _parse_color_to_srgb(value, target="srgb"):
                 missing[2] = True
             radians = math.radians(hue)
             if target == "xyz-d50":
-                return (*_lab_to_xyz50(l_val, c_val * math.cos(radians), c_val * math.sin(radians)), alpha)
+                return (*_lab_to_xyz50(l_val, c_val * math.cos(radians), c_val * math.sin(radians), clamp_l=not computed), alpha)
             if target in _RGB_LIKE_TARGETS:
-                return (*_xyz65_to_mix_space(_lab_to_xyz65(l_val, c_val * math.cos(radians), c_val * math.sin(radians)), target), alpha)
+                return (*_xyz65_to_mix_space(_lab_to_xyz65(l_val, c_val * math.cos(radians), c_val * math.sin(radians), clamp_l=not computed), target), alpha)
             if target == "lch":
                 # 同じ色空間では C=0 でも明示した色相を保持する。
                 return (
@@ -2322,7 +2332,7 @@ def _parse_color_to_srgb(value, target="srgb"):
                     alpha,
                 )
             if target in ("oklch", "hsl", "hwb"):
-                xyz = _lab_to_xyz65(l_val, c_val * math.cos(radians), c_val * math.sin(radians))
+                xyz = _lab_to_xyz65(l_val, c_val * math.cos(radians), c_val * math.sin(radians), clamp_l=not computed)
                 coords = _xyz65_to_mix_space(xyz, target)
                 if target == "hwb":
                     return _carry_missing_to_hwb(coords, missing[2], missing[0] and missing[1], alpha)
@@ -2338,14 +2348,14 @@ def _parse_color_to_srgb(value, target="srgb"):
                     okl, oka, okb = l_val, c_val * math.cos(radians), c_val * math.sin(radians)
                 else:
                     okl, oka, okb = _xyz65_to_oklab(
-                        *_lab_to_xyz65(l_val, c_val * math.cos(radians), c_val * math.sin(radians))
+                        *_lab_to_xyz65(l_val, c_val * math.cos(radians), c_val * math.sin(radians), clamp_l=not computed)
                     )
                 if missing[0]:
                     okl = None
                 if missing[1] and missing[2]:
                     oka = okb = None
                 return okl, oka, okb, alpha
-            r, g, b = _lab_to_srgb_float(l_val, c_val * math.cos(radians), c_val * math.sin(radians))
+            r, g, b = _lab_to_srgb_float(l_val, c_val * math.cos(radians), c_val * math.sin(radians), clamp_l=not computed)
             return r, g, b, alpha
 
         if lower.startswith("oklab("):
@@ -2378,7 +2388,7 @@ def _parse_color_to_srgb(value, target="srgb"):
             l_raw = float(l_match[1])
             if not math.isfinite(l_raw):
                 return None
-            l_val = max(0.0, min(1.0, l_raw / 100.0 if l_match[2] else l_raw))
+            l_val = l_raw if computed else max(0.0, min(1.0, l_raw / 100.0 if l_match[2] else l_raw))
             ab_values = []
             for token in oklab_tokens[1:]:
                 match = RGB_COMPONENT.fullmatch(token)
@@ -2407,9 +2417,9 @@ def _parse_color_to_srgb(value, target="srgb"):
             if all_missing:
                 return None, None, None, alpha
             if target in _RGB_LIKE_TARGETS or target == "hwb":
-                return (*_xyz65_to_mix_space(_oklab_to_xyz65(l_val, *ab_values), target), alpha)
+                return (*_xyz65_to_mix_space(_oklab_to_xyz65(l_val, *ab_values, clamp_l=not computed), target), alpha)
             if target in ("lch", "hsl"):
-                light, chroma, hue = _xyz65_to_mix_space(_oklab_to_xyz65(l_val, *ab_values), target)
+                light, chroma, hue = _xyz65_to_mix_space(_oklab_to_xyz65(l_val, *ab_values, clamp_l=not computed), target)
                 if missing[1] and missing[2]:
                     return None if missing[0] else light, None, None, alpha
                 return None if missing[0] else light, chroma, hue, alpha
@@ -2418,14 +2428,14 @@ def _parse_color_to_srgb(value, target="srgb"):
                 return None if missing[0] else okl, okc, okh, alpha
             if target != "srgb":
                 if target == "lab":
-                    l_val, *ab_values = _xyz65_to_lab(*_oklab_to_xyz65(l_val, ab_values[0], ab_values[1]))
+                    l_val, *ab_values = _xyz65_to_lab(*_oklab_to_xyz65(l_val, ab_values[0], ab_values[1], clamp_l=not computed))
                 return (
                     None if missing[0] else l_val,
                     None if missing[1] else ab_values[0],
                     None if missing[2] else ab_values[1],
                     alpha,
                 )
-            r, g, b = _oklab_to_srgb_float(l_val, ab_values[0], ab_values[1])
+            r, g, b = _oklab_to_srgb_float(l_val, ab_values[0], ab_values[1], clamp_l=not computed)
             return r, g, b, alpha
 
         if lower.startswith("oklch("):
@@ -2460,7 +2470,7 @@ def _parse_color_to_srgb(value, target="srgb"):
             c_raw = float(c_match[1])
             if not math.isfinite(l_raw) or not math.isfinite(c_raw):
                 return None
-            l_val = max(0.0, min(1.0, l_raw / 100.0 if l_match[2] else l_raw))
+            l_val = l_raw if computed else max(0.0, min(1.0, l_raw / 100.0 if l_match[2] else l_raw))
             c_val = max(0.0, c_raw * 0.004 if c_match[2] else c_raw)
             if not math.isfinite(c_val):
                 return None
@@ -2487,7 +2497,7 @@ def _parse_color_to_srgb(value, target="srgb"):
                 missing[2] = True
             if target in ("lch", "hsl", "hwb"):
                 radians = math.radians(hue)
-                xyz = _oklab_to_xyz65(l_val, c_val * math.cos(radians), c_val * math.sin(radians))
+                xyz = _oklab_to_xyz65(l_val, c_val * math.cos(radians), c_val * math.sin(radians), clamp_l=not computed)
                 coords = _xyz65_to_mix_space(xyz, target)
                 if target == "hwb":
                     return _carry_missing_to_hwb(coords, missing[2], missing[0] and missing[1], alpha)
@@ -2509,15 +2519,15 @@ def _parse_color_to_srgb(value, target="srgb"):
             if target != "srgb":
                 okl, oka, okb = l_val, c_val * math.cos(radians), c_val * math.sin(radians)
                 if target in _RGB_LIKE_TARGETS:
-                    return (*_xyz65_to_mix_space(_oklab_to_xyz65(okl, oka, okb), target), alpha)
+                    return (*_xyz65_to_mix_space(_oklab_to_xyz65(okl, oka, okb, clamp_l=not computed), target), alpha)
                 if target == "lab":
-                    okl, oka, okb = _xyz65_to_lab(*_oklab_to_xyz65(okl, oka, okb))
+                    okl, oka, okb = _xyz65_to_lab(*_oklab_to_xyz65(okl, oka, okb, clamp_l=not computed))
                 if missing[0]:
                     okl = None
                 if missing[1] and missing[2]:
                     oka = okb = None
                 return okl, oka, okb, alpha
-            r, g, b = _oklab_to_srgb_float(l_val, c_val * math.cos(radians), c_val * math.sin(radians))
+            r, g, b = _oklab_to_srgb_float(l_val, c_val * math.cos(radians), c_val * math.sin(radians), clamp_l=not computed)
             return r, g, b, alpha
 
         if lower.startswith("color("):
@@ -2587,7 +2597,7 @@ def _parse_color_to_srgb(value, target="srgb"):
                         coords = _xyz65_to_mix_space(_xyz50_to_xyz65(*raw_channels), target)
                     elif space == "srgb-linear":
                         if target in ("hsl", "hwb"):
-                            coords = _srgb_to_mix_space(*_linear_srgb_to_srgb_float(*raw_channels), target)
+                            coords = _srgb_to_mix_space(*_linear_srgb_to_srgb_float(*raw_channels, saturate=not computed), target)
                         else:
                             coords = _xyz65_to_mix_space(_linear_srgb_to_xyz65(*raw_channels), target)
                     elif space == "srgb":
@@ -2602,7 +2612,7 @@ def _parse_color_to_srgb(value, target="srgb"):
                         lin = [to_linear(c) for c in raw_channels]
                         lin_srgb = tuple(sum(k * v for k, v in zip(row, lin)) for row in rows)
                         if target in ("hsl", "hwb"):
-                            coords = _srgb_to_mix_space(*_linear_srgb_to_srgb_float(*lin_srgb), target)
+                            coords = _srgb_to_mix_space(*_linear_srgb_to_srgb_float(*lin_srgb, saturate=not computed), target)
                         else:
                             coords = _xyz65_to_mix_space(_linear_srgb_to_xyz65(*lin_srgb), target)
                 except OverflowError:
@@ -2610,26 +2620,31 @@ def _parse_color_to_srgb(value, target="srgb"):
                 if target in _RGB_LIKE_TARGETS:
                     coords = [None if missing else v for missing, v in zip(missing_flags, coords)]
                 return (*coords, alpha)
-            if space == "srgb-linear":
-                srgb = _linear_srgb_to_srgb_float(*raw_channels)
-            elif space == "display-p3":
-                srgb = _predefined_rgb_to_srgb_float(raw_channels, _P3_TO_SRGB_ROWS, _srgb_to_linear, 2.4)
-            elif space == "a98-rgb":
-                srgb = _predefined_rgb_to_srgb_float(raw_channels, _A98_TO_SRGB_ROWS, _a98_to_linear, _A98_GAMMA)
-            elif space == "prophoto-rgb":
-                srgb = _predefined_rgb_to_srgb_float(
-                    raw_channels, _PROPHOTO_TO_SRGB_ROWS, _prophoto_to_linear, _PROPHOTO_GAMMA
-                )
-            elif space == "rec2020":
-                srgb = _predefined_rgb_to_srgb_float(
-                    raw_channels, _REC2020_TO_SRGB_ROWS, _rec2020_to_linear, _REC2020_EXPONENT
-                )
-            elif space == "xyz":
-                srgb = _predefined_rgb_to_srgb_float(raw_channels, _XYZ65_TO_SRGB_ROWS, _xyz_identity, 1.0)
-            elif space == "xyz-d50":
-                srgb = _predefined_rgb_to_srgb_float(raw_channels, _XYZ50_TO_SRGB_ROWS, _xyz_identity, 1.0)
-            else:
-                srgb = tuple(raw_channels)
+            try:
+                if space == "srgb-linear":
+                    srgb = _linear_srgb_to_srgb_float(*raw_channels, saturate=not computed)
+                elif space == "display-p3":
+                    srgb = _predefined_rgb_to_srgb_float(raw_channels, _P3_TO_SRGB_ROWS, _srgb_to_linear, 2.4, saturate=not computed)
+                elif space == "a98-rgb":
+                    srgb = _predefined_rgb_to_srgb_float(raw_channels, _A98_TO_SRGB_ROWS, _a98_to_linear, _A98_GAMMA, saturate=not computed)
+                elif space == "prophoto-rgb":
+                    srgb = _predefined_rgb_to_srgb_float(
+                        raw_channels, _PROPHOTO_TO_SRGB_ROWS, _prophoto_to_linear, _PROPHOTO_GAMMA,
+                        saturate=not computed,
+                    )
+                elif space == "rec2020":
+                    srgb = _predefined_rgb_to_srgb_float(
+                        raw_channels, _REC2020_TO_SRGB_ROWS, _rec2020_to_linear, _REC2020_EXPONENT,
+                        saturate=not computed,
+                    )
+                elif space == "xyz":
+                    srgb = _predefined_rgb_to_srgb_float(raw_channels, _XYZ65_TO_SRGB_ROWS, _xyz_identity, 1.0, saturate=not computed)
+                elif space == "xyz-d50":
+                    srgb = _predefined_rgb_to_srgb_float(raw_channels, _XYZ50_TO_SRGB_ROWS, _xyz_identity, 1.0, saturate=not computed)
+                else:
+                    srgb = tuple(raw_channels)
+            except OverflowError:
+                return None
             # CSS Color 4 §12.2・§13.4: 定義済み RGB/XYZ 系色空間（R/X・G/Y・B/Z）は sRGB の R/G/B と類似成分として欠落を引き継ぐ。
             r, g, b = (None if is_missing else c for c, is_missing in zip(srgb, missing_flags))
             return r, g, b, alpha
@@ -2660,8 +2675,40 @@ def _fix_up_hues(h1, h2, method):
     return h1, h2
 
 
-def _parse_color_mix(value):
-    # 段6fx〜6go: CSS Color 5 の color-mix() を2色・非入れ子に限定する（補間色空間の省略時は既定 oklab）。
+def _serialize_mixed(space, coords, alpha, missing):
+    # CSS Color 5 の計算値の形にする（内側の color-mix() の結果を、外側の入力色として読み直すため）。
+    values = [None if gone else v for v, gone in zip(coords, missing)]
+    tail = " / none" if alpha is None else f" / {float(alpha)!r}"
+
+    def text(items):
+        return " ".join("none" if v is None else repr(float(v)) for v in items)
+
+    if space in ("oklab", "oklch", "lab", "lch"):
+        return f"{space}({text(values)}{tail})"
+    if space in ("hsl", "hwb"):
+        # 欠落があれば元の関数の形を保ち、なければ sRGB にする（hsl の内部順は L, S, H、hwb は W, B, H で割合）。
+        if alpha is None or any(missing):
+            first, second, hue = values
+            if space == "hsl":
+                return f"hsl({text((hue, second, first))}{tail})"
+            percent = tuple(None if v is None else v * 100.0 for v in (first, second))
+            return f"hwb({text((hue, *percent))}{tail})"
+        first, second, hue = coords
+        rgb = _hsl_to_srgb_float(hue, second, first) if space == "hsl" else _hwb_to_srgb_float(hue, first, second)
+        return f"color(srgb {text(rgb)}{tail})"
+    if space == "display-p3-linear":
+        # color() の定義済み空間ではないので、伝達関数をかけて display-p3 で表す。
+        encoded = _linear_srgb_to_srgb_float(*coords, saturate=False)
+        values = [None if gone else v for v, gone in zip(encoded, missing)]
+        space = "display-p3"
+    return f"color({space} {text(values)}{tail})"
+
+
+def _mix_colors(value, depth):
+    # 段6fx〜6gp: CSS Color 5 の color-mix()（2色）を補間色空間の値まで計算する（省略時は既定 oklab）。
+    # 戻り値は (補間色空間, 3成分, アルファ（欠落は None）, 成分ごとの欠落, 描画用アルファ)。無効は None。
+    if depth > MAX_COLOR_MIX_DEPTH:
+        return None
     body = value[value.index("(") + 1:-1].strip()
     if not body:
         return None
@@ -2707,7 +2754,7 @@ def _parse_color_mix(value):
         if tokens is None or len(tokens) not in (1, 2):
             return None
         if len(tokens) == 1:
-            color = _parse_color_to_srgb(tokens[0], target=target)
+            color = _parse_color_to_srgb(tokens[0], target=target, depth=depth)
             if color is None:
                 return None
             items.append((color, None))
@@ -2717,10 +2764,10 @@ def _parse_color_mix(value):
             if (p0 is None) == (p1 is None):
                 return None
             if p0 is not None:
-                color = _parse_color_to_srgb(tokens[1], target=target)
+                color = _parse_color_to_srgb(tokens[1], target=target, depth=depth)
                 pct = p0
             else:
-                color = _parse_color_to_srgb(tokens[0], target=target)
+                color = _parse_color_to_srgb(tokens[0], target=target, depth=depth)
                 pct = p1
             if color is None:
                 return None
@@ -2800,6 +2847,17 @@ def _parse_color_mix(value):
         out_rgb.append(h_out)
     if any(not math.isfinite(c) for c in out_rgb):
         return None
+    pairs = ((r1, r2), (g1, g2), (b1, b2))
+    missing = tuple(v1 is None and v2 is None for v1, v2 in pairs)
+    alpha = None if a1 is None and a2 is None else a_out
+    return space, out_rgb, alpha, missing, a_out
+
+
+def _parse_color_mix(value):
+    mixed = _mix_colors(value, 1)
+    if mixed is None:
+        return None
+    space, out_rgb, _, _, a_out = mixed
     if space == "srgb-linear":
         out_rgb = _linear_srgb_to_srgb_float(*out_rgb)
     elif space == "xyz":

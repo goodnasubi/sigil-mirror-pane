@@ -98,7 +98,7 @@ class ColorMixA98RGBTests(unittest.TestCase):
             "color-mix(in a98-rgb, red)", "color-mix(in a98-rgb, red, blue, red)",
             "color-mix(in a98-rgb, red 10% 20%, blue)", "color-mix(in a98-rgb, red -1%, blue)",
             "color-mix(in a98-rgb, red 101%, blue)", "color-mix(in a98-rgb, red 1px, blue)",
-            "color-mix(in a98-rgb, color-mix(in a98-rgb, red, blue), blue)",
+            "color-mix(in a98-rgb, color-mix(in a98-rgb, red, blue, red), blue)",
             "color-mix(in a98-rgb, light-dark(red, blue), blue)",
             "color-mix(in a98-rgb, rgb(from red r g b), blue)", "color-mix(in a98-rgb, currentcolor, blue)",
             "color-mix(in a98-rgb, color(a98-rgb 1e999 0 0), blue)",

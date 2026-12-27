@@ -202,7 +202,7 @@ class ColorMixSrgbTests(unittest.TestCase):
             "color-mix(in srgb, red NaN%, blue)",
             "color-mix(in srgb, red inf%, blue)",
             # 入れ子の color-mix()・light-dark()・相対色構文・currentcolor
-            "color-mix(in srgb, color-mix(in srgb, red, yellow), blue)",
+            "color-mix(in srgb, color-mix(in srgb, red, yellow, red), blue)",
             "color-mix(in srgb, light-dark(red, blue), green)",
             "color-mix(in srgb, rgb(from red r g b), blue)",
             "color-mix(in srgb, currentcolor, blue)",

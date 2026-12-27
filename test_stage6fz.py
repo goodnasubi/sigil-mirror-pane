@@ -115,7 +115,7 @@ class ColorMixOklabTests(unittest.TestCase):
             "color-mix(in oklab, red 30px, blue)",
             "color-mix(in oklab, red NaN%, blue)",
             "color-mix(in oklab, red inf%, blue)",
-            "color-mix(in oklab, color-mix(in oklab, red, yellow), blue)",
+            "color-mix(in oklab, color-mix(in oklab, red, yellow, red), blue)",
             "color-mix(in oklab, light-dark(red, blue), green)",
             "color-mix(in oklab, oklab(from red l a b), blue)",
             "color-mix(in oklab, currentcolor, blue)",
