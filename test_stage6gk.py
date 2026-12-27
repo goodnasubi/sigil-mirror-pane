@@ -151,7 +151,7 @@ class ColorMixOklchTests(unittest.TestCase):
             "color-mix(in oklch increasing hue, red, blue)",
             "color-mix(in oklch decreasing hue, red, blue)",
             "color-mix(in foo, red, blue)",
-            "color-mix(in lch, red, blue)",
+            "color-mix(in lch longer hue, red, blue)",
             "color-mix(in hsl, red, blue)",
             "color-mix(in hwb, red, blue)",
             "color-mix(in oklch, red 10% 20%, blue)",

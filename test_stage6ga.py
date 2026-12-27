@@ -112,7 +112,7 @@ class ColorMixLabTests(unittest.TestCase):
     def test_invalid_declarations_ignored(self):
         invalid = [
             "color-mix(, red, blue)", "color-mix(in, red, blue)", "color-mix(in lab red, blue)",
-            "color-mix(in foo, red, blue)", "color-mix(in lch, red, blue)", "color-mix(in lab longer hue, red, blue)",
+            "color-mix(in foo, red, blue)", "color-mix(in lch longer hue, red, blue)", "color-mix(in lab longer hue, red, blue)",
             "color-mix(in lab, red)", "color-mix(in lab, red, blue, red)", "color-mix(in lab, red 10% 20%, blue)",
             "color-mix(in lab, red -1%, blue)", "color-mix(in lab, red 101%, blue)", "color-mix(in lab, red 1px, blue)",
             "color-mix(in lab, color-mix(in lab, red, blue), blue)", "color-mix(in lab, light-dark(red, blue), blue)",
@@ -122,7 +122,7 @@ class ColorMixLabTests(unittest.TestCase):
         for bad in invalid:
             with self.subTest(bad=bad):
                 self.assertIsNone(css_color(bad))
-        html = '<p style="color:#112233;color:color-mix(in lch, red, blue);background-color:red">A</p>'
+        html = '<p style="color:#112233;color:color-mix(in lch longer hue, red, blue);background-color:red">A</p>'
         self.assertEqual(layout(html.encode(), 320, 100),
                          layout(b'<p style="color:#112233;background-color:red">A</p>', 320, 100))
 
