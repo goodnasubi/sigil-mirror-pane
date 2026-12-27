@@ -217,7 +217,7 @@ class ColorDisplayP3SyntaxTests(unittest.TestCase):
             "color(display-p3, 1, 0, 0)",
             "color(display-p3 1, 0, 0, 0.5)",
             "color(display-p3 1 0, 0)",
-            "color(display-p3-linear 1 0 0)",
+            "color(display-p3-unknown 1 0 0)",
             "color(display_p3 1 0 0)",
             "color(displayp3 1 0 0)",
             "color(display p3 1 0 0)",

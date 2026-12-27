@@ -118,7 +118,7 @@ class ColorMixOklabTests(unittest.TestCase):
             "color-mix(in oklab, color-mix(in oklab, red, yellow, red), blue)",
             "color-mix(in oklab, light-dark(red, blue), green)",
             "color-mix(in oklab, oklab(from red l a b), blue)",
-            "color-mix(in oklab, color(display-p3-linear 1 0 0), blue)",
+            "color-mix(in oklab, color(display-p3-unknown 1 0 0), blue)",
         ]
         for bad in invalid:
             with self.subTest(bad=bad):
