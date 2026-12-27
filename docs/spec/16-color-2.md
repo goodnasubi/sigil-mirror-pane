@@ -384,3 +384,12 @@
 - 各色の前後の割合指定、省略時の補完、合計の正規化、100% 未満のアルファ調整は段6gkと同じ。明度と彩度だけにアルファを事前乗算する。結果は既存の合成経路に渡し、`opacity` や表列背景にも反映する。
 - 既存の色構文、単独の `currentcolor`、既存の補間空間と省略形（既定 `oklab`）は現行維持。不正な宣言は無視する。回帰試験は `test_stage6gl.py` と段6fx〜6gkの試験を参照。
 - 未対応は `hsl`・`hwb` 補間、色相補間法の明示指定、2色以外、入れ子、`currentcolor` 混合、`light-dark()`、相対色、カスタム色空間、入力色の `color(display-p3-linear …)`、厳密なガマットマッピング、背景画像、複数の半透明祖先の厳密なグループ合成。
+
+## 段6gm　`color-mix()`（`hsl` 補間）
+
+- 対応範囲: 文字色・背景色・枠色などで `color-mix(in hsl, <color> [<percentage>]?, <color> [<percentage>]?)` を受け付ける（たとえば `color-mix(in hsl, red 30%, blue)` は `#9900ff`、等量の `color-mix(in hsl, red, blue)` は `#ff00ff`、`color-mix(in hsl, white, blue)` は `#9f9fdf`）。関数名・`in`・`hsl` の大小文字は区別しない。HSL 空間で色相を既定の `shorter hue` に沿って補間し、sRGB へ変換後に各成分を 0〜1 に切り詰めて 8 ビットに丸める。
+- 他色空間から HSL への変換は CSS Color 4 §7.2（`better-rgbToHsl.js`）に従い、無彩色および彩度 `S <= 0.001`（`ε = 1e-5`、L が 0%・100% 近傍の無彩色を含む）では `S = 0`・色相を powerless（欠落成分 `none`）として相手から引き継ぎ、ガマット外で負の彩度が生じた場合は色相を 180° 回転して `|S|` に正規化する。一方、`hsl()` 入力は同色空間のため変換を行わず、`S = 0%` や `L = 100%` でも明示された色相を保持する（CSS Color 4 §4.4.1）。`none` は類似成分（明度 L・彩度/クロマ S/C・色相 H）および類似成分集合（`lab()` / `oklab()` の `a, b` と `S, H`、`hwb()` の `W, B` と `L, S`、3成分すべて欠落時の全成分）を引き継ぐ。
+- 割合の前後指定、省略時の補完、合計 100% 超の正規化、合計 100% 未満のアルファ調整、合計 0% の扱い、アルファ事前乗算補間（彩度 S と明度 L のみ事前乗算し、色相 H は事前乗算しない）は段6fx〜6gl と同じ規則。結果のアルファは既存合成経路へ渡し、`opacity` 併用や表列背景との合成も現行規則どおりとする。
+- 現行維持: 既存の色構文（色名・16進・`rgb()`〜`oklch()`・`hwb()`・`color()` 本体・各色関数の `none`・`transparent`・単独の `currentcolor`）と、既存の 14 補間空間・補間空間省略形（既定 `oklab`）。不正な宣言（色相補間法の明示指定、他の極座標空間 `hwb`、未知の補間空間、2色以外、割合の重複・不正、入れ子の `color-mix()`、`light-dark()`、相対色、`currentcolor` 混合、入力色の `color(display-p3-linear …)`、未知の単位、非有限値等）は無視する。既存試験（`test_stage6fx.py`・`test_stage6gj.py`・`test_stage6gk.py`・`test_stage6gl.py`）で未対応代表例だった `in hsl` は `in hsl shorter hue` へ差し替えた。`MAX_*`・信頼境界は変更せず、画像・動画・サブリソース取得はしない。回帰試験は `test_stage6gm.py`。
+- 未対応: `hwb` 補間、色相補間法の明示指定、2色以外、入れ子、`currentcolor` 混合、`light-dark()`、相対色、カスタム色空間、入力色の `color(display-p3-linear …)`、厳密なガマットマッピング、背景画像、複数の半透明祖先の厳密なグループ合成。
+

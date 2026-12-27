@@ -99,7 +99,7 @@ class ColorMixLchTests(unittest.TestCase):
             "color-mix(in lch increasing hue, red, blue)",
             "color-mix(in lch decreasing hue, red, blue)",
             "color-mix(in foo, red, blue)",
-            "color-mix(in hsl, red, blue)",
+            "color-mix(in hsl shorter hue, red, blue)",
             "color-mix(in hwb, red, blue)",
             "color-mix(in lch, red 10% 20%, blue)",
             "color-mix(in lch, 30% red 40%, blue)",
