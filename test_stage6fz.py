@@ -103,7 +103,7 @@ class ColorMixOklabTests(unittest.TestCase):
         invalid = [
             "color-mix(, red, blue)",
             "color-mix(in, red, blue)",
-            "color-mix(in hwb, red, blue)",
+            "color-mix(in hwb shorter hue, red, blue)",
             "color-mix(in lch longer hue, red, blue)",
             "color-mix(in oklab shorter hue, red, blue)",
             "color-mix(in oklab longer hue, red, blue)",
