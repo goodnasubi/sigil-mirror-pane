@@ -355,3 +355,10 @@
 - 割合・アルファ・`none` は段6fx〜6gg と同じ規則。R・G・B（XYZ の入力は X・Y・Z）の欠落を X・Y・Z へ引き継ぎ、類似成分のない色空間では3成分すべてが欠落した場合にまとめて引き継ぐ。
 - 現行維持: 色名・16進・各色関数・`transparent`、単独の `currentcolor` と、既存の `srgb`・`srgb-linear`・`oklab`・`lab`・`xyz`・`display-p3`・`a98-rgb`・`prophoto-rgb`・`rec2020`・`display-p3-linear` 補間。不正な宣言だけを無視する。`test_stage6gb.py` の未対応代表例は `in xyz-d50` から `in xyz_d50` へ差し替えた。`MAX_*`・信頼境界は変更せず、画像・動画・サブリソース取得はしない。回帰試験は `test_stage6gh.py`。
 - 未対応: 入力色の `color(display-p3-linear …)`、他の補間空間（`xyz-d65`・`oklch`・`lch`・`hsl`・`hwb`）、補間空間の省略、色相補間法、2色以外、入れ子、`currentcolor` 混合、相対色、`light-dark()`、カスタム色空間、厳密なガマットマッピング、背景画像、複数の半透明祖先の厳密なグループ合成。
+
+## 段6gi　`color-mix()`（`xyz-d65` 補間）
+
+- 対応範囲: 文字色・背景色・枠色などで `color-mix(in xyz-d65, red 30%, blue)` を受け付ける（結果は `#9500da`）。`xyz-d65` は `xyz` の別名（CSS Color 4）で、段6gb と同じ経路を使うため、欠落成分の有無にかかわらず `xyz` と同じ色になる。`xyz-d50` とは、`color-mix(in xyz-d65, rgb(none 0 0), blue)` が `#9300bc`、`xyz-d50` が `#8200bc` のように、欠落成分がある場合に結果が異なることがある。関数名・`in`・色空間名は大小文字を区別しない。各成分は sRGB への変換後に 0〜1 に切り詰めて 8 ビットに丸める。`color(xyz-d65 …)`・`color(xyz …)` の入力は成分をそのまま使う。
+- 割合・アルファ・`none` は段6fx〜6gh と同じ規則。
+- 現行維持: 色名・16進・各色関数・`transparent`、単独の `currentcolor` と、既存の `srgb`・`srgb-linear`・`oklab`・`lab`・`xyz`・`display-p3`・`a98-rgb`・`prophoto-rgb`・`rec2020`・`display-p3-linear`・`xyz-d50` 補間。不正な宣言だけを無視する。既存試験で未対応の代表例だった `in xyz-d65` は `in oklch` へ差し替えた。`MAX_*`・信頼境界は変更せず、画像・動画・サブリソース取得はしない。回帰試験は `test_stage6gi.py`。
+- 未対応: 入力色の `color(display-p3-linear …)`、極座標の補間空間（`oklch`・`lch`・`hsl`・`hwb`）、補間空間の省略、色相補間法、2色以外、入れ子、`currentcolor` 混合、相対色、`light-dark()`、カスタム色空間、厳密なガマットマッピング、背景画像、複数の半透明祖先の厳密なグループ合成。

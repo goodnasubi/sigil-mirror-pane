@@ -2427,7 +2427,7 @@ def _parse_color_to_srgb(value, target="srgb"):
 
 
 def _parse_color_mix(value):
-    # 段6fx・6fy・6fz・6ga・6gb・6gc・6gd・6ge・6gf・6gg・6gh: CSS Color 5 の color-mix() を2色・非入れ子に限定する。
+    # 段6fx・6fy・6fz・6ga・6gb・6gc・6gd・6ge・6gf・6gg・6gh・6gi: CSS Color 5 の color-mix() を2色・非入れ子に限定する。
     body = value[value.index("(") + 1:-1].strip()
     if not body:
         return None
@@ -2438,6 +2438,8 @@ def _parse_color_mix(value):
     if len(method_tokens) != 2 or method_tokens[0] != "in":
         return None
     space = method_tokens[1]
+    if space == "xyz-d65":
+        space = "xyz"  # CSS Color 4: xyz は xyz-d65 の別名。
     if space not in ("srgb", "srgb-linear", "oklab", "lab", "xyz", "xyz-d50", "display-p3", "display-p3-linear", "a98-rgb", "prophoto-rgb", "rec2020"):
         return None
     target = space if space in ("oklab", "lab", "xyz", "xyz-d50", "display-p3", "display-p3-linear", "a98-rgb", "prophoto-rgb", "rec2020") else "srgb"
