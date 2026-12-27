@@ -95,6 +95,28 @@ class ColorMixMultiTests(unittest.TestCase):
             with self.subTest(expr=expr):
                 self.assertColorAlmostEqual(css_color(expr), expected)
 
+        # 極小の正の割合合計で正規化係数がオーバーフローせず、有効宣言として解決されること。
+        tiny_cases = [
+            ("color-mix(in srgb, red 1e-307%)", ("#ff0000", 1e-309)),
+            ("color-mix(in srgb, red 1e-307%, blue 1e-307%)", ("#800080", 2e-309)),
+            ("color-mix(in srgb, red 1e-307%, lime 1e-307%, blue 1e-307%)", ("#555555", 3e-309)),
+        ]
+        for expr, expected in tiny_cases:
+            with self.subTest(expr=expr):
+                self.assertEqual(css_color(expr), expected)
+        # 極小割合の背景宣言が無効扱いにならず先行背景を上書きすること。
+        tiny_html = '<p style="background-color:red;background-color:color-mix(in srgb, red 1e-307%, blue 1e-307%)">A</p>'
+        tiny_ref = '<p style="background-color:rgba(128,0,128,2e-309)">A</p>'
+        self.assertEqual(layout(tiny_html.encode(), 320, 100), layout(tiny_ref.encode(), 320, 100))
+
+        # 累積割合が次色割合より極端に小さくても、w1 = acc_pct / combined により寄与が消えないこと。
+        self.assertEqual(css_color("color-mix(in srgb, color(srgb 1e17 0 0) 1e-15%, blue 100%)"), "#ff00ff")
+        self.assertEqual(css_color("color-mix(in srgb, blue 100%, color(srgb 1e17 0 0) 1e-15%)"), "#ff00ff")
+        self.assertEqual(
+            css_color("color-mix(in srgb, color(srgb 1e17 0 0) 1e-15%, color(srgb 0 1e17 0) 1e-15%, blue 100%)"),
+            "#ffffff",
+        )
+
     def test_sequential_order_and_hue_methods(self):
         # 直交空間では順序に依らず重み付き平均と一致する（W3C CSS Color 5 §3.3 の例も含む）。
         self.assertEqual(css_color("color-mix(in oklab, teal, olive, blue)"),

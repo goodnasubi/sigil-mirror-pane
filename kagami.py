@@ -2874,8 +2874,7 @@ def _mix_colors(value, depth, current_color=None, used_current=None):
     raw_pcts = [omitted_pct if pct is None else pct for _, pct in items]
     total = sum(raw_pcts)
     if total > 0.0:
-        scale = 100.0 / total
-        norm_pcts = [p * scale for p in raw_pcts]
+        norm_pcts = [p / total for p in raw_pcts]
     else:
         norm_pcts = [0.0] * len(raw_pcts)
     alpha_mult = total / 100.0 if total < 100.0 else 1.0
@@ -2895,8 +2894,8 @@ def _mix_colors(value, depth, current_color=None, used_current=None):
     for next_color, next_pct in zip(colors[1:], norm_pcts[1:]):
         combined = acc_pct + next_pct
         if combined > 0.0:
+            w1 = acc_pct / combined
             w2 = next_pct / combined
-            w1 = 1.0 - w2
         else:
             w1 = 0.5
             w2 = 0.5
