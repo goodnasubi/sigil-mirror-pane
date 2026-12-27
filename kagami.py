@@ -2085,7 +2085,11 @@ def _parse_relative_hsl_channel(token, keywords, is_hue=False, max_value=100.0, 
     if lower == "none":
         return True, None
     if lower in ("h", "s", "l", "alpha"):
-        return True, keywords[lower]
+        val = keywords[lower]
+        if is_hue and not deferred and val is not None:
+            val = val % 360.0
+            val = 0.0 if val >= 360.0 else val
+        return True, val
     if lower.startswith("calc(") and token.endswith(")"):
         val = _eval_relative_color_calc(
             token[token.index("(") + 1:-1], keywords, ("h", "s", "l", "alpha"), max_value,

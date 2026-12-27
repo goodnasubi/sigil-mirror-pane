@@ -128,6 +128,22 @@ class RelativeHslTests(unittest.TestCase):
         self.assertEqual(css_color("hsl(from red 0 -50 50)"), "#40bfbf")
         self.assertEqual(css_color("hsl(from hsl(from red 0 150 50) h calc(s - 50) l)"), "#ff0000")
         self.assertEqual(css_color("hsl(from hsl(from red 0 -50 50) h calc(s + 150) l)"), "#ff0000")
+        # キーワード由来の色相も欠落値 (none) を保持しつつ [0, 360) へ正規化する。
+        self.assertEqual(
+            css_color("hsl(from hsl(from hsl(from red 0 480 50) s 100 50) calc(h / 4) s l)"),
+            "#ff8000",
+        )
+        self.assertEqual(
+            css_color("hsl(from hsl(from hsl(from red 0 -60 50) s 100 50) calc(h / 2) s l)"),
+            "#00ff80",
+        )
+        self.assertEqual(
+            css_color("color-mix(in hsl, hsl(from hsl(from red 0 none 50) s 100 50), blue)"),
+            "#0000ff",
+        )
+        norm_html = '<div style="color:hsl(from hsl(from hsl(from red 0 480 50) s 100 50) calc(h / 4) s l)">A</div>'
+        norm_ref = '<div style="color:#ff8000">A</div>'
+        self.assertEqual(layout(norm_html.encode(), 400, 100), layout(norm_ref.encode(), 400, 100))
 
     def test_currentcolor_and_compositing(self):
         self.assertEqual(css_color("hsl(from currentcolor h s l)"), CurrentColorMix("hsl(from currentcolor h s l)"))
