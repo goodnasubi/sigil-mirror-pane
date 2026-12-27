@@ -2773,7 +2773,7 @@ def _interpolate_mix_pair(c1, c2, w1, w2, space, hue_method):
         ]
         a_interp = None
     else:
-        a_interp = w1 * a1 + w2 * a2
+        a_interp = a1 if a1 == a2 else (w1 * a1 + w2 * a2)
         out = []
         for v1, v2 in linear_pairs:
             if v1 is None and v2 is None:
@@ -2873,7 +2873,7 @@ def _mix_colors(value, depth, current_color=None, used_current=None):
     omitted_pct = (100.0 - specified_sum) / omitted if omitted else 0.0
     raw_pcts = [omitted_pct if pct is None else pct for _, pct in items]
     total = sum(raw_pcts)
-    alpha_mult = total / 100.0 if total < 100.0 else 1.0
+    alpha_mult = 1.0 if (omitted or total >= 100.0) else total / 100.0
     colors = [color for color, _ in items]
     if space == "srgb-linear":
         # sRGB と Display P3 は同じ伝達関数を使う。欠落とアルファは変換しない。

@@ -254,6 +254,20 @@ class ColorMixMultiTests(unittest.TestCase):
         )
         self.assertEqual(layout(html.encode(), 320, 100), layout(ref.encode(), 320, 100))
 
+        # 不透明な多色混合でアルファに丸め誤差が蓄積せず、@container style() の完全一致が成立すること。
+        six_red = "color-mix(in srgb, red, red, red, red, red, red)"
+        self.assertEqual(css_color(six_red), "#ff0000")
+        self.assertEqual(css_color("color-mix(in srgb, red 10%, red, red, red, red, red, red, red)"), "#ff0000")
+        style_html = (
+            '<style>'
+            f'.c {{ container-type: inline-size; color: {six_red}; }}'
+            '@container style(color: red) { .child { color: blue; } }'
+            '</style>'
+            '<div class="c"><p class="child">A</p></div>'
+        )
+        style_ref = '<div style="color:red"><p style="color:blue">A</p></div>'
+        self.assertEqual(layout(style_html.encode(), 320, 100), layout(style_ref.encode(), 320, 100))
+
     def test_invalid_declarations_and_existing_syntaxes(self):
         invalid = (
             "color-mix()",
