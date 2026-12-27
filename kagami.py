@@ -1675,7 +1675,7 @@ def css_color(value, current_color=None):
         space = color_tokens[0].lower()
         if space == "xyz-d65":
             space = "xyz"
-        if space not in ("srgb", "srgb-linear", "display-p3", "a98-rgb", "prophoto-rgb", "rec2020", "xyz", "xyz-d50"):
+        if space not in ("srgb", "srgb-linear", "display-p3", "display-p3-linear", "a98-rgb", "prophoto-rgb", "rec2020", "xyz", "xyz-d50"):
             return None
         raw_channels = []
         for token in color_tokens[1:]:
@@ -1695,6 +1695,8 @@ def css_color(value, current_color=None):
             raw_channels.append(channel)
         if space == "srgb-linear":
             r, g, b = _linear_srgb_to_rgb(*raw_channels)
+        elif space == "display-p3-linear":
+            r, g, b = _predefined_rgb_to_rgb(raw_channels, _P3_TO_SRGB_ROWS, _xyz_identity, 1.0)
         elif space == "display-p3":
             r, g, b = _display_p3_to_rgb(*raw_channels)
         elif space == "a98-rgb":
@@ -2587,7 +2589,7 @@ def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False, current_
             space = color_tokens[0].lower()
             if space == "xyz-d65":
                 space = "xyz"
-            if space not in ("srgb", "srgb-linear", "display-p3", "a98-rgb", "prophoto-rgb", "rec2020", "xyz", "xyz-d50"):
+            if space not in ("srgb", "srgb-linear", "display-p3", "display-p3-linear", "a98-rgb", "prophoto-rgb", "rec2020", "xyz", "xyz-d50"):
                 return None
             missing_flags = [t.lower() == "none" for t in color_tokens[1:]]
             raw_channels = []
@@ -2625,7 +2627,9 @@ def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False, current_
                     if space == "display-p3" and target == "display-p3-linear":
                         # 同じ原色なので伝達関数の逆変換だけで線形化する（XYZ を往復しない）。
                         coords = tuple(_srgb_to_linear(c) for c in raw_channels)
-                    elif space == target and target in ("display-p3", "a98-rgb", "prophoto-rgb", "rec2020", "xyz-d50"):
+                    elif space == "display-p3-linear" and target == "display-p3":
+                        coords = _linear_srgb_to_srgb_float(*raw_channels, saturate=not computed)
+                    elif space == target and target in ("display-p3", "display-p3-linear", "a98-rgb", "prophoto-rgb", "rec2020", "xyz-d50"):
                         coords = raw_channels  # 補間先と同じ空間は往復変換しない。
                     elif space == "xyz":
                         coords = _xyz65_to_mix_space(raw_channels, target)
@@ -2641,6 +2645,7 @@ def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False, current_
                     else:
                         rows, to_linear = {
                             "display-p3": (_P3_TO_SRGB_ROWS, _srgb_to_linear),
+                            "display-p3-linear": (_P3_TO_SRGB_ROWS, _xyz_identity),
                             "a98-rgb": (_A98_TO_SRGB_ROWS, _a98_to_linear),
                             "prophoto-rgb": (_PROPHOTO_TO_SRGB_ROWS, _prophoto_to_linear),
                             "rec2020": (_REC2020_TO_SRGB_ROWS, _rec2020_to_linear),
@@ -2659,6 +2664,10 @@ def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False, current_
             try:
                 if space == "srgb-linear":
                     srgb = _linear_srgb_to_srgb_float(*raw_channels, saturate=not computed)
+                elif space == "display-p3-linear":
+                    srgb = _predefined_rgb_to_srgb_float(
+                        raw_channels, _P3_TO_SRGB_ROWS, _xyz_identity, 1.0, saturate=not computed
+                    )
                 elif space == "display-p3":
                     srgb = _predefined_rgb_to_srgb_float(raw_channels, _P3_TO_SRGB_ROWS, _srgb_to_linear, 2.4, saturate=not computed)
                 elif space == "a98-rgb":
@@ -2732,11 +2741,6 @@ def _serialize_mixed(space, coords, alpha, missing):
         first, second, hue = coords
         rgb = _hsl_to_srgb_float(hue, second, first) if space == "hsl" else _hwb_to_srgb_float(hue, first, second)
         return f"color(srgb {text(rgb)}{tail})"
-    if space == "display-p3-linear":
-        # color() の定義済み空間ではないので、伝達関数をかけて display-p3 で表す。
-        encoded = _linear_srgb_to_srgb_float(*coords, saturate=False)
-        values = [None if gone else v for v, gone in zip(encoded, missing)]
-        space = "display-p3"
     return f"color({space} {text(values)}{tail})"
 
 

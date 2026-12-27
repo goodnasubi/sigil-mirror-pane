@@ -23,7 +23,7 @@
 | [13-aspect-and-tables.md](13-aspect-and-tables.md) | 段6dp〜段6ei。grid列の内在寸法、表セルの指定幅、自動レイアウトの表の寸法、セル・行・列の余白と枠。 |
 | [14-tables-3.md](14-tables-3.md) | 段6ej〜段6ex。inline-tableの罫線競合、表の幅・高さ、セルの背景色、vertical-alignとセル枠。 |
 | [15-color-1.md](15-color-1.md) | 段6ey〜段6fb。rgb()/rgba()、16進アルファ、hsl()/hsla()、hwb()。 |
-| [16-color-2.md](16-color-2.md) | 段6fc〜段6gq。lab()、lch()、oklab()、oklch()、color()各色空間、none成分、color-mix()。 |
+| [16-color-2.md](16-color-2.md) | 段6fc〜段6gr。lab()、lch()、oklab()、oklch()、color()各色空間、none成分、color-mix()。 |
 
 ## 段番号からの索引
 
@@ -239,3 +239,4 @@
 | 段6go　`color-mix()`（色相補間法の明示指定） | [16-color-2.md](16-color-2.md) |
 | 段6gp　`color-mix()`（入れ子の `color-mix()`） | [16-color-2.md](16-color-2.md) |
 | 段6gq　`color-mix()`（`currentcolor` との混合） | [16-color-2.md](16-color-2.md) |
+| 段6gr　`color(display-p3-linear …)` 入力 | [16-color-2.md](16-color-2.md) |

@@ -170,7 +170,7 @@ class ColorMixCurrentColorTests(unittest.TestCase):
             "color-mix(in srgb, currentcolor 1px, blue)",
             "color-mix(in srgb, currentcolor, light-dark(red, blue))",
             "color-mix(in srgb, currentcolor, rgb(from red r g b))",
-            "color-mix(in srgb, currentcolor, color(display-p3-linear 1 0 0))",
+            "color-mix(in srgb, currentcolor, color(display-p3-unknown 1 0 0))",
             "color-mix(in srgb, currentcolor, color(srgb 1e999 0 0))",
             "color-mix(in srgb, currentcolor, rgb(NaN 0 0))",
             "color-mix(in srgb, currentcolor, rgb(inf 0 0))",

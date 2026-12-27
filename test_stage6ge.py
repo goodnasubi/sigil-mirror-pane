@@ -114,7 +114,7 @@ class ColorMixProPhotoRGBTests(unittest.TestCase):
             "color-mix(in prophoto-rgb, color-mix(in prophoto-rgb, red, blue, red), blue)",
             "color-mix(in prophoto-rgb, light-dark(red, blue), blue)",
             "color-mix(in prophoto-rgb, rgb(from red r g b), blue)",
-            "color-mix(in prophoto-rgb, color(display-p3-linear 1 0 0), blue)",
+            "color-mix(in prophoto-rgb, color(display-p3-unknown 1 0 0), blue)",
             "color-mix(in prophoto-rgb, color(prophoto-rgb 1e999 0 0), blue)",
             "color-mix(in prophoto-rgb, hwb(0 -1e200% 0%), blue)",
             "color-mix(in prophoto-rgb, red, blue",
