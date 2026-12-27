@@ -98,7 +98,7 @@ class ColorMixXYZTests(unittest.TestCase):
             "color-mix(in xyz, )", "color-mix(in xyz, color(--foo 1 0 0), blue)", "color-mix(in xyz, red 10% 20%, blue)",
             "color-mix(in xyz, red -1%, blue)", "color-mix(in xyz, red 101%, blue)", "color-mix(in xyz, red 1px, blue)",
             "color-mix(in xyz, color-mix(in xyz), blue)", "color-mix(in xyz, light-dark(red, blue), blue)",
-            "color-mix(in xyz, hsl(from red h s l), blue)", "color-mix(in xyz, color(display-p3-unknown 1 0 0), blue)",
+            "color-mix(in xyz, oklch(from red l c h), blue)", "color-mix(in xyz, color(display-p3-unknown 1 0 0), blue)",
             "color-mix(in xyz, lab(1e999 0 0), blue)", "color-mix(in xyz, red, blue",
         ]
         for bad in invalid:
