@@ -171,8 +171,8 @@ class ColorMixSrgbTests(unittest.TestCase):
 
     def test_invalid_declarations_ignored(self):
         invalid = [
-            # 補間色空間の省略・未知・対象外・色相補間法
-            "color-mix(red, blue)",
+            # 補間色空間の不正・未知・対象外・色相補間法
+            "color-mix(, red, blue)",
             "color-mix(srgb, red, blue)",
             "color-mix(in, red, blue)",
             "color-mix(in oklch, red, blue)",

@@ -111,7 +111,7 @@ class ColorMixLabTests(unittest.TestCase):
 
     def test_invalid_declarations_ignored(self):
         invalid = [
-            "color-mix(red, blue)", "color-mix(in, red, blue)", "color-mix(in lab red, blue)",
+            "color-mix(, red, blue)", "color-mix(in, red, blue)", "color-mix(in lab red, blue)",
             "color-mix(in foo, red, blue)", "color-mix(in lch, red, blue)", "color-mix(in lab longer hue, red, blue)",
             "color-mix(in lab, red)", "color-mix(in lab, red, blue, red)", "color-mix(in lab, red 10% 20%, blue)",
             "color-mix(in lab, red -1%, blue)", "color-mix(in lab, red 101%, blue)", "color-mix(in lab, red 1px, blue)",

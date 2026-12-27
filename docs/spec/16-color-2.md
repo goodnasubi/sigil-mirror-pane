@@ -362,3 +362,10 @@
 - 割合・アルファ・`none` は段6fx〜6gh と同じ規則。
 - 現行維持: 色名・16進・各色関数・`transparent`、単独の `currentcolor` と、既存の `srgb`・`srgb-linear`・`oklab`・`lab`・`xyz`・`display-p3`・`a98-rgb`・`prophoto-rgb`・`rec2020`・`display-p3-linear`・`xyz-d50` 補間。不正な宣言だけを無視する。既存試験で未対応の代表例だった `in xyz-d65` は `in oklch` へ差し替えた。`MAX_*`・信頼境界は変更せず、画像・動画・サブリソース取得はしない。回帰試験は `test_stage6gi.py`。
 - 未対応: 入力色の `color(display-p3-linear …)`、極座標の補間空間（`oklch`・`lch`・`hsl`・`hwb`）、補間空間の省略、色相補間法、2色以外、入れ子、`currentcolor` 混合、相対色、`light-dark()`、カスタム色空間、厳密なガマットマッピング、背景画像、複数の半透明祖先の厳密なグループ合成。
+
+## 段6gj　`color-mix()`（補間色空間省略・既定 `oklab`）
+
+- 対応範囲: 文字色・背景色・枠色などで補間色空間を省略した `color-mix(<color> [<percentage>]?, <color> [<percentage>]?)` を受け付ける（CSS Color 5 の既定補間色空間 `oklab` で補間。たとえば `color-mix(red 30%, blue)` は `#5d4bc8`、`color-mix(red, blue)` は `#8c53a2` となり、明示形 `color-mix(in oklab, …)` と同値）。関数名の大文字小文字は区別しない。段6fz と同じ `oklab` 補間経路を使い、最終成分は sRGB への変換後に 0〜1 に切り詰めて 8 ビットに丸める。
+- 割合・アルファ・`none` は段6fx〜6gi と同じ規則（割合の前後入替・省略・片方指定・合計100%超の正規化・合計100%未満のアルファ調整・合計0%の扱い・アルファ事前乗算補間・欠落成分の類似成分引き継ぎ）。`opacity` 併用や表列背景との合成も既存合成経路を使う。
+- 現行維持: 色名・16進・各色関数・`transparent`、単独の `currentcolor` と、既存の 12 補間空間（`srgb`・`srgb-linear`・`oklab`・`lab`・`xyz`・`xyz-d50`・`xyz-d65`・`display-p3`・`display-p3-linear`・`a98-rgb`・`prophoto-rgb`・`rec2020`）。`in` のみで色空間名が無い形・空の色空間指定・未知の色空間・色相補間法・2色以外・入れ子・`light-dark()`・相対色・`currentcolor` 混合・入力色の `color(display-p3-linear …)`・未知の単位・非有限値などの不正宣言は無視する。既存試験で未対応の代表例だった `color-mix(red, blue)` は `color-mix(, red, blue)` へ差し替えた。`MAX_*`・信頼境界は変更せず、画像・動画・サブリソース取得はしない。回帰試験は `test_stage6gj.py`。
+- 未対応: 入力色の `color(display-p3-linear …)`、極座標の補間空間（`oklch`・`lch`・`hsl`・`hwb`）、色相補間法、2色以外、入れ子、`currentcolor` 混合、相対色、`light-dark()`、カスタム色空間、厳密なガマットマッピング、背景画像、複数の半透明祖先の厳密なグループ合成。

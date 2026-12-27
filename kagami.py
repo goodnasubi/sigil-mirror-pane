@@ -2427,24 +2427,29 @@ def _parse_color_to_srgb(value, target="srgb"):
 
 
 def _parse_color_mix(value):
-    # 段6fx・6fy・6fz・6ga・6gb・6gc・6gd・6ge・6gf・6gg・6gh・6gi: CSS Color 5 の color-mix() を2色・非入れ子に限定する。
+    # 段6fx〜6gj: CSS Color 5 の color-mix() を2色・非入れ子に限定する（補間色空間の省略時は既定 oklab）。
     body = value[value.index("(") + 1:-1].strip()
     if not body:
         return None
     parts = _split_top_level_comma(body)
-    if parts is None or len(parts) != 3:
+    if parts is None or len(parts) not in (2, 3):
         return None
-    method_tokens = parts[0].lower().split()
-    if len(method_tokens) != 2 or method_tokens[0] != "in":
-        return None
-    space = method_tokens[1]
-    if space == "xyz-d65":
-        space = "xyz"  # CSS Color 4: xyz は xyz-d65 の別名。
-    if space not in ("srgb", "srgb-linear", "oklab", "lab", "xyz", "xyz-d50", "display-p3", "display-p3-linear", "a98-rgb", "prophoto-rgb", "rec2020"):
-        return None
+    if len(parts) == 2:
+        space = "oklab"
+        color_parts = parts
+    else:
+        method_tokens = parts[0].lower().split()
+        if len(method_tokens) != 2 or method_tokens[0] != "in":
+            return None
+        space = method_tokens[1]
+        if space == "xyz-d65":
+            space = "xyz"  # CSS Color 4: xyz は xyz-d65 の別名。
+        if space not in ("srgb", "srgb-linear", "oklab", "lab", "xyz", "xyz-d50", "display-p3", "display-p3-linear", "a98-rgb", "prophoto-rgb", "rec2020"):
+            return None
+        color_parts = parts[1:]
     target = space if space in ("oklab", "lab", "xyz", "xyz-d50", "display-p3", "display-p3-linear", "a98-rgb", "prophoto-rgb", "rec2020") else "srgb"
     items = []
-    for part in parts[1:]:
+    for part in color_parts:
         if not part:
             return None
         tokens = _split_top_level_ws(part)
