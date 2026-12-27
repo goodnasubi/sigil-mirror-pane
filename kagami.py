@@ -6373,12 +6373,13 @@ def collect_style_queries(node, queried_vars, queried_props):
         if node[3]:
             for key in container_prop_keys(node[1]):
                 queried_props.add(key)
-                if isinstance(key, tuple) and key[0] == "color":
+                if key == "background-color" or (isinstance(key, tuple) and key[0] == "color"):
                     queried_props.add("color")
             return True
-        for key, _ in node[2]:
+        for key, val in node[2]:
             queried_props.add(key)
-            if isinstance(key, tuple) and key[0] == "color":
+            if (key == "background-color" and isinstance(val, CurrentColorMix)) or (
+                    isinstance(key, tuple) and key[0] == "color"):
                 queried_props.add("color")
         return False
     if kind == "not":
@@ -6591,6 +6592,8 @@ def evaluate_condition(node, sizes, style_state=None):
                     val = style_state.style_props["color"]
                 elif isinstance(val, CurrentColorMix):
                     val = resolve_color(val, style_state.style_props["color"])
+            elif key == "color" and isinstance(val, CurrentColorMix):
+                val = resolve_color(val, style_state.style_props["color"])
             elif key == "background-color" and isinstance(val, CurrentColorMix):
                 val = resolve_color(val, style_state.style_props.get("color", "#000000"))
                 if isinstance(val, tuple) and val[1] == 0:

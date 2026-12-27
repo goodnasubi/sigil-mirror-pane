@@ -221,6 +221,36 @@ class ColorMixCurrentColorTests(unittest.TestCase):
             layout(b'<div style="color:#123456;border:1px solid #123456">A</div>', 320, 100),
         )
 
+    def test_style_queries_with_currentcolor(self):
+        # background-color の style() クエリ（直接・var() 展開後）がコンテナの実際の color に依存すること。
+        html = (
+            '<style>'
+            '.c{container-type:inline-size;color:blue;background-color:#8080ff;--bg:color-mix(in srgb,currentcolor,white);--c:color-mix(in srgb,currentcolor,blue)}'
+            '@container style(background-color:color-mix(in srgb,currentcolor,white)){.bg-direct{color:green}}'
+            '@container style(background-color:var(--bg)){.bg-var{color:green}}'
+            '@container style(color:color-mix(in srgb,currentcolor,blue)){.col-direct{color:green}}'
+            '@container style(color:color-mix(in srgb,currentcolor,white)){.col-ng{color:red}}'
+            '@container style(color:var(--c)){.col-var{color:green}}'
+            '</style>'
+            '<div class="c">'
+            '<p class="bg-direct">A</p>'
+            '<p class="bg-var">B</p>'
+            '<p class="col-direct">C</p>'
+            '<p class="col-ng">D</p>'
+            '<p class="col-var">E</p>'
+            '</div>'
+        )
+        ref = (
+            '<div style="color:blue;background-color:#8080ff">'
+            '<p style="color:green">A</p>'
+            '<p style="color:green">B</p>'
+            '<p style="color:green">C</p>'
+            '<p>D</p>'
+            '<p style="color:green">E</p>'
+            '</div>'
+        )
+        self.assertEqual(layout(html.encode(), 320, 100), layout(ref.encode(), 320, 100))
+
 
 if __name__ == "__main__":
     unittest.main()
