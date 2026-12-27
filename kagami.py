@@ -1836,7 +1836,7 @@ def _lab_to_lch(l_val, a_val, b_val):
 
 def _oklab_to_oklch(l_val, a_val, b_val):
     c_val = math.hypot(a_val, b_val)
-    if c_val < _OKLCH_EPSILON:
+    if c_val <= _OKLCH_EPSILON:
         return l_val, 0.0, None
     return l_val, c_val, math.degrees(math.atan2(b_val, a_val)) % 360.0
 
@@ -2031,6 +2031,10 @@ def _parse_color_to_srgb(value, target="srgb"):
                     None if missing[0] else hue,
                     alpha,
                 )
+            # CSS Color 4 §4.4・§13.4: 変換前に入力空間で powerless な色相を処理する。
+            if not missing[1] and sl_values[0] <= 100 * _HSL_EPSILON:
+                sl_values[0] = 0.0
+                missing[0] = True
             r, g, b = _hsl_to_srgb_float(hue, sl_values[0], sl_values[1])
             if target != "srgb":
                 okl, oka, okb = _srgb_to_mix_space(r, g, b, target)
@@ -2085,7 +2089,7 @@ def _parse_color_to_srgb(value, target="srgb"):
                 raw = float(match[1])
                 if not math.isfinite(raw):
                     return None
-                wb_values.append(raw / 100.0)
+                wb_values.append(raw)
             alpha = 1.0
             if alpha_token is not None:
                 parsed = parse_rgb_component(alpha_token, 1)
@@ -2094,7 +2098,18 @@ def _parse_color_to_srgb(value, target="srgb"):
                 alpha = None if alpha_missing else parsed[0]
             if all_missing:
                 return None, None, None, alpha
-            r, g, b = _hwb_to_srgb_float(hue, wb_values[0], wb_values[1])
+            white, black = wb_values
+            # CSS Color 4 §4.4: HWB は百分率のまま閾値を判定する。
+            if white + black >= 99.999:
+                missing[0] = True
+                if white + black < 100.0:
+                    if missing[1]:
+                        black = 100.0
+                    elif missing[2]:
+                        white = 100.0
+                    else:
+                        black = 100.0 - white
+            r, g, b = _hwb_to_srgb_float(hue, white / 100.0, black / 100.0)
             if target != "srgb":
                 try:
                     coords = _srgb_to_mix_space(r, g, b, target)
@@ -2253,6 +2268,9 @@ def _parse_color_to_srgb(value, target="srgb"):
                     alpha = max(0.0, min(1.0, a_val))
             if all_missing:
                 return None, None, None, alpha
+            if target != "lch" and not missing[1] and c_val <= _LCH_EPSILON:
+                c_val = 0.0
+                missing[2] = True
             radians = math.radians(hue)
             if target == "xyz-d50":
                 return (*_lab_to_xyz50(l_val, c_val * math.cos(radians), c_val * math.sin(radians)), alpha)
@@ -2266,26 +2284,13 @@ def _parse_color_to_srgb(value, target="srgb"):
                     None if missing[2] else hue,
                     alpha,
                 )
-            if target == "hsl":
-                c_eff = 0.0 if c_val <= _LCH_EPSILON else c_val
-                light, sat, angle = _xyz65_to_mix_space(
-                    _lab_to_xyz65(l_val, c_eff * math.cos(radians), c_eff * math.sin(radians)),
-                    target,
-                )
+            if target in ("oklch", "hsl"):
+                xyz = _lab_to_xyz65(l_val, c_val * math.cos(radians), c_val * math.sin(radians))
+                light, chroma, angle = _xyz65_to_mix_space(xyz, target)
                 return (
                     None if missing[0] else light,
-                    None if missing[1] else sat,
+                    None if missing[1] else chroma,
                     None if missing[2] else angle,
-                    alpha,
-                )
-            if target == "oklch":
-                okl, okc, okh = _oklab_to_oklch(
-                    *_xyz65_to_oklab(*_lab_to_xyz65(l_val, c_val * math.cos(radians), c_val * math.sin(radians)))
-                )
-                return (
-                    None if missing[0] else okl,
-                    None if missing[1] else okc,
-                    None if missing[2] else okh,
                     alpha,
                 )
             if target != "srgb":
@@ -2437,10 +2442,12 @@ def _parse_color_to_srgb(value, target="srgb"):
                     alpha = max(0.0, min(1.0, a_val))
             if all_missing:
                 return None, None, None, alpha
+            if target != "oklch" and not missing[1] and c_val <= _OKLCH_EPSILON:
+                c_val = 0.0
+                missing[2] = True
             if target in ("lch", "hsl"):
                 radians = math.radians(hue)
-                c_eff = 0.0 if c_val < _OKLCH_EPSILON else c_val
-                xyz = _oklab_to_xyz65(l_val, c_eff * math.cos(radians), c_eff * math.sin(radians))
+                xyz = _oklab_to_xyz65(l_val, c_val * math.cos(radians), c_val * math.sin(radians))
                 light, chroma, angle = _xyz65_to_mix_space(xyz, target)
                 return (
                     None if missing[0] else light,
