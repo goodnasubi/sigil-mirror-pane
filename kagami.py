@@ -1787,7 +1787,33 @@ _RGB_LIKE_TARGETS = ("xyz", "xyz-d50", "display-p3", "display-p3-linear", "a98-r
 _OKLCH_EPSILON = 0.000004
 _LCH_EPSILON = 0.0015
 _HSL_EPSILON = 1e-5
-_POLAR_TARGETS = ("oklch", "lch", "hsl")
+_POLAR_TARGETS = ("oklch", "lch", "hsl", "hwb")
+
+
+def _srgb_to_hwb(r, g, b):
+    # CSS Color 4 §8.2。内部順は W, B, H。ガマット外でも HSL の彩度補正は行わない。
+    hi, white = max(r, g, b), min(r, g, b)
+    black = 1.0 - hi
+    delta = hi - white
+    if not math.isfinite(delta):
+        return math.nan, math.nan, math.nan
+    if white + black >= 0.99999 or delta == 0:
+        return white, 1.0 - white, None
+    if hi == r:
+        sector = (g - b) / delta
+    elif hi == g:
+        sector = (b - r) / delta + 2
+    else:
+        sector = (r - g) / delta + 4
+    return white, black, (sector * 60) % 360
+
+
+def _carry_missing_to_hwb(coords, missing_hue, missing_pair, alpha):
+    # H は個別に、残る L と S/C は両方欠落した場合のみ W と B に引き継ぐ。
+    white, black, hue = coords
+    if missing_pair:
+        white = black = None
+    return white, black, None if missing_hue else hue, alpha
 
 
 def _srgb_to_hsl(r, g, b):
@@ -1842,9 +1868,11 @@ def _oklab_to_oklch(l_val, a_val, b_val):
 
 
 def _srgb_to_mix_space(r, g, b, target):
-    # target は "oklab"・"oklch"・"lch"・"hsl"・"lab"・"xyz"・"xyz-d50"・"display-p3"・"display-p3-linear"・"a98-rgb"・"prophoto-rgb"・"rec2020" のいずれか。
+    # target は "oklab"・"oklch"・"lch"・"hsl"・"hwb"・"lab"・"xyz"・"xyz-d50"・"display-p3"・"display-p3-linear"・"a98-rgb"・"prophoto-rgb"・"rec2020" のいずれか。
     if target == "hsl":
         return _srgb_to_hsl(r, g, b)
+    if target == "hwb":
+        return _srgb_to_hwb(r, g, b)
     xyz = _linear_srgb_to_xyz65(_srgb_to_linear(r), _srgb_to_linear(g), _srgb_to_linear(b))
     return _xyz65_to_mix_space(xyz, target)
 
@@ -1873,17 +1901,19 @@ def _xyz65_to_mix_space(xyz, target):
         return _oklab_to_oklch(*_xyz65_to_oklab(*xyz))
     if target == "lch":
         return _lab_to_lch(*_xyz65_to_lab(*xyz))
-    if target == "hsl":
+    if target in ("hsl", "hwb"):
         lin_srgb = tuple(sum(k * v for k, v in zip(row, xyz)) for row in _XYZ65_TO_SRGB_ROWS)
-        return _srgb_to_hsl(*_linear_srgb_to_srgb_float(*lin_srgb))
+        return _srgb_to_mix_space(*_linear_srgb_to_srgb_float(*lin_srgb), target)
     return _xyz65_to_lab(*xyz) if target == "lab" else _xyz65_to_oklab(*xyz)
 
 
 def _parse_color_to_srgb(value, target="srgb"):
-    # color-mix() の引数色を (c0, c1, c2, alpha) に変換する（target="srgb" は sRGB、target="oklab" は Oklab、target="oklch" は Oklch、target="lch" は CIE LCH、target="hsl" は HSL（内部順 L, S, H）、target="lab" は CIE Lab（D50）、target="xyz" は XYZ（D65）、target="xyz-d50" は XYZ（D50）、target="display-p3" は Display P3、target="display-p3-linear" は線形 Display P3、target="a98-rgb" は A98 RGB、target="prophoto-rgb" は ProPhoto RGB、target="rec2020" は Rec.2020）。
+    # color-mix() の引数色を (c0, c1, c2, alpha) に変換する（target="srgb" は sRGB、target="oklab" は Oklab、target="oklch" は Oklch、target="lch" は CIE LCH、target="hwb" は HWB（内部順 W, B, H）、target="hsl" は HSL（内部順 L, S, H）、target="lab" は CIE Lab（D50）、target="xyz" は XYZ（D65）、target="xyz-d50" は XYZ（D50）、target="display-p3" は Display P3、target="display-p3-linear" は線形 Display P3、target="a98-rgb" は A98 RGB、target="prophoto-rgb" は ProPhoto RGB、target="rec2020" は Rec.2020）。
     # 各成分は float または None（欠落成分 none）。入れ子の color-mix()・light-dark()・相対色構文・currentcolor は無効（None）。
     lower = value.lower()
     if lower == "transparent":
+        if target == "hwb":
+            return 0.0, 1.0, None, 0.0
         return (0.0, 0.0, None, 0.0) if target in _POLAR_TARGETS else (0.0, 0.0, 0.0, 0.0)
     if lower in NAMED_COLORS:
         h = NAMED_COLORS[lower]
@@ -2036,6 +2066,8 @@ def _parse_color_to_srgb(value, target="srgb"):
                 sl_values[0] = 0.0
                 missing[0] = True
             r, g, b = _hsl_to_srgb_float(hue, sl_values[0], sl_values[1])
+            if target == "hwb":
+                return _carry_missing_to_hwb(_srgb_to_hwb(r, g, b), missing[0], missing[1] and missing[2], alpha)
             if target != "srgb":
                 okl, oka, okb = _srgb_to_mix_space(r, g, b, target)
                 if target in _RGB_LIKE_TARGETS:
@@ -2099,6 +2131,11 @@ def _parse_color_to_srgb(value, target="srgb"):
             if all_missing:
                 return None, None, None, alpha
             white, black = wb_values
+            if target == "hwb":
+                # 同一空間では変換しない。無彩色でも明示した色相を保持する。
+                return (None if missing[1] else white / 100.0,
+                        None if missing[2] else black / 100.0,
+                        None if missing[0] else hue, alpha)
             # CSS Color 4 §4.4: HWB は百分率のまま閾値を判定する。
             if white + black >= 99.999:
                 missing[0] = True
@@ -2185,7 +2222,7 @@ def _parse_color_to_srgb(value, target="srgb"):
                 return None, None, None, alpha
             if target == "xyz-d50":
                 return (*_lab_to_xyz50(l_val, *ab_values), alpha)
-            if target in _RGB_LIKE_TARGETS:
+            if target in _RGB_LIKE_TARGETS or target == "hwb":
                 return (*_xyz65_to_mix_space(_lab_to_xyz65(l_val, *ab_values), target), alpha)
             if target == "lch":
                 if missing[1] and missing[2]:
@@ -2284,9 +2321,12 @@ def _parse_color_to_srgb(value, target="srgb"):
                     None if missing[2] else hue,
                     alpha,
                 )
-            if target in ("oklch", "hsl"):
+            if target in ("oklch", "hsl", "hwb"):
                 xyz = _lab_to_xyz65(l_val, c_val * math.cos(radians), c_val * math.sin(radians))
-                light, chroma, angle = _xyz65_to_mix_space(xyz, target)
+                coords = _xyz65_to_mix_space(xyz, target)
+                if target == "hwb":
+                    return _carry_missing_to_hwb(coords, missing[2], missing[0] and missing[1], alpha)
+                light, chroma, angle = coords
                 return (
                     None if missing[0] else light,
                     None if missing[1] else chroma,
@@ -2366,7 +2406,7 @@ def _parse_color_to_srgb(value, target="srgb"):
                     alpha = max(0.0, min(1.0, a_val))
             if all_missing:
                 return None, None, None, alpha
-            if target in _RGB_LIKE_TARGETS:
+            if target in _RGB_LIKE_TARGETS or target == "hwb":
                 return (*_xyz65_to_mix_space(_oklab_to_xyz65(l_val, *ab_values), target), alpha)
             if target in ("lch", "hsl"):
                 light, chroma, hue = _xyz65_to_mix_space(_oklab_to_xyz65(l_val, *ab_values), target)
@@ -2445,10 +2485,13 @@ def _parse_color_to_srgb(value, target="srgb"):
             if target != "oklch" and not missing[1] and c_val <= _OKLCH_EPSILON:
                 c_val = 0.0
                 missing[2] = True
-            if target in ("lch", "hsl"):
+            if target in ("lch", "hsl", "hwb"):
                 radians = math.radians(hue)
                 xyz = _oklab_to_xyz65(l_val, c_val * math.cos(radians), c_val * math.sin(radians))
-                light, chroma, angle = _xyz65_to_mix_space(xyz, target)
+                coords = _xyz65_to_mix_space(xyz, target)
+                if target == "hwb":
+                    return _carry_missing_to_hwb(coords, missing[2], missing[0] and missing[1], alpha)
+                light, chroma, angle = coords
                 return (
                     None if missing[0] else light,
                     None if missing[1] else chroma,
@@ -2543,8 +2586,8 @@ def _parse_color_to_srgb(value, target="srgb"):
                     elif space == "xyz-d50":
                         coords = _xyz65_to_mix_space(_xyz50_to_xyz65(*raw_channels), target)
                     elif space == "srgb-linear":
-                        if target == "hsl":
-                            coords = _srgb_to_hsl(*_linear_srgb_to_srgb_float(*raw_channels))
+                        if target in ("hsl", "hwb"):
+                            coords = _srgb_to_mix_space(*_linear_srgb_to_srgb_float(*raw_channels), target)
                         else:
                             coords = _xyz65_to_mix_space(_linear_srgb_to_xyz65(*raw_channels), target)
                     elif space == "srgb":
@@ -2558,8 +2601,8 @@ def _parse_color_to_srgb(value, target="srgb"):
                         }[space]
                         lin = [to_linear(c) for c in raw_channels]
                         lin_srgb = tuple(sum(k * v for k, v in zip(row, lin)) for row in rows)
-                        if target == "hsl":
-                            coords = _srgb_to_hsl(*_linear_srgb_to_srgb_float(*lin_srgb))
+                        if target in ("hsl", "hwb"):
+                            coords = _srgb_to_mix_space(*_linear_srgb_to_srgb_float(*lin_srgb), target)
                         else:
                             coords = _xyz65_to_mix_space(_linear_srgb_to_xyz65(*lin_srgb), target)
                 except OverflowError:
@@ -2594,7 +2637,7 @@ def _parse_color_to_srgb(value, target="srgb"):
 
 
 def _parse_color_mix(value):
-    # 段6fx〜6gm: CSS Color 5 の color-mix() を2色・非入れ子に限定する（補間色空間の省略時は既定 oklab）。
+    # 段6fx〜6gn: CSS Color 5 の color-mix() を2色・非入れ子に限定する（補間色空間の省略時は既定 oklab）。
     body = value[value.index("(") + 1:-1].strip()
     if not body:
         return None
@@ -2612,7 +2655,7 @@ def _parse_color_mix(value):
         if space == "xyz-d65":
             space = "xyz"  # CSS Color 4: xyz は xyz-d65 の別名。
         if space not in (
-            "srgb", "srgb-linear", "oklab", "oklch", "lab", "lch", "hsl", "xyz", "xyz-d50",
+            "srgb", "srgb-linear", "oklab", "oklch", "lab", "lch", "hsl", "hwb", "xyz", "xyz-d50",
             "display-p3", "display-p3-linear", "a98-rgb", "prophoto-rgb", "rec2020",
         ):
             return None
@@ -2620,7 +2663,7 @@ def _parse_color_mix(value):
     target = (
         space
         if space in (
-            "oklab", "oklch", "lab", "lch", "hsl", "xyz", "xyz-d50",
+            "oklab", "oklch", "lab", "lch", "hsl", "hwb", "xyz", "xyz-d50",
             "display-p3", "display-p3-linear", "a98-rgb", "prophoto-rgb", "rec2020",
         )
         else "srgb"
@@ -2697,7 +2740,7 @@ def _parse_color_mix(value):
         a1 = a2
     elif a2 is None and a1 is not None:
         a2 = a1
-    # CSS Color 4 §13.5: アルファ事前乗算補間。極座標（oklch・lch・hsl）の色相は事前乗算せず shorter hue で補間する。
+    # CSS Color 4 §13.5: アルファ事前乗算補間。極座標（oklch・lch・hsl・hwb）の色相は事前乗算せず shorter hue で補間する。
     linear_pairs = ((r1, r2), (g1, g2)) if space in _POLAR_TARGETS else ((r1, r2), (g1, g2), (b1, b2))
     if a1 is None and a2 is None:
         out_rgb = [
@@ -2769,6 +2812,9 @@ def _parse_color_mix(value):
         if peak > 1e90:
             out_rgb = [c * (1e90 / peak) for c in out_rgb]
         out_rgb = _lab_to_srgb_float(*out_rgb, clamp_l=False)
+    elif space == "hwb":
+        white, black, hue = out_rgb
+        out_rgb = _hwb_to_srgb_float(hue, white, black)
     elif space == "hsl":
         light, sat, hue = out_rgb
         out_rgb = _hsl_to_srgb_float(hue, sat, light)

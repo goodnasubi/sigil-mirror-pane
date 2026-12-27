@@ -135,7 +135,7 @@ class ColorMixHslTests(unittest.TestCase):
             "color-mix(in hsl increasing hue, red, blue)",
             "color-mix(in hsl decreasing hue, red, blue)",
             "color-mix(in foo, red, blue)",
-            "color-mix(in hwb, red, blue)",
+            "color-mix(in hwb shorter hue, red, blue)",
             "color-mix(in hsl, red 10% 20%, blue)",
             "color-mix(in hsl, 30% red 40%, blue)",
             "color-mix(in hsl, red -1%, blue)",
@@ -187,6 +187,7 @@ class ColorMixHslTests(unittest.TestCase):
         self.assertEqual(css_color("color-mix(in oklch, red 30%, blue)"), "#8800ec")
         self.assertEqual(css_color("color-mix(in lab, red 30%, blue)"), "#9c00b7")
         self.assertEqual(css_color("color-mix(in lch, red 30%, blue)"), "#cb00bb")
+        self.assertEqual(css_color("color-mix(in hsl, red 30%, blue)"), "#9900ff")
         self.assertEqual(css_color("color-mix(in xyz, red 30%, blue)"), "#9500da")
         self.assertEqual(css_color("color-mix(in xyz-d50, red 30%, blue)"), "#9500da")
         self.assertEqual(css_color("color-mix(in xyz-d65, red 30%, blue)"), "#9500da")
