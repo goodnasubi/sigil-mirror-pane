@@ -1807,7 +1807,7 @@ _REL_RGB_CALC_NUM = re.compile(r"((?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0
 _REL_RGB_CALC_IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*")
 
 
-def _eval_relative_rgb_calc(expr_body, keywords, max_value):
+def _eval_relative_rgb_calc(expr_body, keywords, max_value, deferred=False):
     # CSS Color 5 §4.1 / CSS Values 4: r・g・b は 0〜255 基準の数値、alpha は 0〜1 基準の数値。
     # 数値と百分率は別型として扱い、加算・減算での混在や % 同士の乗除算は無効とする。
     tokens, i, n = [], 0, len(expr_body)
@@ -1883,10 +1883,13 @@ def _eval_relative_rgb_calc(expr_body, keywords, max_value):
             right = term(depth)
             if right is None or right[0] != left[0]:
                 return None
+            has_kw = left[2] or right[2]
             val = left[1] + right[1] if op == "+" else left[1] - right[1]
             if not math.isfinite(val):
-                return None
-            left = (left[0], val)
+                if not (deferred and has_kw):
+                    return None
+                val = 0.0
+            left = (left[0], val, has_kw)
         return left
 
     def term(depth):
@@ -1898,21 +1901,31 @@ def _eval_relative_rgb_calc(expr_body, keywords, max_value):
             right = factor(depth)
             if right is None:
                 return None
+            has_kw = left[2] or right[2]
             if op == "*":
                 if left[0] == "p" and right[0] == "p":
                     return None
                 kind = "p" if (left[0] == "p" or right[0] == "p") else "n"
                 val = left[1] * right[1]
                 if not math.isfinite(val):
-                    return None
-                left = (kind, val)
+                    if not (deferred and has_kw):
+                        return None
+                    val = 0.0
+                left = (kind, val, has_kw)
             else:
-                if right[0] != "n" or right[1] == 0.0:
+                if right[0] != "n":
                     return None
-                val = left[1] / right[1]
-                if not math.isfinite(val):
-                    return None
-                left = (left[0], val)
+                if right[1] == 0.0:
+                    if not (deferred and right[2]):
+                        return None
+                    val = 0.0
+                else:
+                    val = left[1] / right[1]
+                    if not math.isfinite(val):
+                        if not (deferred and has_kw):
+                            return None
+                        val = 0.0
+                left = (left[0], val, has_kw)
         return left
 
     def factor(depth):
@@ -1929,26 +1942,31 @@ def _eval_relative_rgb_calc(expr_body, keywords, max_value):
             return value
         if token[0] == "kw":
             pos += 1
-            return ("n", token[1])
+            return ("n", token[1], True)
         if token[0] == "num":
             pos += 1
-            return ("p" if token[2] else "n", token[1])
+            return ("p" if token[2] else "n", token[1], False)
         return None
 
     result = expr(0)
-    if result is None or pos != len(tokens) or not math.isfinite(result[1]):
+    if result is None or pos != len(tokens):
         return None
-    return result[1] * max_value / 100.0 if result[0] == "p" else result[1]
+    val = result[1] * (max_value / 100.0) if result[0] == "p" else result[1]
+    if not math.isfinite(val):
+        if not (deferred and result[2]):
+            return None
+        return 0.0
+    return val
 
 
-def _parse_relative_rgb_channel(token, keywords, max_value):
+def _parse_relative_rgb_channel(token, keywords, max_value, deferred=False):
     lower = token.lower()
     if lower == "none":
         return True, None
     if lower in ("r", "g", "b", "alpha"):
         return True, keywords[lower]
     if lower.startswith("calc(") and token.endswith(")"):
-        val = _eval_relative_rgb_calc(token[token.index("(") + 1:-1], keywords, max_value)
+        val = _eval_relative_rgb_calc(token[token.index("(") + 1:-1], keywords, max_value, deferred=deferred)
         return (False, None) if val is None else (True, val)
     match = RGB_COMPONENT.fullmatch(token)
     if not match:
@@ -1956,7 +1974,7 @@ def _parse_relative_rgb_channel(token, keywords, max_value):
     raw = float(match[1])
     if not math.isfinite(raw):
         return False, None
-    val = raw * max_value / 100.0 if match[2] else raw
+    val = raw * (max_value / 100.0) if match[2] else raw
     if not math.isfinite(val):
         return False, None
     return True, val
@@ -1971,11 +1989,15 @@ def _parse_relative_rgb(sides, head_tokens, depth=1, current_color=None, used_cu
         if alpha_tokens is None or len(alpha_tokens) != 1:
             return None
         alpha_token = alpha_tokens[0]
+    origin_used_current = [False]
     origin = _parse_color_to_srgb(
-        head_tokens[1], target="srgb", depth=depth + 1, current_color=current_color, used_current=used_current
+        head_tokens[1], target="srgb", depth=depth, current_color=current_color, used_current=origin_used_current
     )
     if origin is None:
         return None
+    if origin_used_current[0] and used_current is not None:
+        used_current[0] = True
+    deferred = current_color is None and origin_used_current[0]
     orig_r, orig_g, orig_b, orig_a = origin
     keywords = {
         "r": None if orig_r is None else orig_r * 255.0,
@@ -1985,14 +2007,14 @@ def _parse_relative_rgb(sides, head_tokens, depth=1, current_color=None, used_cu
     }
     channels = []
     for token in head_tokens[2:]:
-        ok, val = _parse_relative_rgb_channel(token, keywords, 255.0)
+        ok, val = _parse_relative_rgb_channel(token, keywords, 255.0, deferred=deferred)
         if not ok:
             return None
         channels.append(val)
     if alpha_token is None:
         alpha = orig_a
     else:
-        ok, a_val = _parse_relative_rgb_channel(alpha_token, keywords, 1.0)
+        ok, a_val = _parse_relative_rgb_channel(alpha_token, keywords, 1.0, deferred=deferred)
         if not ok:
             return None
         alpha = None if a_val is None else max(0.0, min(1.0, a_val))
@@ -2233,7 +2255,7 @@ def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False, current_
                     return None
                 if head_tokens and head_tokens[0].lower() == "from":
                     parsed_rel = _parse_relative_rgb(
-                        sides, head_tokens, depth=depth, current_color=current_color, used_current=used_current
+                        sides, head_tokens, depth=depth + 1, current_color=current_color, used_current=used_current
                     )
                     if parsed_rel is None:
                         return None
@@ -3485,6 +3507,8 @@ def box_edges(props, color, parent, opacity, cq=None, block_auto=False, keep_hid
             ink = color
         else:
             ink = resolve_color(ink, parent.ink if current_ink is None else current_ink)
+            if ink is None:
+                ink = color
             if ink != "transparent":
                 ink_rgb, ink_alpha = color_parts(ink)
                 ink = composite(ink_rgb, parent.paper, parent.background, opacity * ink_alpha)
@@ -6568,7 +6592,10 @@ def container_prop_value(key, tag, props, style, attributes):
         if kind == "width":
             return props.get(key, 3 if props.get(("style", side), "none") != "none" else 0)
         val = props.get(key, "currentcolor")
-        return style.ink if val == "currentcolor" else resolve_color(val, style.ink)
+        if val == "currentcolor":
+            return style.ink
+        resolved = resolve_color(val, style.ink)
+        return style.ink if resolved is None else resolved
     if key == "color":
         return style.ink
     if key == "font-size":
@@ -7513,6 +7540,8 @@ class Stylesheet:
         display = props.get("display", "none" if "hidden" in attributes else "inline")
         # 透明なセルには親の背景が透ける。背景自体は継承しない。
         ink = resolve_color(props.get("color", parent.ink), parent.ink)
+        if ink is None:
+            ink = parent.ink
         opacity = parent.opacity * props.get("opacity", 1)
         ink_rgb, ink_alpha = color_parts(ink)
         color = composite(ink_rgb, parent.paper, parent.background, opacity * ink_alpha)
@@ -8620,6 +8649,8 @@ class Document(PageParser):
         shown = props.get("visibility", parent_style.visible)
         opacity = parent_style.opacity * props.get("opacity", 1)
         col_ink = resolve_color(props.get("color", parent_style.ink), parent_style.ink)
+        if col_ink is None:
+            col_ink = parent_style.ink
         ink_rgb, ink_alpha = color_parts(col_ink)
         ink = composite(ink_rgb, parent_style.paper, parent_style.background, opacity * ink_alpha)
         raw_bg = resolve_color(props.get("background-color"), col_ink) if shown else None

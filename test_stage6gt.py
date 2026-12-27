@@ -244,6 +244,47 @@ class RelativeRgbTests(unittest.TestCase):
             with self.subTest(expr=expr):
                 self.assertColorAlmostEqual(css_color(expr), expected)
 
+    def test_review_findings_regression(self):
+        # P2 (5067768136): currentcolor を分母に使う遅延計算を構文解析時に拒否しない。
+        expr = "rgb(from currentcolor calc(r / r * 128) g b)"
+        self.assertEqual(css_color(expr), CurrentColorMix(expr))
+        self.assertEqual(css_color(expr, "#ff0000"), "#800000")
+        mix_expr = f"color-mix(in srgb, {expr}, white)"
+        self.assertEqual(css_color(mix_expr), CurrentColorMix(mix_expr))
+        self.assertEqual(css_color(mix_expr, "#ff0000"), "#c08080")
+        # ただし定数ゼロ除算は currentcolor があっても解析時に拒否する。
+        self.assertIsNone(css_color("rgb(from currentcolor calc(r / 0) g b)"))
+        self.assertIsNone(css_color("color-mix(in srgb, currentcolor, rgb(from red calc(1 / 0) 0 0))"))
+
+        # P1 (5067768139): 遅延計算が解決時にゼロ除算等で失敗した場合も None を描画色へ流さずフォールバックする。
+        fail_html = (
+            '<div style="color:red;opacity:0.5">Before'
+            '<span style="color:rgb(from currentcolor calc(1 / (r - 255)) 0 0)">X</span>'
+            'After</div>'
+        )
+        fail_ref = '<div style="color:red;opacity:0.5">Before<span>X</span>After</div>'
+        self.assertEqual(layout(fail_html.encode(), 400, 100), layout(fail_ref.encode(), 400, 100))
+
+        border_fail_html = (
+            '<div style="color:red;border:1px solid rgb(from currentcolor calc(1 / (r - 255)) 0 0)">B</div>'
+        )
+        border_fail_ref = '<div style="color:red;border:1px solid red">B</div>'
+        self.assertEqual(layout(border_fail_html.encode(), 400, 100), layout(border_fail_ref.encode(), 400, 100))
+
+        # P2 (5067768143): 相対色と color-mix() の入れ子深さ上限 MAX_COLOR_MIX_DEPTH = 8 を向きに依らず統一。
+        mix7 = "color-mix(in srgb, " * 7 + "red" + ")" * 7
+        mix8 = "color-mix(in srgb, " * 8 + "red" + ")" * 8
+        rel7 = "rgb(from " * 7 + "red" + " r g b)" * 7
+        rel8 = "rgb(from " * 8 + "red" + " r g b)" * 8
+        self.assertEqual(css_color(f"rgb(from {mix7} r g b)"), "#ff0000")
+        self.assertIsNone(css_color(f"rgb(from {mix8} r g b)"))
+        self.assertEqual(css_color(f"color-mix(in srgb, {rel7}, red)"), "#ff0000")
+        self.assertIsNone(css_color(f"color-mix(in srgb, {rel8}, red)"))
+
+        # P3 (5067768146): 百分率変換時の中間オーバーフローを防ぎ、変換後の有限性を検証する。
+        self.assertEqual(css_color("rgb(from rgb(from red calc(1e306%) 0 0) calc(r / 1e306) 0 0)"), "#030000")
+        self.assertIsNone(css_color("rgb(from red calc(1e308%) 0 0)"))
+
 
 if __name__ == "__main__":
     unittest.main()
