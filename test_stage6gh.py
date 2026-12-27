@@ -118,7 +118,7 @@ class ColorMixXYZD50Tests(unittest.TestCase):
         space = "xyz-d50"
         invalid = [
             f"color-mix({space}, red, blue)", "color-mix(in lch, red, blue)",
-            "color-mix(in xyz_d50, red, blue)", "color-mix(in oklch, red, blue)",
+            "color-mix(in xyz_d50, red, blue)", "color-mix(in hwb, red, blue)",
             f"color-mix(in {space} longer hue, red, blue)", f"color-mix(in {space}, red)",
             f"color-mix(in {space}, red, blue, red)", f"color-mix(in {space}, red 10% 20%, blue)",
             f"color-mix(in {space}, red -1%, blue)", f"color-mix(in {space}, red 101%, blue)",
