@@ -181,14 +181,14 @@ class ColorMixOklchTests(unittest.TestCase):
             "color-mix(in oklch, red, blue,)",
             "color-mix(in oklch, red, green, blue)",
             "color-mix(in oklch, red 30%, blue, green)",
-            "color-mix(in oklch shorter hue, red, blue)",
-            "color-mix(in oklch longer hue, red, blue)",
-            "color-mix(in oklch increasing hue, red, blue)",
-            "color-mix(in oklch decreasing hue, red, blue)",
+            "color-mix(in oklch shorter, red, blue)",
+            "color-mix(in oklch longer, red, blue)",
+            "color-mix(in oklch increasing, red, blue)",
+            "color-mix(in oklch decreasing, red, blue)",
             "color-mix(in foo, red, blue)",
-            "color-mix(in lch longer hue, red, blue)",
-            "color-mix(in hsl shorter hue, red, blue)",
-            "color-mix(in hwb shorter hue, red, blue)",
+            "color-mix(in lch longer, red, blue)",
+            "color-mix(in hsl shorter, red, blue)",
+            "color-mix(in hwb shorter, red, blue)",
             "color-mix(in oklch, red 10% 20%, blue)",
             "color-mix(in oklch, 30% red 40%, blue)",
             "color-mix(in oklch, red -1%, blue)",
@@ -214,7 +214,7 @@ class ColorMixOklchTests(unittest.TestCase):
         for bad in invalid:
             with self.subTest(bad=bad):
                 self.assertIsNone(css_color(bad))
-        html = b'<p style="color:#112233;color:color-mix(in oklch shorter hue, red, blue);background-color:red">A</p>'
+        html = b'<p style="color:#112233;color:color-mix(in oklch shorter, red, blue);background-color:red">A</p>'
         self.assertEqual(
             layout(html, 320, 100),
             layout(b'<p style="color:#112233;background-color:red">A</p>', 320, 100),

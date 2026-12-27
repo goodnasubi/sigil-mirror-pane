@@ -2636,22 +2636,53 @@ def _parse_color_to_srgb(value, target="srgb"):
     return None
 
 
+def _fix_up_hues(h1, h2, method):
+    # CSS Color 4 §12.4。欠落した色相は呼び出し前に相手の値で埋めるので、longer では1周する。
+    # 色空間変換の浮動小数の誤差で、等しい色相や180度差の判定が変わらないように、判定だけは丸めた差で行う。
+    # 補間に使う色相は丸めない（彩度が極端に大きいと、わずかな角度の違いが結果の色を変える）。
+    h1, h2 = (h - 360.0 if round(h, 9) >= 360.0 else h for h in (h1 % 360.0, h2 % 360.0))
+    diff = round(h2 - h1, 9)
+    if method == "shorter":
+        if diff > 180.0:
+            h1 += 360.0
+        elif diff < -180.0:
+            h2 += 360.0
+    elif method == "longer":
+        if 0.0 < diff < 180.0:
+            h1 += 360.0
+        elif -180.0 < diff <= 0.0:
+            h2 += 360.0
+    elif method == "increasing":
+        if diff < 0.0:
+            h2 += 360.0
+    elif diff > 0.0:  # decreasing
+        h1 += 360.0
+    return h1, h2
+
+
 def _parse_color_mix(value):
-    # 段6fx〜6gn: CSS Color 5 の color-mix() を2色・非入れ子に限定する（補間色空間の省略時は既定 oklab）。
+    # 段6fx〜6go: CSS Color 5 の color-mix() を2色・非入れ子に限定する（補間色空間の省略時は既定 oklab）。
     body = value[value.index("(") + 1:-1].strip()
     if not body:
         return None
     parts = _split_top_level_comma(body)
     if parts is None or len(parts) not in (2, 3):
         return None
+    hue_method = "shorter"
     if len(parts) == 2:
         space = "oklab"
         color_parts = parts
     else:
         method_tokens = parts[0].lower().split()
-        if len(method_tokens) != 2 or method_tokens[0] != "in":
+        if len(method_tokens) not in (2, 4) or method_tokens[0] != "in":
             return None
         space = method_tokens[1]
+        if len(method_tokens) == 4:
+            # CSS Color 4 §12.4: 色相補間法は極座標の補間色空間にだけ指定できる。
+            hue_method = method_tokens[2]
+            if (space not in _POLAR_TARGETS or method_tokens[3] != "hue"
+                    or hue_method not in ("shorter", "longer", "increasing", "decreasing")):
+                return None
         if space == "xyz-d65":
             space = "xyz"  # CSS Color 4: xyz は xyz-d65 の別名。
         if space not in (
@@ -2740,7 +2771,7 @@ def _parse_color_mix(value):
         a1 = a2
     elif a2 is None and a1 is not None:
         a2 = a1
-    # CSS Color 4 §13.5: アルファ事前乗算補間。極座標（oklch・lch・hsl・hwb）の色相は事前乗算せず shorter hue で補間する。
+    # CSS Color 4 §13.5: アルファ事前乗算補間。極座標（oklch・lch・hsl・hwb）の色相は事前乗算せず、指定の色相補間法（既定 shorter）で補間する。
     linear_pairs = ((r1, r2), (g1, g2)) if space in _POLAR_TARGETS else ((r1, r2), (g1, g2), (b1, b2))
     if a1 is None and a2 is None:
         out_rgb = [
@@ -2764,13 +2795,7 @@ def _parse_color_mix(value):
         if b1 is None and b2 is None:
             h_out = 0.0
         else:
-            h1 = b1 % 360.0
-            h2 = b2 % 360.0
-            diff = h2 - h1
-            if diff > 180.0:
-                h1 += 360.0
-            elif diff < -180.0:
-                h2 += 360.0
+            h1, h2 = _fix_up_hues(b1, b2, hue_method)
             h_out = (w1 * h1 + w2 * h2) % 360.0
         out_rgb.append(h_out)
     if any(not math.isfinite(c) for c in out_rgb):

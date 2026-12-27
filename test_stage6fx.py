@@ -175,13 +175,13 @@ class ColorMixSrgbTests(unittest.TestCase):
             "color-mix(, red, blue)",
             "color-mix(srgb, red, blue)",
             "color-mix(in, red, blue)",
-            "color-mix(in hwb shorter hue, red, blue)",
-            "color-mix(in hsl shorter hue, red, blue)",
-            "color-mix(in lch longer hue, red, blue)",
-            "color-mix(in oklch shorter hue, red, blue)",
+            "color-mix(in hwb shorter, red, blue)",
+            "color-mix(in hsl shorter, red, blue)",
+            "color-mix(in lch longer, red, blue)",
+            "color-mix(in oklch shorter, red, blue)",
             "color-mix(in unknown, red, blue)",
             "color-mix(in srgb shorter hue, red, blue)",
-            "color-mix(in hsl longer hue, red, blue)",
+            "color-mix(in hsl longer, red, blue)",
             # 色の数の不足・過剰・空項
             "color-mix()",
             "color-mix(in srgb)",
@@ -219,7 +219,7 @@ class ColorMixSrgbTests(unittest.TestCase):
             with self.subTest(bad=bad):
                 self.assertIsNone(css_color(bad))
 
-        html = '<p style="color:#112233;color:color-mix(in lch longer hue, red, blue);background-color:red">A</p>'
+        html = '<p style="color:#112233;color:color-mix(in lch longer, red, blue);background-color:red">A</p>'
         self.assertEqual(
             layout(html.encode(), 320, 100),
             layout(b'<p style="color:#112233;background-color:red">A</p>', 320, 100),
