@@ -186,7 +186,7 @@ class RelativeRgbTests(unittest.TestCase):
             "rgb(from red calc(r+10) g b)",
             "rgb(from red calc(1e400) g b)",
             "rgb(from red calc(r g b)",
-            "hsl(from red h s l)",
+            "oklch(from red l c h)",
             "oklch(from red l c h)",
             "color(from red srgb r g b)",
             "light-dark(red, blue)",

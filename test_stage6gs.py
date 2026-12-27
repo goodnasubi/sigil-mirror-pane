@@ -292,7 +292,7 @@ class ColorMixMultiTests(unittest.TestCase):
             "color-mix(in srgb, red, lime, blue",
             "color-mix(in srgb, red, lime, blue))",
             "color-mix(in srgb, light-dark(red, blue), lime, blue)",
-            "color-mix(in srgb, hsl(from red h s l), lime, blue)",
+            "color-mix(in srgb, oklch(from red l c h), lime, blue)",
             "color-mix(in srgb, oklch(from red l c h), lime, blue)",
             "color-mix(in srgb, color(--custom 1 0 0), lime, blue)",
             "color-mix(in srgb, color(--custom 1 0 0))",

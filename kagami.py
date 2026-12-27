@@ -1329,6 +1329,15 @@ def css_color(value, current_color=None):
         body = value[value.index("(") + 1:-1].strip()
         if not body:
             return None
+        sides = _split_top_level_slash(body)
+        if sides is None:
+            return None
+        if len(sides) <= 2:
+            head_tokens = _split_top_level_ws(sides[0])
+            if head_tokens is None:
+                return None
+            if head_tokens and head_tokens[0].lower() == "from":
+                return _parse_relative_hsl_css_color(value, sides, head_tokens, current_color=current_color)
         if "," in body:
             if "/" in body:
                 return None
@@ -1807,9 +1816,14 @@ _REL_RGB_CALC_NUM = re.compile(r"((?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0
 _REL_RGB_CALC_IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*")
 
 
-def _eval_relative_rgb_calc(expr_body, keywords, max_value, deferred=False):
-    # CSS Color 5 §4.1 / CSS Values 4: r・g・b は 0〜255 基準の数値、alpha は 0〜1 基準の数値。
-    # 数値と百分率は別型として扱い、加算・減算での混在や % 同士の乗除算は無効とする。
+_ANGLE_UNITS = ("deg", "grad", "rad", "turn")
+
+
+def _eval_relative_color_calc(
+    expr_body, keywords, allowed_keywords, max_value, allow_pct=True, allow_angle=False, deferred=False
+):
+    # CSS Color 5 §4.1〜§4.2 / CSS Values 4 §10.2: 成分キーワードはすべて数値型。
+    # 数値・百分率・角度は別型として扱い、加算・減算での混在や単位付き同士の乗除算は無効とする。
     tokens, i, n = [], 0, len(expr_body)
     while i < n:
         ch = expr_body[i]
@@ -1831,13 +1845,27 @@ def _eval_relative_rgb_calc(expr_body, keywords, max_value, deferred=False):
                 match = _REL_RGB_CALC_NUM.match(expr_body, i + 1)
                 if not match:
                     return None
-                unit = match[2]
-                if unit is not None and unit != "%":
-                    return None
+                unit = None if match[2] is None else match[2].lower()
                 value = float(match[1]) * (-1.0 if ch == "-" else 1.0)
                 if not math.isfinite(value):
                     return None
-                tokens.append(("num", value, unit == "%"))
+                if unit is None:
+                    kind = "n"
+                elif unit == "%" and allow_pct:
+                    kind = "p"
+                elif unit in _ANGLE_UNITS and allow_angle:
+                    if unit == "grad":
+                        value *= 0.9
+                    elif unit == "rad":
+                        value = math.degrees(value)
+                    elif unit == "turn":
+                        value *= 360.0
+                    if not math.isfinite(value):
+                        return None
+                    kind = "a"
+                else:
+                    return None
+                tokens.append(("num", value, kind))
                 i = match.end()
             elif not sign and i > 0 and expr_body[i - 1].isspace() and i + 1 < n and expr_body[i + 1].isspace():
                 tokens.append((ch,))
@@ -1848,20 +1876,34 @@ def _eval_relative_rgb_calc(expr_body, keywords, max_value, deferred=False):
             match = _REL_RGB_CALC_NUM.match(expr_body, i)
             if not match:
                 return None
-            unit = match[2]
-            if unit is not None and unit != "%":
-                return None
+            unit = None if match[2] is None else match[2].lower()
             value = float(match[1])
             if not math.isfinite(value):
                 return None
-            tokens.append(("num", value, unit == "%"))
+            if unit is None:
+                kind = "n"
+            elif unit == "%" and allow_pct:
+                kind = "p"
+            elif unit in _ANGLE_UNITS and allow_angle:
+                if unit == "grad":
+                    value *= 0.9
+                elif unit == "rad":
+                    value = math.degrees(value)
+                elif unit == "turn":
+                    value *= 360.0
+                if not math.isfinite(value):
+                    return None
+                kind = "a"
+            else:
+                return None
+            tokens.append(("num", value, kind))
             i = match.end()
         else:
             match = _REL_RGB_CALC_IDENT.match(expr_body, i)
             if not match:
                 return None
             ident = match[0].lower()
-            if ident not in ("r", "g", "b", "alpha"):
+            if ident not in allowed_keywords:
                 return None
             # CSS Color 5 §4.4: 計算式中の欠落成分は 0 として扱う。
             kw_val = keywords[ident]
@@ -1903,9 +1945,9 @@ def _eval_relative_rgb_calc(expr_body, keywords, max_value, deferred=False):
                 return None
             has_kw = left[2] or right[2]
             if op == "*":
-                if left[0] == "p" and right[0] == "p":
+                if left[0] != "n" and right[0] != "n":
                     return None
-                kind = "p" if (left[0] == "p" or right[0] == "p") else "n"
+                kind = right[0] if left[0] == "n" else left[0]
                 val = left[1] * right[1]
                 if not math.isfinite(val):
                     if not (deferred and has_kw):
@@ -1945,7 +1987,7 @@ def _eval_relative_rgb_calc(expr_body, keywords, max_value, deferred=False):
             return ("n", token[1], True)
         if token[0] == "num":
             pos += 1
-            return ("p" if token[2] else "n", token[1], False)
+            return (token[2], token[1], False)
         return None
 
     result = expr(0)
@@ -1966,7 +2008,10 @@ def _parse_relative_rgb_channel(token, keywords, max_value, deferred=False):
     if lower in ("r", "g", "b", "alpha"):
         return True, keywords[lower]
     if lower.startswith("calc(") and token.endswith(")"):
-        val = _eval_relative_rgb_calc(token[token.index("(") + 1:-1], keywords, max_value, deferred=deferred)
+        val = _eval_relative_color_calc(
+            token[token.index("(") + 1:-1], keywords, ("r", "g", "b", "alpha"), max_value,
+            allow_pct=True, allow_angle=False, deferred=deferred,
+        )
         return (False, None) if val is None else (True, val)
     match = RGB_COMPONENT.fullmatch(token)
     if not match:
@@ -2030,6 +2075,103 @@ def _parse_relative_rgb_css_color(value, sides, head_tokens, current_color=None)
         return CurrentColorMix(value)
     r_val, g_val, b_val, alpha = parsed
     r, g, b = (_srgb_float_to_byte(0.0 if c is None else c / 255.0, snap=True) for c in (r_val, g_val, b_val))
+    a_out = 0.0 if alpha is None else alpha
+    hex_color = f"#{r:02x}{g:02x}{b:02x}"
+    return hex_color if a_out == 1.0 else (hex_color, a_out)
+
+
+def _parse_relative_hsl_channel(token, keywords, is_hue=False, max_value=100.0, deferred=False):
+    lower = token.lower()
+    if lower == "none":
+        return True, None
+    if lower in ("h", "s", "l", "alpha"):
+        val = keywords[lower]
+        if is_hue and not deferred and val is not None:
+            val = val % 360.0
+            val = 0.0 if val >= 360.0 else val
+        return True, val
+    if lower.startswith("calc(") and token.endswith(")"):
+        val = _eval_relative_color_calc(
+            token[token.index("(") + 1:-1], keywords, ("h", "s", "l", "alpha"), max_value,
+            allow_pct=not is_hue, allow_angle=is_hue, deferred=deferred,
+        )
+        if val is None:
+            return False, None
+        if is_hue and not deferred:
+            val = val % 360.0
+            val = 0.0 if val >= 360.0 else val
+        return True, val
+    if is_hue:
+        hue = parse_hue_component(token)
+        return (False, None) if hue is None else (True, hue)
+    match = RGB_COMPONENT.fullmatch(token)
+    if not match:
+        return False, None
+    raw = float(match[1])
+    if not math.isfinite(raw):
+        return False, None
+    val = raw * (max_value / 100.0) if match[2] else raw
+    if not math.isfinite(val):
+        return False, None
+    return True, val
+
+
+def _parse_relative_hsl(sides, head_tokens, depth=1, current_color=None, used_current=None):
+    if depth > MAX_COLOR_MIX_DEPTH or len(head_tokens) != 5:
+        return None
+    alpha_token = None
+    if len(sides) == 2:
+        alpha_tokens = _split_top_level_ws(sides[1])
+        if alpha_tokens is None or len(alpha_tokens) != 1:
+            return None
+        alpha_token = alpha_tokens[0]
+    origin_used_current = [False]
+    origin = _parse_color_to_srgb(
+        head_tokens[1], target="hsl", depth=depth, current_color=current_color, used_current=origin_used_current
+    )
+    if origin is None:
+        return None
+    if origin_used_current[0] and used_current is not None:
+        used_current[0] = True
+    deferred = current_color is None and origin_used_current[0]
+    # _parse_color_to_srgb(..., target="hsl") の内部順は (L, S, H, alpha)。
+    orig_l, orig_s, orig_h, orig_a = origin
+    keywords = {"h": orig_h, "s": orig_s, "l": orig_l, "alpha": orig_a}
+    ok_h, h_val = _parse_relative_hsl_channel(head_tokens[2], keywords, is_hue=True, max_value=None, deferred=deferred)
+    if not ok_h:
+        return None
+    ok_s, s_val = _parse_relative_hsl_channel(head_tokens[3], keywords, is_hue=False, max_value=100.0, deferred=deferred)
+    if not ok_s:
+        return None
+    ok_l, l_val = _parse_relative_hsl_channel(head_tokens[4], keywords, is_hue=False, max_value=100.0, deferred=deferred)
+    if not ok_l:
+        return None
+    if alpha_token is None:
+        alpha = orig_a
+    else:
+        ok_a, a_val = _parse_relative_hsl_channel(
+            alpha_token, keywords, is_hue=False, max_value=1.0, deferred=deferred
+        )
+        if not ok_a:
+            return None
+        alpha = None if a_val is None else max(0.0, min(1.0, a_val))
+    return h_val, s_val, l_val, alpha
+
+
+def _parse_relative_hsl_css_color(value, sides, head_tokens, current_color=None):
+    used_current = [False]
+    parsed = _parse_relative_hsl(sides, head_tokens, depth=1, current_color=current_color, used_current=used_current)
+    if parsed is None:
+        return None
+    if current_color is None and used_current[0]:
+        return CurrentColorMix(value)
+    h_val, s_val, l_val, alpha = parsed
+    r_f, g_f, b_f = _hsl_to_srgb_float(
+        0.0 if h_val is None else h_val,
+        0.0 if s_val is None else s_val,
+        0.0 if l_val is None else l_val,
+    )
+    r, g, b = (_srgb_float_to_byte(c, snap=True) for c in (r_f, g_f, b_f))
     a_out = 0.0 if alpha is None else alpha
     hex_color = f"#{r:02x}{g:02x}{b:02x}"
     return hex_color if a_out == 1.0 else (hex_color, a_out)
@@ -2340,6 +2482,56 @@ def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False, current_
             body = value[value.index("(") + 1:-1].strip()
             if not body:
                 return None
+            sides = _split_top_level_slash(body)
+            if sides is None:
+                return None
+            if len(sides) <= 2:
+                head_tokens = _split_top_level_ws(sides[0])
+                if head_tokens is None:
+                    return None
+                if head_tokens and head_tokens[0].lower() == "from":
+                    parsed_rel = _parse_relative_hsl(
+                        sides, head_tokens, depth=depth + 1, current_color=current_color, used_current=used_current
+                    )
+                    if parsed_rel is None:
+                        return None
+                    h_val, s_val, l_val, alpha = parsed_rel
+                    if h_val is None and s_val is None and l_val is None:
+                        return None, None, None, alpha
+                    if target == "hsl":
+                        return l_val, s_val, h_val, alpha
+                    h_missing = h_val is None
+                    s_missing = s_val is None
+                    l_missing = l_val is None
+                    h_num = 0.0 if h_missing else h_val
+                    s_num = 0.0 if s_missing else s_val
+                    l_num = 0.0 if l_missing else l_val
+                    if not s_missing and abs(s_num) <= 100 * _HSL_EPSILON:
+                        s_num = 0.0
+                        h_missing = True
+                    r, g, b = _hsl_to_srgb_float(h_num, s_num, l_num)
+                    if target == "hwb":
+                        return _carry_missing_to_hwb(_srgb_to_hwb(r, g, b), h_missing, s_missing and l_missing, alpha)
+                    if target != "srgb":
+                        try:
+                            okl, oka, okb = _srgb_to_mix_space(r, g, b, target)
+                        except OverflowError:
+                            return None
+                        if target in _RGB_LIKE_TARGETS:
+                            return okl, oka, okb, alpha
+                        if target in _POLAR_TARGETS:
+                            return (
+                                None if l_missing else okl,
+                                None if s_missing else oka,
+                                None if h_missing else okb,
+                                alpha,
+                            )
+                        if l_missing:
+                            okl = None
+                        if h_missing and s_missing:
+                            oka = okb = None
+                        return okl, oka, okb, alpha
+                    return r, g, b, alpha
             if "," in body:
                 if "/" in body:
                     return None

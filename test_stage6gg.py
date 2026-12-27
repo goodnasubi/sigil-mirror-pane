@@ -101,7 +101,7 @@ class ColorMixDisplayP3LinearTests(unittest.TestCase):
             f"color-mix(in {space}, color(--foo 1 0 0), blue)", f"color-mix(in {space}, red 10% 20%, blue)",
             f"color-mix(in {space}, red -1%, blue)", f"color-mix(in {space}, red 101%, blue)",
             f"color-mix(in {space}, red 1px, blue)", f"color-mix(in {space}, color-mix(in {space}), blue)",
-            f"color-mix(in {space}, light-dark(red, blue), blue)", f"color-mix(in {space}, hsl(from red h s l), blue)",
+            f"color-mix(in {space}, light-dark(red, blue), blue)", f"color-mix(in {space}, oklch(from red l c h), blue)",
             f"color-mix(in {space}, red, blue,)", f"color-mix(in {space}, color(display-p3-unknown 1 0 0), blue)",
             "color(display-p3-unknown 1 0 0)", f"color-mix(in {space}, color(display-p3 1e999 0 0), blue)",
             f"color-mix(in {space}, color(display-p3 1e200 0 0), blue)", f"color-mix(in {space}, hwb(0 -1e200% 0%), blue)",
