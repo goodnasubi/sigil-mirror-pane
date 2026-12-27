@@ -2509,7 +2509,10 @@ def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False, current_
                     if target == "hwb":
                         return _carry_missing_to_hwb(_srgb_to_hwb(r, g, b), h_missing, s_missing and l_missing, alpha)
                     if target != "srgb":
-                        okl, oka, okb = _srgb_to_mix_space(r, g, b, target)
+                        try:
+                            okl, oka, okb = _srgb_to_mix_space(r, g, b, target)
+                        except OverflowError:
+                            return None
                         if target in _RGB_LIKE_TARGETS:
                             return okl, oka, okb, alpha
                         if target in _POLAR_TARGETS:

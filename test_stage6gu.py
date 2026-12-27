@@ -210,6 +210,12 @@ class RelativeHslTests(unittest.TestCase):
         ref = '<div style="color:rgb(10 20 30)">A</div>'
         self.assertEqual(layout(html.encode(), 400, 100), layout(ref.encode(), 400, 100))
 
+        # 相対 HSL の巨大有限 saturation で color-mix 変換がオーバーフローしても ViewerError で落ちず棄却される。
+        overflow_mix = "color-mix(in oklab, hsl(from red 0 1e200 50), blue)"
+        self.assertIsNone(css_color(overflow_mix))
+        overflow_html = f'<div style="color:rgb(10 20 30);color:{overflow_mix}">A</div>'
+        self.assertEqual(layout(overflow_html.encode(), 400, 100), layout(ref.encode(), 400, 100))
+
         # 入れ子深さ上限 MAX_COLOR_MIX_DEPTH = 8・MAX_CALC_DEPTH = 8・MAX_CALC_TOKENS = 64
         self.assertEqual(MAX_COLOR_MIX_DEPTH, 8)
         self.assertEqual(MAX_CALC_DEPTH, 8)
