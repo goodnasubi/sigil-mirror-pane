@@ -106,7 +106,7 @@ class ColorMixXyzD65Tests(unittest.TestCase):
         invalid = [
             f"color-mix({space}, red, blue)", "color-mix(, red, blue)",
             "color-mix(in xyz_d65, red, blue)", "color-mix(in xyz-d60, red, blue)",
-            "color-mix(in oklch, red, blue)", f"color-mix(in {space} longer hue, red, blue)",
+            "color-mix(in lch, red, blue)", f"color-mix(in {space} longer hue, red, blue)",
             f"color-mix(in {space}, red)", f"color-mix(in {space}, red, blue, red)",
             f"color-mix(in {space}, red 10% 20%, blue)", f"color-mix(in {space}, red -1%, blue)",
             f"color-mix(in {space}, red 101%, blue)", f"color-mix(in {space}, red 1px, blue)",
