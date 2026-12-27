@@ -1444,10 +1444,21 @@ def css_color(value, current_color=None):
         hex_color = f"#{r:02x}{g:02x}{b:02x}"
         return hex_color if alpha == 1.0 else (hex_color, alpha)
     if lower.endswith(")") and lower.startswith("lab("):
-        # 段6fc: lab()、段6fp: lab() の none 成分（L・a・b・アルファ）。
-        # 空白区切り（と / のアルファ）だけを受け付ける。カンマ区切り・相対色構文は無効。
+        # 段6fc: lab()、段6fp: lab() の none 成分（L・a・b・アルファ）、段6gw: 相対色構文（from …）。
+        # 空白区切り（と / のアルファ）だけを受け付ける。カンマ区切りは無効。
         body = value[value.index("(") + 1:-1].strip()
-        if not body or "," in body:
+        if not body:
+            return None
+        sides = _split_top_level_slash(body)
+        if sides is None:
+            return None
+        if len(sides) <= 2:
+            head_tokens = _split_top_level_ws(sides[0])
+            if head_tokens is None:
+                return None
+            if head_tokens and head_tokens[0].lower() == "from":
+                return _parse_relative_lab_css_color(value, sides, head_tokens, current_color=current_color)
+        if "," in body:
             return None
         if "/" in body:
             sides = body.split("/")
@@ -2272,6 +2283,77 @@ def _parse_relative_hwb_css_color(value, sides, head_tokens, current_color=None)
     return hex_color if a_out == 1.0 else (hex_color, a_out)
 
 
+def _parse_relative_lab(sides, head_tokens, depth=1, current_color=None, used_current=None):
+    if depth > MAX_COLOR_MIX_DEPTH or len(head_tokens) != 5:
+        return None
+    alpha_token = None
+    if len(sides) == 2:
+        alpha_tokens = _split_top_level_ws(sides[1])
+        if alpha_tokens is None or len(alpha_tokens) != 1:
+            return None
+        alpha_token = alpha_tokens[0]
+    origin_used_current = [False]
+    origin = _parse_color_to_srgb(
+        head_tokens[1], target="lab", depth=depth, current_color=current_color, used_current=origin_used_current
+    )
+    if origin is None:
+        return None
+    if origin_used_current[0] and used_current is not None:
+        used_current[0] = True
+    deferred = current_color is None and origin_used_current[0]
+    # _parse_color_to_srgb(..., target="lab") の順は (L, a, b, alpha)。
+    orig_l, orig_a, orig_b, orig_alpha = origin
+    allowed = ("l", "a", "b", "alpha")
+    keywords = {"l": orig_l, "a": orig_a, "b": orig_b, "alpha": orig_alpha}
+    ok_l, l_val = _parse_relative_polar_channel(
+        head_tokens[2], keywords, allowed, is_hue=False, max_value=100.0, deferred=deferred
+    )
+    if not ok_l:
+        return None
+    ok_a, a_val = _parse_relative_polar_channel(
+        head_tokens[3], keywords, allowed, is_hue=False, max_value=125.0, deferred=deferred
+    )
+    if not ok_a:
+        return None
+    ok_b, b_val = _parse_relative_polar_channel(
+        head_tokens[4], keywords, allowed, is_hue=False, max_value=125.0, deferred=deferred
+    )
+    if not ok_b:
+        return None
+    if alpha_token is None:
+        alpha = orig_alpha
+    else:
+        ok_alpha, alpha_val = _parse_relative_polar_channel(
+            alpha_token, keywords, allowed, is_hue=False, max_value=1.0, deferred=deferred
+        )
+        if not ok_alpha:
+            return None
+        alpha = None if alpha_val is None else max(0.0, min(1.0, alpha_val))
+    return l_val, a_val, b_val, alpha
+
+
+def _parse_relative_lab_css_color(value, sides, head_tokens, current_color=None):
+    used_current = [False]
+    parsed = _parse_relative_lab(sides, head_tokens, depth=1, current_color=current_color, used_current=used_current)
+    if parsed is None:
+        return None
+    if current_color is None and used_current[0]:
+        return CurrentColorMix(value)
+    l_val, a_val, b_val, alpha = parsed
+    r_f, g_f, b_f = _lab_to_srgb_float(
+        0.0 if l_val is None else l_val,
+        0.0 if a_val is None else a_val,
+        0.0 if b_val is None else b_val,
+        clamp_l=True,
+    )
+    if not all(math.isfinite(c) for c in (r_f, g_f, b_f)):
+        return None
+    r, g, b = (_srgb_float_to_byte(c, snap=True) for c in (r_f, g_f, b_f))
+    a_out = 0.0 if alpha is None else alpha
+    hex_color = f"#{r:02x}{g:02x}{b:02x}"
+    return hex_color if a_out == 1.0 else (hex_color, a_out)
+
+
 def _parse_mix_percentage(token):
     match = RGB_COMPONENT.fullmatch(token)
     if not match or not match[2]:
@@ -2842,7 +2924,61 @@ def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False, current_
 
         if lower.startswith("lab("):
             body = value[value.index("(") + 1:-1].strip()
-            if not body or "," in body:
+            if not body:
+                return None
+            sides = _split_top_level_slash(body)
+            if sides is None:
+                return None
+            if len(sides) <= 2:
+                head_tokens = _split_top_level_ws(sides[0])
+                if head_tokens is None:
+                    return None
+                if head_tokens and head_tokens[0].lower() == "from":
+                    parsed_rel = _parse_relative_lab(
+                        sides, head_tokens, depth=depth + 1, current_color=current_color, used_current=used_current
+                    )
+                    if parsed_rel is None:
+                        return None
+                    l_val, a_val, b_val, alpha = parsed_rel
+                    if l_val is None and a_val is None and b_val is None:
+                        return None, None, None, alpha
+                    if target == "lab":
+                        return l_val, a_val, b_val, alpha
+                    l_missing = l_val is None
+                    a_missing = a_val is None
+                    b_missing = b_val is None
+                    l_num = 0.0 if l_missing else l_val
+                    a_num = 0.0 if a_missing else a_val
+                    b_num = 0.0 if b_missing else b_val
+                    try:
+                        if target == "xyz-d50":
+                            coords = _lab_to_xyz50(l_num, a_num, b_num, clamp_l=False)
+                        elif target in _RGB_LIKE_TARGETS or target == "hwb":
+                            coords = _xyz65_to_mix_space(_lab_to_xyz65(l_num, a_num, b_num, clamp_l=False), target)
+                        elif target == "lch":
+                            if a_missing and b_missing:
+                                return l_val, None, None, alpha
+                            light, chroma, hue = _lab_to_lch(l_num, a_num, b_num)
+                            coords = (None if l_missing else light, chroma, hue)
+                        elif target == "hsl":
+                            light, sat, hue = _xyz65_to_mix_space(_lab_to_xyz65(l_num, a_num, b_num, clamp_l=False), target)
+                            if a_missing and b_missing:
+                                return (None if l_missing else light), None, None, alpha
+                            coords = (None if l_missing else light, sat, hue)
+                        elif target == "oklch":
+                            okl, okc, okh = _oklab_to_oklch(*_xyz65_to_oklab(*_lab_to_xyz65(l_num, a_num, b_num, clamp_l=False)))
+                            coords = (None if l_missing else okl, okc, okh)
+                        elif target == "oklab":
+                            okl, oka, okb = _xyz65_to_oklab(*_lab_to_xyz65(l_num, a_num, b_num, clamp_l=False))
+                            coords = (None if l_missing else okl, None if a_missing else oka, None if b_missing else okb)
+                        else:
+                            coords = _lab_to_srgb_float(l_num, a_num, b_num, clamp_l=False)
+                    except OverflowError:
+                        return None
+                    if not all(c is None or math.isfinite(c) for c in coords):
+                        return None
+                    return (*coords, alpha)
+            if "," in body:
                 return None
             if "/" in body:
                 sides = body.split("/")
