@@ -1388,9 +1388,20 @@ def css_color(value, current_color=None):
         hex_color = f"#{r:02x}{g:02x}{b:02x}"
         return hex_color if alpha == 1.0 else (hex_color, alpha)
     if lower.endswith(")") and lower.startswith("hwb("):
-        # 段6fb: hwb()。仕様に旧来のカンマ区切り形式と hwba() は無いので、空白区切り（と / のアルファ）だけを受け付ける。
+        # 段6fb: hwb()、段6gv: hwb() の相対色構文（from …）。仕様に旧来のカンマ区切り形式と hwba() は無いので、空白区切り（と / のアルファ）だけを受け付ける。
         body = value[value.index("(") + 1:-1].strip()
-        if not body or "," in body:
+        if not body:
+            return None
+        sides = _split_top_level_slash(body)
+        if sides is None:
+            return None
+        if len(sides) <= 2:
+            head_tokens = _split_top_level_ws(sides[0])
+            if head_tokens is None:
+                return None
+            if head_tokens and head_tokens[0].lower() == "from":
+                return _parse_relative_hwb_css_color(value, sides, head_tokens, current_color=current_color)
+        if "," in body:
             return None
         if "/" in body:
             sides = body.split("/")
@@ -2080,11 +2091,13 @@ def _parse_relative_rgb_css_color(value, sides, head_tokens, current_color=None)
     return hex_color if a_out == 1.0 else (hex_color, a_out)
 
 
-def _parse_relative_hsl_channel(token, keywords, is_hue=False, max_value=100.0, deferred=False):
+def _parse_relative_polar_channel(
+    token, keywords, allowed_keywords, is_hue=False, max_value=100.0, deferred=False
+):
     lower = token.lower()
     if lower == "none":
         return True, None
-    if lower in ("h", "s", "l", "alpha"):
+    if lower in allowed_keywords:
         val = keywords[lower]
         if is_hue and not deferred and val is not None:
             val = val % 360.0
@@ -2092,7 +2105,7 @@ def _parse_relative_hsl_channel(token, keywords, is_hue=False, max_value=100.0, 
         return True, val
     if lower.startswith("calc(") and token.endswith(")"):
         val = _eval_relative_color_calc(
-            token[token.index("(") + 1:-1], keywords, ("h", "s", "l", "alpha"), max_value,
+            token[token.index("(") + 1:-1], keywords, allowed_keywords, max_value,
             allow_pct=not is_hue, allow_angle=is_hue, deferred=deferred,
         )
         if val is None:
@@ -2136,21 +2149,28 @@ def _parse_relative_hsl(sides, head_tokens, depth=1, current_color=None, used_cu
     deferred = current_color is None and origin_used_current[0]
     # _parse_color_to_srgb(..., target="hsl") の内部順は (L, S, H, alpha)。
     orig_l, orig_s, orig_h, orig_a = origin
+    allowed = ("h", "s", "l", "alpha")
     keywords = {"h": orig_h, "s": orig_s, "l": orig_l, "alpha": orig_a}
-    ok_h, h_val = _parse_relative_hsl_channel(head_tokens[2], keywords, is_hue=True, max_value=None, deferred=deferred)
+    ok_h, h_val = _parse_relative_polar_channel(
+        head_tokens[2], keywords, allowed, is_hue=True, max_value=None, deferred=deferred
+    )
     if not ok_h:
         return None
-    ok_s, s_val = _parse_relative_hsl_channel(head_tokens[3], keywords, is_hue=False, max_value=100.0, deferred=deferred)
+    ok_s, s_val = _parse_relative_polar_channel(
+        head_tokens[3], keywords, allowed, is_hue=False, max_value=100.0, deferred=deferred
+    )
     if not ok_s:
         return None
-    ok_l, l_val = _parse_relative_hsl_channel(head_tokens[4], keywords, is_hue=False, max_value=100.0, deferred=deferred)
+    ok_l, l_val = _parse_relative_polar_channel(
+        head_tokens[4], keywords, allowed, is_hue=False, max_value=100.0, deferred=deferred
+    )
     if not ok_l:
         return None
     if alpha_token is None:
         alpha = orig_a
     else:
-        ok_a, a_val = _parse_relative_hsl_channel(
-            alpha_token, keywords, is_hue=False, max_value=1.0, deferred=deferred
+        ok_a, a_val = _parse_relative_polar_channel(
+            alpha_token, keywords, allowed, is_hue=False, max_value=1.0, deferred=deferred
         )
         if not ok_a:
             return None
@@ -2171,6 +2191,81 @@ def _parse_relative_hsl_css_color(value, sides, head_tokens, current_color=None)
         0.0 if s_val is None else s_val,
         0.0 if l_val is None else l_val,
     )
+    r, g, b = (_srgb_float_to_byte(c, snap=True) for c in (r_f, g_f, b_f))
+    a_out = 0.0 if alpha is None else alpha
+    hex_color = f"#{r:02x}{g:02x}{b:02x}"
+    return hex_color if a_out == 1.0 else (hex_color, a_out)
+
+
+def _parse_relative_hwb(sides, head_tokens, depth=1, current_color=None, used_current=None):
+    if depth > MAX_COLOR_MIX_DEPTH or len(head_tokens) != 5:
+        return None
+    alpha_token = None
+    if len(sides) == 2:
+        alpha_tokens = _split_top_level_ws(sides[1])
+        if alpha_tokens is None or len(alpha_tokens) != 1:
+            return None
+        alpha_token = alpha_tokens[0]
+    origin_used_current = [False]
+    origin = _parse_color_to_srgb(
+        head_tokens[1], target="hwb", depth=depth, current_color=current_color, used_current=origin_used_current
+    )
+    if origin is None:
+        return None
+    if origin_used_current[0] and used_current is not None:
+        used_current[0] = True
+    deferred = current_color is None and origin_used_current[0]
+    # _parse_color_to_srgb(..., target="hwb") の内部順は (W, B, H, alpha) で W・B は 0〜1 の割合。
+    # CSS Color 5 §4.3 では成分キーワード w・b は 100% = 100 相当の数値として解決する。
+    orig_w, orig_b, orig_h, orig_a = origin
+    w_kw = None if orig_w is None else orig_w * 100.0
+    b_kw = None if orig_b is None else orig_b * 100.0
+    if (w_kw is not None and not math.isfinite(w_kw)) or (b_kw is not None and not math.isfinite(b_kw)):
+        return None
+    allowed = ("h", "w", "b", "alpha")
+    keywords = {"h": orig_h, "w": w_kw, "b": b_kw, "alpha": orig_a}
+    ok_h, h_val = _parse_relative_polar_channel(
+        head_tokens[2], keywords, allowed, is_hue=True, max_value=None, deferred=deferred
+    )
+    if not ok_h:
+        return None
+    ok_w, w_val = _parse_relative_polar_channel(
+        head_tokens[3], keywords, allowed, is_hue=False, max_value=100.0, deferred=deferred
+    )
+    if not ok_w:
+        return None
+    ok_b, b_val = _parse_relative_polar_channel(
+        head_tokens[4], keywords, allowed, is_hue=False, max_value=100.0, deferred=deferred
+    )
+    if not ok_b:
+        return None
+    if alpha_token is None:
+        alpha = orig_a
+    else:
+        ok_a, a_val = _parse_relative_polar_channel(
+            alpha_token, keywords, allowed, is_hue=False, max_value=1.0, deferred=deferred
+        )
+        if not ok_a:
+            return None
+        alpha = None if a_val is None else max(0.0, min(1.0, a_val))
+    return h_val, w_val, b_val, alpha
+
+
+def _parse_relative_hwb_css_color(value, sides, head_tokens, current_color=None):
+    used_current = [False]
+    parsed = _parse_relative_hwb(sides, head_tokens, depth=1, current_color=current_color, used_current=used_current)
+    if parsed is None:
+        return None
+    if current_color is None and used_current[0]:
+        return CurrentColorMix(value)
+    h_val, w_val, b_val, alpha = parsed
+    r_f, g_f, b_f = _hwb_to_srgb_float(
+        0.0 if h_val is None else h_val,
+        0.0 if w_val is None else w_val / 100.0,
+        0.0 if b_val is None else b_val / 100.0,
+    )
+    if not all(math.isfinite(c) for c in (r_f, g_f, b_f)):
+        return None
     r, g, b = (_srgb_float_to_byte(c, snap=True) for c in (r_f, g_f, b_f))
     a_out = 0.0 if alpha is None else alpha
     hex_color = f"#{r:02x}{g:02x}{b:02x}"
@@ -2618,7 +2713,63 @@ def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False, current_
 
         if lower.startswith("hwb("):
             body = value[value.index("(") + 1:-1].strip()
-            if not body or "," in body:
+            if not body:
+                return None
+            sides = _split_top_level_slash(body)
+            if sides is None:
+                return None
+            if len(sides) <= 2:
+                head_tokens = _split_top_level_ws(sides[0])
+                if head_tokens is None:
+                    return None
+                if head_tokens and head_tokens[0].lower() == "from":
+                    parsed_rel = _parse_relative_hwb(
+                        sides, head_tokens, depth=depth + 1, current_color=current_color, used_current=used_current
+                    )
+                    if parsed_rel is None:
+                        return None
+                    h_val, w_val, b_val, alpha = parsed_rel
+                    if h_val is None and w_val is None and b_val is None:
+                        return None, None, None, alpha
+                    if target == "hwb":
+                        return (
+                            None if w_val is None else w_val / 100.0,
+                            None if b_val is None else b_val / 100.0,
+                            h_val,
+                            alpha,
+                        )
+                    h_missing = h_val is None
+                    w_missing = w_val is None
+                    b_missing = b_val is None
+                    hue = 0.0 if h_missing else h_val
+                    white = 0.0 if w_missing else w_val
+                    black = 0.0 if b_missing else b_val
+                    if white + black >= 99.999:
+                        h_missing = True
+                        if white + black < 100.0:
+                            if w_missing:
+                                black = 100.0
+                            elif b_missing:
+                                white = 100.0
+                            else:
+                                black = 100.0 - white
+                    r, g, b = _hwb_to_srgb_float(hue, white / 100.0, black / 100.0)
+                    if not all(math.isfinite(c) for c in (r, g, b)):
+                        return None
+                    if target != "srgb":
+                        try:
+                            coords = _srgb_to_mix_space(r, g, b, target)
+                        except OverflowError:
+                            return None
+                        if not all(c is None or math.isfinite(c) for c in coords):
+                            return None
+                        if target in ("lch", "hsl") and w_missing and b_missing:
+                            coords = (None, None, coords[2])
+                        if target in _POLAR_TARGETS and h_missing:
+                            coords = (coords[0], coords[1], None)
+                        return (*coords, alpha)
+                    return r, g, b, alpha
+            if "," in body:
                 return None
             if "/" in body:
                 sides = body.split("/")
