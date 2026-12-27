@@ -102,7 +102,7 @@ class ColorMixRec2020Tests(unittest.TestCase):
 
     def test_invalid_declarations_ignored(self):
         invalid = [
-            "color-mix(red, blue)",
+            "color-mix(, red, blue)",
             "color-mix(in display-p4, red, blue)",
             "color-mix(in oklch, red, blue)",
             "color-mix(in rec2020 longer hue, red, blue)",

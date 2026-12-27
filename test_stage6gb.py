@@ -93,7 +93,7 @@ class ColorMixXYZTests(unittest.TestCase):
         invalid = [
             "color-mix(in oklch, red, blue)", "color-mix(in xyz_d50, red, blue)",
             "color-mix(in xyz, red 1e999%, blue)",
-            "color-mix(red, blue)", "color-mix(in, red, blue)", "color-mix(in xyz red, blue)",
+            "color-mix(, red, blue)", "color-mix(in, red, blue)", "color-mix(in xyz red, blue)",
             "color-mix(in foo, red, blue)", "color-mix(in lch, red, blue)", "color-mix(in xyz longer hue, red, blue)",
             "color-mix(in xyz, red)", "color-mix(in xyz, red, blue, red)", "color-mix(in xyz, red 10% 20%, blue)",
             "color-mix(in xyz, red -1%, blue)", "color-mix(in xyz, red 101%, blue)", "color-mix(in xyz, red 1px, blue)",

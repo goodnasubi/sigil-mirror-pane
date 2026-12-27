@@ -104,7 +104,7 @@ class ColorMixXyzD65Tests(unittest.TestCase):
     def test_invalid_declarations_ignored(self):
         space = "xyz-d65"
         invalid = [
-            f"color-mix({space}, red, blue)", "color-mix(red, blue)",
+            f"color-mix({space}, red, blue)", "color-mix(, red, blue)",
             "color-mix(in xyz_d65, red, blue)", "color-mix(in xyz-d60, red, blue)",
             "color-mix(in oklch, red, blue)", f"color-mix(in {space} longer hue, red, blue)",
             f"color-mix(in {space}, red)", f"color-mix(in {space}, red, blue, red)",

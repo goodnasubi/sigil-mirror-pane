@@ -101,7 +101,7 @@ class ColorMixOklabTests(unittest.TestCase):
 
     def test_invalid_declarations_ignored(self):
         invalid = [
-            "color-mix(red, blue)",
+            "color-mix(, red, blue)",
             "color-mix(in, red, blue)",
             "color-mix(in oklch, red, blue)",
             "color-mix(in lch, red, blue)",
