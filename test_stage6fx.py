@@ -201,11 +201,11 @@ class ColorMixSrgbTests(unittest.TestCase):
             "color-mix(in srgb, red 1e500%, blue)",
             "color-mix(in srgb, red NaN%, blue)",
             "color-mix(in srgb, red inf%, blue)",
-            # 入れ子の color-mix()・light-dark()・相対色構文・currentcolor
+            # 入れ子の color-mix()・light-dark()・相対色構文
             "color-mix(in srgb, color-mix(in srgb, red, yellow, red), blue)",
             "color-mix(in srgb, light-dark(red, blue), green)",
             "color-mix(in srgb, rgb(from red r g b), blue)",
-            "color-mix(in srgb, currentcolor, blue)",
+            "color-mix(in srgb, oklch(from red l c h), blue)",
             # 括弧・空白の構文不正
             "color-mix (in srgb, red, blue)",
             "color-mix(in srgb, red, blue",

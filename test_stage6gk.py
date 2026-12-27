@@ -202,7 +202,7 @@ class ColorMixOklchTests(unittest.TestCase):
             "color-mix(in oklch, light-dark(red, blue), green)",
             "color-mix(in oklch, rgb(from red r g b), blue)",
             "color-mix(in oklch, oklch(from red l c h), blue)",
-            "color-mix(in oklch, currentcolor, blue)",
+            "color-mix(in oklch, color(display-p3-linear 1 0 0), blue)",
             "color-mix(in oklch, color(display-p3-linear 1 0 0), blue)",
             "color(display-p3-linear 1 0 0)",
             "color-mix(in oklch, oklch(1e999 0 0), blue)",

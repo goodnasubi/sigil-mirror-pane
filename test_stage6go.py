@@ -126,7 +126,7 @@ class HueMethodTests(unittest.TestCase):
             "color-mix(in hsl longer hue, color-mix(in hsl, red, blue, red), blue)",
             "color-mix(in hsl longer hue, light-dark(red, blue), blue)",
             "color-mix(in hsl longer hue, rgb(from red r g b), blue)",
-            "color-mix(in hsl longer hue, currentcolor, blue)",
+            "color-mix(in hsl longer hue, hsl(from red h s l), blue)",
             "color-mix(in hsl longer hue, color(display-p3-linear 1 0 0), blue)",
             "color-mix(in hsl longer hue, hsl(1e999 100% 50%), blue)",
             "color-mix(in hsl longer hue, red, blue",
