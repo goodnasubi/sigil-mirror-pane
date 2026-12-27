@@ -113,9 +113,9 @@ class ColorMixLabTests(unittest.TestCase):
         invalid = [
             "color-mix(, red, blue)", "color-mix(in, red, blue)", "color-mix(in lab red, blue)",
             "color-mix(in foo, red, blue)", "color-mix(in lch longer, red, blue)", "color-mix(in lab longer hue, red, blue)",
-            "color-mix(in lab, red)", "color-mix(in lab, red, blue, red)", "color-mix(in lab, red 10% 20%, blue)",
+            "color-mix(in lab, )", "color-mix(in lab, color(--foo 1 0 0), blue)", "color-mix(in lab, red 10% 20%, blue)",
             "color-mix(in lab, red -1%, blue)", "color-mix(in lab, red 101%, blue)", "color-mix(in lab, red 1px, blue)",
-            "color-mix(in lab, color-mix(in lab, red, blue, red), blue)", "color-mix(in lab, light-dark(red, blue), blue)",
+            "color-mix(in lab, color-mix(in lab), blue)", "color-mix(in lab, light-dark(red, blue), blue)",
             "color-mix(in lab, rgb(from red r g b), blue)", "color-mix(in lab, color(display-p3-unknown 1 0 0), blue)",
             "color-mix(in lab, lab(1e999 0 0), blue)", "color-mix(in lab, red, blue",
         ]

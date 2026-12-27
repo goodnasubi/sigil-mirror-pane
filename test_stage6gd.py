@@ -95,10 +95,10 @@ class ColorMixA98RGBTests(unittest.TestCase):
         invalid = [
             "color-mix(, red, blue)", "color-mix(in display-p4, red, blue)",
             "color-mix(in lch longer, red, blue)", "color-mix(in a98-rgb longer hue, red, blue)",
-            "color-mix(in a98-rgb, red)", "color-mix(in a98-rgb, red, blue, red)",
+            "color-mix(in a98-rgb, )", "color-mix(in a98-rgb, color(--foo 1 0 0), blue)",
             "color-mix(in a98-rgb, red 10% 20%, blue)", "color-mix(in a98-rgb, red -1%, blue)",
             "color-mix(in a98-rgb, red 101%, blue)", "color-mix(in a98-rgb, red 1px, blue)",
-            "color-mix(in a98-rgb, color-mix(in a98-rgb, red, blue, red), blue)",
+            "color-mix(in a98-rgb, color-mix(in a98-rgb), blue)",
             "color-mix(in a98-rgb, light-dark(red, blue), blue)",
             "color-mix(in a98-rgb, rgb(from red r g b), blue)", "color-mix(in a98-rgb, color(display-p3-unknown 1 0 0), blue)",
             "color-mix(in a98-rgb, color(a98-rgb 1e999 0 0), blue)",

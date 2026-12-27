@@ -159,8 +159,8 @@ class ColorMixCurrentColorTests(unittest.TestCase):
 
         invalid = (
             "color-mix()",
-            "color-mix(in srgb, currentcolor)",
-            "color-mix(in srgb, currentcolor, red, blue)",
+            "color-mix(in srgb, currentcolor, )",
+            "color-mix(in srgb, currentcolor, color(--foo 1 0 0))",
             "color-mix(in unknown, currentcolor, blue)",
             "color-mix(in srgb longer hue, currentcolor, blue)",
             "color-mix(in hsl sideways hue, currentcolor, blue)",
@@ -185,7 +185,7 @@ class ColorMixCurrentColorTests(unittest.TestCase):
         # 不正な宣言だけを無視し、後続の有効な宣言は効く。
         html = (
             '<div style="color:#0000ff">'
-            '<p style="color:#112233;color:color-mix(in srgb, currentcolor, red, blue);'
+            '<p style="color:#112233;color:color-mix(in srgb, currentcolor, color(--foo 1 0 0));'
             'background-color:red;background-color:color-mix(in srgb, currentcolor, white)">A</p>'
             '</div>'
         )
@@ -200,7 +200,7 @@ class ColorMixCurrentColorTests(unittest.TestCase):
         html = (
             '<style>'
             '@supports (color: color-mix(in srgb, currentcolor, white)) { .ok { color: green; } }'
-            '@supports (color: color-mix(in srgb, currentcolor, red, blue)) { .ng { color: red; } }'
+            '@supports (color: color-mix(in srgb, currentcolor, color(--foo 1 0 0))) { .ng { color: red; } }'
             '</style>'
             '<p class="ok">A</p><p class="ng">B</p>'
         )

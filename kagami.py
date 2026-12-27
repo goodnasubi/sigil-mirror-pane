@@ -2744,8 +2744,57 @@ def _serialize_mixed(space, coords, alpha, missing):
     return f"color({space} {text(values)}{tail})"
 
 
+def _interpolate_mix_pair(c1, c2, w1, w2, space, hue_method):
+    # CSS Color 4 §13.4: 片方だけ欠落（None）の成分は他方の成分値で補う。
+    r1, g1, b1, a1 = c1
+    r2, g2, b2, a2 = c2
+    if r1 is None and r2 is not None:
+        r1 = r2
+    elif r2 is None and r1 is not None:
+        r2 = r1
+    if g1 is None and g2 is not None:
+        g1 = g2
+    elif g2 is None and g1 is not None:
+        g2 = g1
+    if b1 is None and b2 is not None:
+        b1 = b2
+    elif b2 is None and b1 is not None:
+        b2 = b1
+    if a1 is None and a2 is not None:
+        a1 = a2
+    elif a2 is None and a1 is not None:
+        a2 = a1
+    # CSS Color 4 §13.5: アルファ事前乗算補間。極座標（oklch・lch・hsl・hwb）の色相は事前乗算せず、指定の色相補間法（既定 shorter）で補間する。
+    linear_pairs = ((r1, r2), (g1, g2)) if space in _POLAR_TARGETS else ((r1, r2), (g1, g2), (b1, b2))
+    if a1 is None and a2 is None:
+        out = [
+            None if (v1 is None and v2 is None) else (w1 * v1 + w2 * v2)
+            for v1, v2 in linear_pairs
+        ]
+        a_interp = None
+    else:
+        a_interp = a1 if a1 == a2 else (w1 * a1 + w2 * a2)
+        out = []
+        for v1, v2 in linear_pairs:
+            if v1 is None and v2 is None:
+                out.append(None)
+            elif a_interp == 0.0:
+                out.append(w1 * v1 + w2 * v2)
+            else:
+                out.append((w1 * v1 * a1 + w2 * v2 * a2) / a_interp)
+    if space in _POLAR_TARGETS:
+        if b1 is None and b2 is None:
+            out.append(None)
+        else:
+            h1, h2 = _fix_up_hues(b1, b2, hue_method)
+            out.append((w1 * h1 + w2 * h2) % 360.0)
+    if any(v is not None and not math.isfinite(v) for v in out):
+        return None
+    return out[0], out[1], out[2], a_interp
+
+
 def _mix_colors(value, depth, current_color=None, used_current=None):
-    # 段6fx〜6gq: CSS Color 5 の color-mix()（2色）を補間色空間の値まで計算する（省略時は既定 oklab）。
+    # 段6fx〜6gs: CSS Color 5 の color-mix()（1色以上）を補間色空間の値まで計算する（省略時は既定 oklab）。
     # 戻り値は (補間色空間, 3成分, アルファ（欠落は None）, 成分ごとの欠落, 描画用アルファ)。無効は None。
     if depth > MAX_COLOR_MIX_DEPTH:
         return None
@@ -2753,15 +2802,12 @@ def _mix_colors(value, depth, current_color=None, used_current=None):
     if not body:
         return None
     parts = _split_top_level_comma(body)
-    if parts is None or len(parts) not in (2, 3):
+    if parts is None or not parts:
         return None
     hue_method = "shorter"
-    if len(parts) == 2:
-        space = "oklab"
-        color_parts = parts
-    else:
-        method_tokens = parts[0].lower().split()
-        if len(method_tokens) not in (2, 4) or method_tokens[0] != "in":
+    method_tokens = parts[0].lower().split()
+    if method_tokens and method_tokens[0] == "in":
+        if len(parts) < 2 or len(method_tokens) not in (2, 4):
             return None
         space = method_tokens[1]
         if len(method_tokens) == 4:
@@ -2778,6 +2824,9 @@ def _mix_colors(value, depth, current_color=None, used_current=None):
         ):
             return None
         color_parts = parts[1:]
+    else:
+        space = "oklab"
+        color_parts = parts
     target = (
         space
         if space in (
@@ -2818,84 +2867,51 @@ def _mix_colors(value, depth, current_color=None, used_current=None):
             if color is None:
                 return None
             items.append((color, pct))
-    (c1, p1), (c2, p2) = items
-    # CSS Color 5 §3.2 / §3.3 の割合正規化とアルファ乗数。
-    if p1 is None and p2 is None:
-        w1, w2, alpha_mult = 0.5, 0.5, 1.0
-    elif p2 is None:
-        w1, w2, alpha_mult = p1 / 100.0, (100.0 - p1) / 100.0, 1.0
-    elif p1 is None:
-        w1, w2, alpha_mult = (100.0 - p2) / 100.0, p2 / 100.0, 1.0
-    else:
-        total = p1 + p2
-        if total == 0.0:
-            # 現行 CSS Color 5 §3.3（2026-12-18 版）: 合計 0% は無効ではなく leftover=100%（alpha_mult=0）、
-            # 補間進捗 0.5 で補間して最後にアルファへ 0 を掛ける。
-            w1, w2, alpha_mult = 0.5, 0.5, 0.0
-        elif total < 100.0:
-            w1, w2, alpha_mult = p1 / total, p2 / total, total / 100.0
-        else:
-            w1, w2, alpha_mult = p1 / total, p2 / total, 1.0
+    # CSS Values 5 §6.1 / CSS Color 5 §3.2〜3.3 の割合正規化（forced normalization=true）とアルファ乗数。
+    specified_sum = min(100.0, sum(pct for _, pct in items if pct is not None))
+    omitted = sum(1 for _, pct in items if pct is None)
+    omitted_pct = (100.0 - specified_sum) / omitted if omitted else 0.0
+    raw_pcts = [omitted_pct if pct is None else pct for _, pct in items]
+    total = sum(raw_pcts)
+    alpha_mult = 1.0 if (omitted or total >= 100.0) else total / 100.0
+    colors = [color for color, _ in items]
     if space == "srgb-linear":
         # sRGB と Display P3 は同じ伝達関数を使う。欠落とアルファは変換しない。
         def linearize(color):
             return tuple(None if c is None else _srgb_to_linear(c) for c in color[:3]) + (color[3],)
 
         try:
-            c1, c2 = linearize(c1), linearize(c2)
+            colors = [linearize(c) for c in colors]
         except OverflowError:
             return None
-    # CSS Color 4 §13.4: 片方だけ欠落（None）の成分は他方の成分値で補う。
-    r1, g1, b1, a1 = c1
-    r2, g2, b2, a2 = c2
-    if r1 is None and r2 is not None:
-        r1 = r2
-    elif r2 is None and r1 is not None:
-        r2 = r1
-    if g1 is None and g2 is not None:
-        g1 = g2
-    elif g2 is None and g1 is not None:
-        g2 = g1
-    if b1 is None and b2 is not None:
-        b1 = b2
-    elif b2 is None and b1 is not None:
-        b2 = b1
-    if a1 is None and a2 is not None:
-        a1 = a2
-    elif a2 is None and a1 is not None:
-        a2 = a1
-    # CSS Color 4 §13.5: アルファ事前乗算補間。極座標（oklch・lch・hsl・hwb）の色相は事前乗算せず、指定の色相補間法（既定 shorter）で補間する。
-    linear_pairs = ((r1, r2), (g1, g2)) if space in _POLAR_TARGETS else ((r1, r2), (g1, g2), (b1, b2))
-    if a1 is None and a2 is None:
-        out_rgb = [
-            0.0 if (v1 is None and v2 is None) else (w1 * v1 + w2 * v2)
-            for v1, v2 in linear_pairs
-        ]
+    # CSS Color 5 §3.3: 1色は変換のみ、2色以上は先頭から逐次混合（左畳み込み）する。
+    # 全体正規化は全割合への定数倍であり各段の比は不変のため、微小割合間の比を保つよう raw_pcts から直接計算する。
+    acc_color = colors[0]
+    acc_pct = raw_pcts[0]
+    for next_color, next_pct in zip(colors[1:], raw_pcts[1:]):
+        combined = acc_pct + next_pct
+        if combined > 0.0:
+            w1 = acc_pct / combined
+            w2 = next_pct / combined
+        else:
+            w1 = 0.5
+            w2 = 0.5
+        acc_color = _interpolate_mix_pair(acc_color, next_color, w1, w2, space, hue_method)
+        if acc_color is None:
+            return None
+        acc_pct = combined
+    r, g, b, a_interp = acc_color
+    if any(v is not None and not math.isfinite(v) for v in (r, g, b)):
+        return None
+    missing = (r is None, g is None, b is None)
+    out_rgb = [0.0 if v is None else v for v in (r, g, b)]
+    if a_interp is None:
+        alpha = None
         a_out = 0.0
     else:
-        a_interp = w1 * a1 + w2 * a2
-        out_rgb = []
-        for v1, v2 in linear_pairs:
-            if v1 is None and v2 is None:
-                out_rgb.append(0.0)
-            elif a_interp == 0.0:
-                out_rgb.append(w1 * v1 + w2 * v2)
-            else:
-                out_rgb.append((w1 * v1 * a1 + w2 * v2 * a2) / a_interp)
         # CSS Color 5 §3.3 / §3.5: un-premultiply の後に alpha_mult を掛ける。
         a_out = max(0.0, min(1.0, a_interp * alpha_mult))
-    if space in _POLAR_TARGETS:
-        if b1 is None and b2 is None:
-            h_out = 0.0
-        else:
-            h1, h2 = _fix_up_hues(b1, b2, hue_method)
-            h_out = (w1 * h1 + w2 * h2) % 360.0
-        out_rgb.append(h_out)
-    if any(not math.isfinite(c) for c in out_rgb):
-        return None
-    pairs = ((r1, r2), (g1, g2), (b1, b2))
-    missing = tuple(v1 is None and v2 is None for v1, v2 in pairs)
-    alpha = None if a1 is None and a2 is None else a_out
+        alpha = a_out
     return space, out_rgb, alpha, missing, a_out
 
 
