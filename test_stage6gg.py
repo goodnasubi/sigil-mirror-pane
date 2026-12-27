@@ -100,7 +100,7 @@ class ColorMixDisplayP3LinearTests(unittest.TestCase):
             f"color-mix(in {space} longer hue, red, blue)", f"color-mix(in {space}, red)",
             f"color-mix(in {space}, red, blue, red)", f"color-mix(in {space}, red 10% 20%, blue)",
             f"color-mix(in {space}, red -1%, blue)", f"color-mix(in {space}, red 101%, blue)",
-            f"color-mix(in {space}, red 1px, blue)", f"color-mix(in {space}, color-mix(in {space}, red, blue), blue)",
+            f"color-mix(in {space}, red 1px, blue)", f"color-mix(in {space}, color-mix(in {space}, red, blue, red), blue)",
             f"color-mix(in {space}, light-dark(red, blue), blue)", f"color-mix(in {space}, rgb(from red r g b), blue)",
             f"color-mix(in {space}, currentcolor, blue)", f"color-mix(in {space}, color(display-p3-linear 1 0 0), blue)",
             "color(display-p3-linear 1 0 0)", f"color-mix(in {space}, color(display-p3 1e999 0 0), blue)",

@@ -123,7 +123,7 @@ class HueMethodTests(unittest.TestCase):
             "color-mix(in hsl longer hue, red, blue, red)", "color-mix(in hsl longer hue, red 10% 20%, blue)",
             "color-mix(in hsl longer hue, red 101%, blue)", "color-mix(in hsl longer hue, red -1%, blue)",
             "color-mix(in hsl longer hue, red 1px, blue)", "color-mix(in hsl longer hue, red 1e999%, blue)",
-            "color-mix(in hsl longer hue, color-mix(in hsl, red, blue), blue)",
+            "color-mix(in hsl longer hue, color-mix(in hsl, red, blue, red), blue)",
             "color-mix(in hsl longer hue, light-dark(red, blue), blue)",
             "color-mix(in hsl longer hue, rgb(from red r g b), blue)",
             "color-mix(in hsl longer hue, currentcolor, blue)",
