@@ -127,7 +127,7 @@ class ColorMixHwbTests(unittest.TestCase):
             "color-mix(in hwb, light-dark(red, blue), green)",
             "color-mix(in hwb, oklch(from red l c h), blue)",
             "color-mix(in hwb, oklch(from red l c h), blue)",
-            "color-mix(in hwb, lab(from red l a b), blue)",
+            "color-mix(in hwb, lch(from red l c h), blue)",
             "color-mix(in hwb, color(display-p3-unknown 1 0 0), blue)",
             "color(display-p3-unknown 1 0 0)",
             "color-mix(in hwb, hwb(1e999 50% 50%), blue)",

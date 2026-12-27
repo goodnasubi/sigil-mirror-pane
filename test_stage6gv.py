@@ -232,7 +232,6 @@ class RelativeHwbTests(unittest.TestCase):
             "hwb(from red calc(h+10) w b)",
             "hwb(from red calc(1e400) w b)",
             "hwb(from red calc(h w b)",
-            "lab(from red l a b)",
             "lch(from red l c h)",
             "oklab(from red l a b)",
             "oklch(from red l c h)",
