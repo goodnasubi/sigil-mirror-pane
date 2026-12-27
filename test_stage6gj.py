@@ -144,7 +144,7 @@ class ColorMixOmittedSpaceTests(unittest.TestCase):
             "color-mix(in, blue)",
             "color-mix(in foo, red, blue)",
             "color-mix(in oklch shorter hue, red, blue)",
-            "color-mix(in lch, red, blue)",
+            "color-mix(in lch longer hue, red, blue)",
             "color-mix(in hsl, red, blue)",
             "color-mix(in hwb, red, blue)",
             "color-mix(in oklab longer hue, red, blue)",

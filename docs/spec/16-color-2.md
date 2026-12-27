@@ -376,3 +376,11 @@
 - 割合・アルファ・`none`: 割合の前後入替・省略・片方指定・合計100%超の正規化・合計100%未満のアルファ調整・合計0%の扱いは段6fx〜6gj と同じ規則。アルファ事前乗算補間は明度 `L` と彩度 `C` にのみ適用し、極座標の色相 `H` は事前乗算しない（CSS Color 4 §13.5）。欠落成分は類似成分（明度: `lab`・`lch`・`oklab`・`oklch`・`hsl`、彩度: `hsl` S・`lch`・`oklch` C、色相: `hsl`・`hwb`・`lch`・`oklch` H）を引き継ぎ、3成分すべて欠落した色は全成分を引き継ぐ。`opacity` 併用や表列背景との合成も既存合成経路を使う。
 - 現行維持: 色名・16進・各色関数・`transparent`、単独の `currentcolor` と、既存の 12 補間空間・補間空間省略形（既定 `oklab`）。色相補間法の明示指定・他の極座標空間（`lch`・`hsl`・`hwb`）・未知の色空間・2色以外・入れ子・`light-dark()`・相対色・`currentcolor` 混合・入力色の `color(display-p3-linear …)`・未知の単位・非有限値などの不正宣言は無視する。既存試験（`test_stage6fx.py`・`test_stage6fz.py`・`test_stage6gb.py`〜`test_stage6gf.py`・`test_stage6gh.py`〜`test_stage6gj.py`）で未対応の代表例だった `in oklch` は `in lch`・`in hwb`・`in oklch shorter hue` へ差し替えた。`MAX_*`・信頼境界は変更せず、画像・動画・サブリソース取得はしない。回帰試験は `test_stage6gk.py`。
 - 未対応: 入力色の `color(display-p3-linear …)`、他の極座標の補間空間（`lch`・`hsl`・`hwb`）、色相補間法の明示指定、2色以外、入れ子、`currentcolor` 混合、相対色、`light-dark()`、カスタム色空間、厳密なガマットマッピング、背景画像、複数の半透明祖先の厳密なグループ合成。
+
+## 段6gl　`color-mix()`（`lch` 補間）
+
+- 文字色・背景色・枠色などで `color-mix(in lch, red 30%, blue)` は `#cb00bb`、等量なら `#f50086` になる。関数名・`in`・色空間名は大文字小文字を区別しない。CIE LCH（D50）で色相を既定の `shorter hue` に沿って補間し、Lab 経由で sRGB に戻して各成分を 0〜1 に切り詰め、8 ビットに丸める。
+- 他の色空間から変換した場合は彩度 C が 0.0015 以下なら C を 0 にして色相を欠落扱いにする。`lch()` で明示した色相は C が 0 でも保持する。`none` は類似成分または類似成分の組を引き継ぐ。たとえば `lab(60 none none)` は明度を保ち、彩度と色相を相手から受け取る。
+- 各色の前後の割合指定、省略時の補完、合計の正規化、100% 未満のアルファ調整は段6gkと同じ。明度と彩度だけにアルファを事前乗算する。結果は既存の合成経路に渡し、`opacity` や表列背景にも反映する。
+- 既存の色構文、単独の `currentcolor`、既存の補間空間と省略形（既定 `oklab`）は現行維持。不正な宣言は無視する。回帰試験は `test_stage6gl.py` と段6fx〜6gkの試験を参照。
+- 未対応は `hsl`・`hwb` 補間、色相補間法の明示指定、2色以外、入れ子、`currentcolor` 混合、`light-dark()`、相対色、カスタム色空間、入力色の `color(display-p3-linear …)`、厳密なガマットマッピング、背景画像、複数の半透明祖先の厳密なグループ合成。
