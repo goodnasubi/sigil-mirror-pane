@@ -910,12 +910,12 @@ LAB_EPSILON = 216 / 24389
 LAB_CBRT_EPSILON = 6 / 29
 
 
-def _linear_srgb_to_srgb_float(lr, lg, lb):
+def _linear_srgb_to_srgb_float(lr, lg, lb, saturate=True):
     # 線形 sRGB -> sRGB 伝達関数（CSS Color 4 §10.2 / §19、符号を保つ拡張定義）。
     out = []
     for val in (lr, lg, lb):
         mag = abs(val)
-        if mag > 1e100:
+        if saturate and mag > 1e100:
             srgb = math.copysign(1.0, val)
         elif mag > 0.0031308:
             srgb = math.copysign(1.055 * (mag ** (1.0 / 2.4)) - 0.055, val)
@@ -1042,13 +1042,13 @@ def _xyz_identity(c):
     return c
 
 
-def _predefined_rgb_to_srgb_float(comps, rows, to_linear, exponent):
+def _predefined_rgb_to_srgb_float(comps, rows, to_linear, exponent, saturate=True):
     linear = []
     saturated = []
     for row in rows:
         used = [c for c, k in zip(comps, row) if k != 0.0]
         peak = max(abs(c) for c in used)
-        if peak > 1e100:
+        if saturate and peak > 1e100:
             lin = [math.copysign((abs(c) / peak) ** exponent, c) if k != 0.0 else 0.0 for c, k in zip(comps, row)]
             saturated.append(sum(k * v for k, v in zip(row, lin)) > 0.0)
             linear.append(None)
@@ -1056,7 +1056,7 @@ def _predefined_rgb_to_srgb_float(comps, rows, to_linear, exponent):
             lin = [to_linear(c) if k != 0.0 else 0.0 for c, k in zip(comps, row)]
             saturated.append(None)
             linear.append(sum(k * v for k, v in zip(row, lin)))
-    exact = _linear_srgb_to_srgb_float(*(v if v is not None else 0.0 for v in linear))
+    exact = _linear_srgb_to_srgb_float(*(v if v is not None else 0.0 for v in linear), saturate=saturate)
     return tuple(
         (1.0 if sat else 0.0) if sat is not None else value
         for sat, value in zip(saturated, exact)
@@ -2597,7 +2597,7 @@ def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False):
                         coords = _xyz65_to_mix_space(_xyz50_to_xyz65(*raw_channels), target)
                     elif space == "srgb-linear":
                         if target in ("hsl", "hwb"):
-                            coords = _srgb_to_mix_space(*_linear_srgb_to_srgb_float(*raw_channels), target)
+                            coords = _srgb_to_mix_space(*_linear_srgb_to_srgb_float(*raw_channels, saturate=not computed), target)
                         else:
                             coords = _xyz65_to_mix_space(_linear_srgb_to_xyz65(*raw_channels), target)
                     elif space == "srgb":
@@ -2612,7 +2612,7 @@ def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False):
                         lin = [to_linear(c) for c in raw_channels]
                         lin_srgb = tuple(sum(k * v for k, v in zip(row, lin)) for row in rows)
                         if target in ("hsl", "hwb"):
-                            coords = _srgb_to_mix_space(*_linear_srgb_to_srgb_float(*lin_srgb), target)
+                            coords = _srgb_to_mix_space(*_linear_srgb_to_srgb_float(*lin_srgb, saturate=not computed), target)
                         else:
                             coords = _xyz65_to_mix_space(_linear_srgb_to_xyz65(*lin_srgb), target)
                 except OverflowError:
@@ -2620,26 +2620,31 @@ def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False):
                 if target in _RGB_LIKE_TARGETS:
                     coords = [None if missing else v for missing, v in zip(missing_flags, coords)]
                 return (*coords, alpha)
-            if space == "srgb-linear":
-                srgb = _linear_srgb_to_srgb_float(*raw_channels)
-            elif space == "display-p3":
-                srgb = _predefined_rgb_to_srgb_float(raw_channels, _P3_TO_SRGB_ROWS, _srgb_to_linear, 2.4)
-            elif space == "a98-rgb":
-                srgb = _predefined_rgb_to_srgb_float(raw_channels, _A98_TO_SRGB_ROWS, _a98_to_linear, _A98_GAMMA)
-            elif space == "prophoto-rgb":
-                srgb = _predefined_rgb_to_srgb_float(
-                    raw_channels, _PROPHOTO_TO_SRGB_ROWS, _prophoto_to_linear, _PROPHOTO_GAMMA
-                )
-            elif space == "rec2020":
-                srgb = _predefined_rgb_to_srgb_float(
-                    raw_channels, _REC2020_TO_SRGB_ROWS, _rec2020_to_linear, _REC2020_EXPONENT
-                )
-            elif space == "xyz":
-                srgb = _predefined_rgb_to_srgb_float(raw_channels, _XYZ65_TO_SRGB_ROWS, _xyz_identity, 1.0)
-            elif space == "xyz-d50":
-                srgb = _predefined_rgb_to_srgb_float(raw_channels, _XYZ50_TO_SRGB_ROWS, _xyz_identity, 1.0)
-            else:
-                srgb = tuple(raw_channels)
+            try:
+                if space == "srgb-linear":
+                    srgb = _linear_srgb_to_srgb_float(*raw_channels, saturate=not computed)
+                elif space == "display-p3":
+                    srgb = _predefined_rgb_to_srgb_float(raw_channels, _P3_TO_SRGB_ROWS, _srgb_to_linear, 2.4, saturate=not computed)
+                elif space == "a98-rgb":
+                    srgb = _predefined_rgb_to_srgb_float(raw_channels, _A98_TO_SRGB_ROWS, _a98_to_linear, _A98_GAMMA, saturate=not computed)
+                elif space == "prophoto-rgb":
+                    srgb = _predefined_rgb_to_srgb_float(
+                        raw_channels, _PROPHOTO_TO_SRGB_ROWS, _prophoto_to_linear, _PROPHOTO_GAMMA,
+                        saturate=not computed,
+                    )
+                elif space == "rec2020":
+                    srgb = _predefined_rgb_to_srgb_float(
+                        raw_channels, _REC2020_TO_SRGB_ROWS, _rec2020_to_linear, _REC2020_EXPONENT,
+                        saturate=not computed,
+                    )
+                elif space == "xyz":
+                    srgb = _predefined_rgb_to_srgb_float(raw_channels, _XYZ65_TO_SRGB_ROWS, _xyz_identity, 1.0, saturate=not computed)
+                elif space == "xyz-d50":
+                    srgb = _predefined_rgb_to_srgb_float(raw_channels, _XYZ50_TO_SRGB_ROWS, _xyz_identity, 1.0, saturate=not computed)
+                else:
+                    srgb = tuple(raw_channels)
+            except OverflowError:
+                return None
             # CSS Color 4 §12.2・§13.4: 定義済み RGB/XYZ 系色空間（R/X・G/Y・B/Z）は sRGB の R/G/B と類似成分として欠落を引き継ぐ。
             r, g, b = (None if is_missing else c for c, is_missing in zip(srgb, missing_flags))
             return r, g, b, alpha
@@ -2693,7 +2698,7 @@ def _serialize_mixed(space, coords, alpha, missing):
         return f"color(srgb {text(rgb)}{tail})"
     if space == "display-p3-linear":
         # color() の定義済み空間ではないので、伝達関数をかけて display-p3 で表す。
-        encoded = _linear_srgb_to_srgb_float(*coords)
+        encoded = _linear_srgb_to_srgb_float(*coords, saturate=False)
         values = [None if gone else v for v, gone in zip(encoded, missing)]
         space = "display-p3"
     return f"color({space} {text(values)}{tail})"

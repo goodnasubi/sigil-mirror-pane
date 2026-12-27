@@ -56,6 +56,16 @@ class NestedColorMixTests(unittest.TestCase):
                         self.assertEqual(css_color(mix(outer, mix(inner, color, color), "blue")),
                                          css_color(mix(outer, color, "blue")))
 
+    def test_huge_inner_values_are_not_saturated(self):
+        # 内側の線形成分が 1e100 を超えても、描画向けの飽和をせずに外側へ渡す。
+        for space in ("srgb-linear", "display-p3-linear"):
+            for color in ("color(srgb 1e42 0 0)", "color(srgb 1e50 0 0)"):
+                with self.subTest(space=space, color=color):
+                    self.assertEqual(css_color(mix(space, mix(space, color, color), "blue")),
+                                     css_color(mix(space, color, "blue")))
+        self.assertEqual(css_color(mix("srgb-linear", mix("srgb-linear", "color(srgb 1e50 0 0)",
+                                                          "color(srgb 1e50 0 0)"), "blue")), "#ff00bc")
+
     def test_percentages_and_alpha(self):
         self.check([
             (mix("srgb", mix("srgb", "red 20%", "blue 20%"), "white"), ("#dbb6db", 0.7)),
