@@ -185,8 +185,8 @@ class ColorMixSrgbTests(unittest.TestCase):
             # 色の数の不足・過剰・空項
             "color-mix()",
             "color-mix(in srgb)",
-            "color-mix(in srgb, red)",
-            "color-mix(in srgb, red, green, blue)",
+            "color-mix(in srgb, )",
+            "color-mix(in srgb, color(--foo 1 0 0), blue)",
             "color-mix(in srgb, red, blue,)",
             "color-mix(in srgb, , blue)",
             # 割合の重複・不正・範囲外・未知の単位・非有限
@@ -202,7 +202,7 @@ class ColorMixSrgbTests(unittest.TestCase):
             "color-mix(in srgb, red NaN%, blue)",
             "color-mix(in srgb, red inf%, blue)",
             # 入れ子の color-mix()・light-dark()・相対色構文
-            "color-mix(in srgb, color-mix(in srgb, red, yellow, red), blue)",
+            "color-mix(in srgb, color-mix(in srgb), blue)",
             "color-mix(in srgb, light-dark(red, blue), green)",
             "color-mix(in srgb, rgb(from red r g b), blue)",
             "color-mix(in srgb, oklch(from red l c h), blue)",

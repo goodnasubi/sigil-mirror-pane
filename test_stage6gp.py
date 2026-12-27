@@ -122,7 +122,7 @@ class NestedColorMixTests(unittest.TestCase):
 
     def test_invalid_declarations_ignored(self):
         for inner in (
-            "color-mix(in srgb, red)", "color-mix(in srgb, red, blue, red)", "color-mix()", "color-mix",
+            "color-mix(in srgb, )", "color-mix(in srgb, color(--foo 1 0 0), blue)", "color-mix()", "color-mix",
             "color-mix(in unknown, red, blue)", "color-mix(in srgb longer hue, red, blue)",
             "color-mix(in hsl sideways hue, red, blue)", "color-mix(in srgb, red 10% 20%, blue)",
             "color-mix(in srgb, red 101%, blue)", "color-mix(in srgb, red 1px, blue)",
@@ -135,7 +135,7 @@ class NestedColorMixTests(unittest.TestCase):
             value = mix("srgb", "red", inner)
             with self.subTest(value=value):
                 self.assertIsNone(css_color(value))
-        self.assertIsNone(css_color(mix("srgb", mix("srgb", "red", "blue"), "blue, red")))
+        self.assertIsNone(css_color(mix("srgb", mix("srgb", "red", "blue"), "blue, ")))
         # 内側の値が極端で変換できない場合も、例外にせず無効にする。
         self.assertIsNone(css_color(mix("hsl", "red", mix("lab", "color(srgb 1e200 0 0)", "blue"))))
 
