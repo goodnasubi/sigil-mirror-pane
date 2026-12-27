@@ -1247,7 +1247,7 @@ def oklab_to_rgb(lightness, a_axis, b_axis):
     return tuple(_srgb_float_to_byte(v) for v in _oklab_to_srgb_float(lightness, a_axis, b_axis))
 
 
-def css_color(value):
+def css_color(value, current_color=None):
     if value in NAMED_COLORS:
         return NAMED_COLORS[value]
     if re.fullmatch(r"#[0-9a-f]{3}", value):
@@ -1730,7 +1730,7 @@ def css_color(value):
         hex_color = f"#{r:02x}{g:02x}{b:02x}"
         return hex_color if alpha == 1.0 else (hex_color, alpha)
     if lower.endswith(")") and lower.startswith("color-mix("):
-        return _parse_color_mix(value)
+        return _parse_color_mix(value, current_color)
 
 
 def _split_top_level_comma(text):
@@ -1789,6 +1789,29 @@ _LCH_EPSILON = 0.0015
 _HSL_EPSILON = 1e-5
 _POLAR_TARGETS = ("oklch", "lch", "hsl", "hwb")
 MAX_COLOR_MIX_DEPTH = 8   # 段6gp: color-mix() の入れ子の上限（最も外側を1と数える）。
+
+
+class CurrentColorMix:
+    # 段6gq: currentcolor を入力色に含む color-mix() の遅延表現（要素の color 計算値で解決する）。
+    __slots__ = ("value",)
+
+    def __init__(self, value):
+        self.value = value
+
+    def __eq__(self, other):
+        return isinstance(other, CurrentColorMix) and self.value == other.value
+
+    def __hash__(self):
+        return hash((CurrentColorMix, self.value))
+
+    def __repr__(self):
+        return f"CurrentColorMix({self.value!r})"
+
+
+def resolve_color(value, current_color):
+    if isinstance(value, CurrentColorMix):
+        return css_color(value.value, current_color)
+    return value
 
 
 def _srgb_to_hwb(r, g, b):
@@ -1908,19 +1931,32 @@ def _xyz65_to_mix_space(xyz, target):
     return _xyz65_to_lab(*xyz) if target == "lab" else _xyz65_to_oklab(*xyz)
 
 
-def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False):
+def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False, current_color=None, used_current=None):
     # color-mix() の引数色を (c0, c1, c2, alpha) に変換する（target="srgb" は sRGB、target="oklab" は Oklab、target="oklch" は Oklch、target="lch" は CIE LCH、target="hwb" は HWB（内部順 W, B, H）、target="hsl" は HSL（内部順 L, S, H）、target="lab" は CIE Lab（D50）、target="xyz" は XYZ（D65）、target="xyz-d50" は XYZ（D50）、target="display-p3" は Display P3、target="display-p3-linear" は線形 Display P3、target="a98-rgb" は A98 RGB、target="prophoto-rgb" は ProPhoto RGB、target="rec2020" は Rec.2020）。
-    # 各成分は float または None（欠落成分 none）。light-dark()・相対色構文・currentcolor は無効（None）。
+    # 各成分は float または None（欠落成分 none）。light-dark()・相対色構文は無効（None）。
     # depth は呼び出し元の color-mix() の入れ子の深さ。computed=True は内側の color-mix() の結果の読み直しで、指定値の範囲への切り詰めをしない。
     lower = value.lower()
     if lower.startswith("color-mix(") and lower.endswith(")"):
-        mixed = _mix_colors(value, depth + 1)
+        mixed = _mix_colors(value, depth + 1, current_color=current_color, used_current=used_current)
         if mixed is None:
             return None
         try:
             return _parse_color_to_srgb(_serialize_mixed(*mixed[:4]), target=target, computed=True)
         except OverflowError:
             return None
+    if not computed and lower == "currentcolor":
+        if used_current is not None:
+            used_current[0] = True
+        if current_color is None:
+            r, g, b, a = 0.0, 0.0, 0.0, 1.0
+        elif current_color == "transparent":
+            if target == "hwb":
+                return 0.0, 1.0, None, 0.0
+            return (0.0, 0.0, None, 0.0) if target in _POLAR_TARGETS else (0.0, 0.0, 0.0, 0.0)
+        else:
+            hex_rgb, a = color_parts(current_color)
+            r, g, b = int(hex_rgb[1:3], 16) / 255.0, int(hex_rgb[3:5], 16) / 255.0, int(hex_rgb[5:7], 16) / 255.0
+        return (*_srgb_to_mix_space(r, g, b, target), a) if target != "srgb" else (r, g, b, a)
     if lower == "transparent":
         if target == "hwb":
             return 0.0, 1.0, None, 0.0
@@ -2704,8 +2740,8 @@ def _serialize_mixed(space, coords, alpha, missing):
     return f"color({space} {text(values)}{tail})"
 
 
-def _mix_colors(value, depth):
-    # 段6fx〜6gp: CSS Color 5 の color-mix()（2色）を補間色空間の値まで計算する（省略時は既定 oklab）。
+def _mix_colors(value, depth, current_color=None, used_current=None):
+    # 段6fx〜6gq: CSS Color 5 の color-mix()（2色）を補間色空間の値まで計算する（省略時は既定 oklab）。
     # 戻り値は (補間色空間, 3成分, アルファ（欠落は None）, 成分ごとの欠落, 描画用アルファ)。無効は None。
     if depth > MAX_COLOR_MIX_DEPTH:
         return None
@@ -2754,7 +2790,9 @@ def _mix_colors(value, depth):
         if tokens is None or len(tokens) not in (1, 2):
             return None
         if len(tokens) == 1:
-            color = _parse_color_to_srgb(tokens[0], target=target, depth=depth)
+            color = _parse_color_to_srgb(
+                tokens[0], target=target, depth=depth, current_color=current_color, used_current=used_current
+            )
             if color is None:
                 return None
             items.append((color, None))
@@ -2764,10 +2802,14 @@ def _mix_colors(value, depth):
             if (p0 is None) == (p1 is None):
                 return None
             if p0 is not None:
-                color = _parse_color_to_srgb(tokens[1], target=target, depth=depth)
+                color = _parse_color_to_srgb(
+                    tokens[1], target=target, depth=depth, current_color=current_color, used_current=used_current
+                )
                 pct = p0
             else:
-                color = _parse_color_to_srgb(tokens[0], target=target, depth=depth)
+                color = _parse_color_to_srgb(
+                    tokens[0], target=target, depth=depth, current_color=current_color, used_current=used_current
+                )
                 pct = p1
             if color is None:
                 return None
@@ -2853,10 +2895,13 @@ def _mix_colors(value, depth):
     return space, out_rgb, alpha, missing, a_out
 
 
-def _parse_color_mix(value):
-    mixed = _mix_colors(value, 1)
+def _parse_color_mix(value, current_color=None):
+    used_current = [False]
+    mixed = _mix_colors(value, 1, current_color=current_color, used_current=used_current)
     if mixed is None:
         return None
+    if current_color is None and used_current[0]:
+        return CurrentColorMix(value)
     space, out_rgb, _, _, a_out = mixed
     if space == "srgb-linear":
         out_rgb = _linear_srgb_to_srgb_float(*out_rgb)
@@ -3137,7 +3182,7 @@ def box_declaration(result, match, words):
 Edge = namedtuple("Edge", "margin padding width style color auto", defaults=(False,))
 
 
-def box_edges(props, color, parent, opacity, cq=None, block_auto=False, keep_hidden=False):
+def box_edges(props, color, parent, opacity, cq=None, block_auto=False, keep_hidden=False, current_ink=None):
     if not any(isinstance(key, tuple) for key in props):
         return None
     edges = []
@@ -3150,9 +3195,11 @@ def box_edges(props, color, parent, opacity, cq=None, block_auto=False, keep_hid
         ink = props.get(("color", side), "currentcolor")
         if ink == "currentcolor":
             ink = color
-        elif ink != "transparent":
-            ink_rgb, ink_alpha = color_parts(ink)
-            ink = composite(ink_rgb, parent.paper, parent.background, opacity * ink_alpha)
+        else:
+            ink = resolve_color(ink, parent.ink if current_ink is None else current_ink)
+            if ink != "transparent":
+                ink_rgb, ink_alpha = color_parts(ink)
+                ink = composite(ink_rgb, parent.paper, parent.background, opacity * ink_alpha)
         margin = props.get(("margin", side), 0)
         padding = props.get(("padding", side), 0)
         if isinstance(margin, Relative):
@@ -6233,7 +6280,7 @@ def container_prop_value(key, tag, props, style, attributes):
         if kind == "width":
             return props.get(key, 3 if props.get(("style", side), "none") != "none" else 0)
         val = props.get(key, "currentcolor")
-        return style.ink if val == "currentcolor" else val
+        return style.ink if val == "currentcolor" else resolve_color(val, style.ink)
     if key == "color":
         return style.ink
     if key == "font-size":
@@ -6275,7 +6322,8 @@ def container_prop_value(key, tag, props, style, attributes):
     if key == "opacity":
         return props.get("opacity", 1)
     if key == "background-color":
-        return props.get("background-color", None)
+        val = resolve_color(props.get("background-color", None), style.ink)
+        return None if isinstance(val, tuple) and val[1] == 0 else val
     if key == "display":
         return props.get("display", "none" if "hidden" in attributes else "block" if tag in BLOCKS else "inline")
     if key == "overflow":
@@ -6325,12 +6373,13 @@ def collect_style_queries(node, queried_vars, queried_props):
         if node[3]:
             for key in container_prop_keys(node[1]):
                 queried_props.add(key)
-                if isinstance(key, tuple) and key[0] == "color":
+                if key == "background-color" or (isinstance(key, tuple) and key[0] == "color"):
                     queried_props.add("color")
             return True
-        for key, _ in node[2]:
+        for key, val in node[2]:
             queried_props.add(key)
-            if isinstance(key, tuple) and key[0] == "color":
+            if (key == "background-color" and isinstance(val, CurrentColorMix)) or (
+                    isinstance(key, tuple) and key[0] == "color"):
                 queried_props.add("color")
         return False
     if kind == "not":
@@ -6538,8 +6587,17 @@ def evaluate_condition(node, sizes, style_state=None):
         else:
             expected_items = expected
         for key, val in expected_items:
-            if isinstance(key, tuple) and key[0] == "color" and val == "currentcolor":
-                val = style_state.style_props["color"]
+            if isinstance(key, tuple) and key[0] == "color":
+                if val == "currentcolor":
+                    val = style_state.style_props["color"]
+                elif isinstance(val, CurrentColorMix):
+                    val = resolve_color(val, style_state.style_props["color"])
+            elif key == "color" and isinstance(val, CurrentColorMix):
+                val = resolve_color(val, style_state.style_props["color"])
+            elif key == "background-color" and isinstance(val, CurrentColorMix):
+                val = resolve_color(val, style_state.style_props.get("color", "#000000"))
+                if isinstance(val, tuple) and val[1] == 0:
+                    val = None
             if style_state.style_props.get(key) != val:
                 return False
         return True
@@ -7166,13 +7224,15 @@ class Stylesheet:
         script = 0 if va is not None else (-1 if tag == "sup" else 1 if tag == "sub" else parent.script)
         display = props.get("display", "none" if "hidden" in attributes else "inline")
         # 透明なセルには親の背景が透ける。背景自体は継承しない。
-        ink = props.get("color", parent.ink)
+        ink = resolve_color(props.get("color", parent.ink), parent.ink)
         opacity = parent.opacity * props.get("opacity", 1)
         ink_rgb, ink_alpha = color_parts(ink)
         color = composite(ink_rgb, parent.paper, parent.background, opacity * ink_alpha)
         boxes, inline = parent.boxes, parent.inline
         visible = props.get("visibility", parent.visible)
-        raw_bg = props.get("background-color") if visible else None
+        raw_bg = resolve_color(props.get("background-color"), ink) if visible else None
+        if isinstance(raw_bg, tuple) and raw_bg[1] == 0:
+            raw_bg = None
         if raw_bg:
             bg_rgb, bg_alpha = color_parts(raw_bg)
             paper = composite(bg_rgb, parent.paper, parent.paper, bg_alpha) if bg_alpha < 1 else bg_rgb
@@ -7212,7 +7272,7 @@ class Stylesheet:
             tag in ROW_PARTS and (disp_val is None or TABLE_PART_DISPLAYS.get(disp_val) in ROW_PARTS))
         row_paint = None
         if is_row and visible:
-            row_paint = paint_spec(None, box_edges(props, color, parent, opacity, cq, keep_hidden=True))
+            row_paint = paint_spec(None, box_edges(props, color, parent, opacity, cq, keep_hidden=True, current_ink=ink))
         is_table_caption = table_role == "caption"
         is_table_struct = table_role is not None and not is_table_cell and not is_table_caption
         if is_table_struct or is_row:
@@ -7221,7 +7281,8 @@ class Stylesheet:
             edges = box_edges(props, color, parent, opacity, cq,
                               (tag in BLOCKS and (tag not in TABLE_TAGS or tag == "table"))
                               or is_table_cell or is_table_caption or is_table_disp,
-                              is_table_cell or is_table_disp or tag == "table" or tag in CELLS)
+                              is_table_cell or is_table_disp or tag == "table" or tag in CELLS,
+                              current_ink=ink)
             if ignores_margin and edges:
                 edges = tuple(edge._replace(margin=0, auto=False) for edge in edges)
                 if edges == EMPTY_EDGES:
@@ -7238,7 +7299,7 @@ class Stylesheet:
         # 段6bz: 列要素・列グループ自身の背景と罫線（親から引き継がない）。
         cpaint = None
         if table_role in ("col", "colgroup") or tag == "colgroup":
-            cpaint = paint_spec(background, box_edges(props, color, parent, opacity, cq, keep_hidden=True) if visible else None)
+            cpaint = paint_spec(background, box_edges(props, color, parent, opacity, cq, keep_hidden=True, current_ink=ink) if visible else None)
         indent, container = parent.indent, parent.container
         definite = parent.definite
         flexc = False
@@ -8270,15 +8331,18 @@ class Document(PageParser):
         parent_style = self.stack[-1][1]
         shown = props.get("visibility", parent_style.visible)
         opacity = parent_style.opacity * props.get("opacity", 1)
-        ink_rgb, ink_alpha = color_parts(props.get("color", parent_style.ink))
+        col_ink = resolve_color(props.get("color", parent_style.ink), parent_style.ink)
+        ink_rgb, ink_alpha = color_parts(col_ink)
         ink = composite(ink_rgb, parent_style.paper, parent_style.background, opacity * ink_alpha)
-        raw_bg = props.get("background-color") if shown else None
+        raw_bg = resolve_color(props.get("background-color"), col_ink) if shown else None
+        if isinstance(raw_bg, tuple) and raw_bg[1] == 0:
+            raw_bg = None
         if raw_bg:
             bg_rgb, bg_alpha = color_parts(raw_bg)
             background = composite(bg_rgb, parent_style.paper, parent_style.background, opacity * bg_alpha)
         else:
             background = None
-        paint = paint_spec(background, box_edges(props, ink, parent_style, opacity, cq, keep_hidden=True) if shown else None)
+        paint = paint_spec(background, box_edges(props, ink, parent_style, opacity, cq, keep_hidden=True, current_ink=col_ink) if shown else None)
         if grouped:
             paint = merge_paint(paint, group_background(self.colgroups[-1][5][2]))
         add_columns(self.tables[-1], spec, count, collapsed, (column_limit(props.get("min-width"), cq), column_limit(props.get("max-width"), cq), paint))

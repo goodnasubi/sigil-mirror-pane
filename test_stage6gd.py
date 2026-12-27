@@ -100,14 +100,14 @@ class ColorMixA98RGBTests(unittest.TestCase):
             "color-mix(in a98-rgb, red 101%, blue)", "color-mix(in a98-rgb, red 1px, blue)",
             "color-mix(in a98-rgb, color-mix(in a98-rgb, red, blue, red), blue)",
             "color-mix(in a98-rgb, light-dark(red, blue), blue)",
-            "color-mix(in a98-rgb, rgb(from red r g b), blue)", "color-mix(in a98-rgb, currentcolor, blue)",
+            "color-mix(in a98-rgb, rgb(from red r g b), blue)", "color-mix(in a98-rgb, color(display-p3-linear 1 0 0), blue)",
             "color-mix(in a98-rgb, color(a98-rgb 1e999 0 0), blue)",
             "color-mix(in a98-rgb, hwb(0 -1e200% 0%), blue)", "color-mix(in a98-rgb, red, blue",
         ]
         for bad in invalid:
             with self.subTest(bad=bad):
                 self.assertIsNone(css_color(bad))
-        html = '<p style="color:#112233;color:color-mix(in a98-rgb, red, currentcolor);background-color:red">A</p>'
+        html = '<p style="color:#112233;color:color-mix(in a98-rgb, red, light-dark(red, blue));background-color:red">A</p>'
         self.assertEqual(layout(html.encode(), 320, 100),
                          layout(b'<p style="color:#112233;background-color:red">A</p>', 320, 100))
 
