@@ -23,7 +23,7 @@
 | [13-aspect-and-tables.md](13-aspect-and-tables.md) | 段6dp〜段6ei。grid列の内在寸法、表セルの指定幅、自動レイアウトの表の寸法、セル・行・列の余白と枠。 |
 | [14-tables-3.md](14-tables-3.md) | 段6ej〜段6ex。inline-tableの罫線競合、表の幅・高さ、セルの背景色、vertical-alignとセル枠。 |
 | [15-color-1.md](15-color-1.md) | 段6ey〜段6fb。rgb()/rgba()、16進アルファ、hsl()/hsla()、hwb()。 |
-| [16-color-2.md](16-color-2.md) | 段6fc〜段6hf。絶対rgb()・rgba()・hsl()・hsla()・hwb()・lab()・lch()のcalc()、lch()、oklab()、oklch()、color()各色空間、none成分、color-mix()、相対色rgb()・hsl()・hwb()・lab()・lch()・oklab()・oklch()・color()。 |
+| [16-color-2.md](16-color-2.md) | 段6fc〜段6hg。絶対rgb()・rgba()・hsl()・hsla()・hwb()・lab()・lch()・oklab()のcalc()、lch()、oklab()、oklch()、color()各色空間、none成分、color-mix()、相対色rgb()・hsl()・hwb()・lab()・lch()・oklab()・oklch()・color()。 |
 
 ## 段番号からの索引
 
@@ -254,3 +254,4 @@
 | 段6hd　絶対 `hwb()` の色相・白み・黒み・アルファに `calc()` を追加 | [16-color-2.md](16-color-2.md) |
 | 段6he　絶対 `lab()` の明度・a・b・アルファに `calc()` を追加 | [16-color-2.md](16-color-2.md) |
 | 段6hf　絶対 `lch()` の明度・彩度・色相・アルファに `calc()` を追加 | [16-color-2.md](16-color-2.md) |
+| 段6hg　絶対 `oklab()` の明度・a・b・アルファに `calc()` を追加 | [16-color-2.md](16-color-2.md) |

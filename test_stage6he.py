@@ -66,7 +66,7 @@ class AbsoluteLabCalcTests(unittest.TestCase):
             "lab(calc(50 + 10%) 0 0)", "lab(calc(50 + 1deg) 0 0)", "lab(50 calc(1deg) 0)",
             "lab(50 0 calc(1px))", "lab(50 0 0 / calc(1turn))", "lab(calc(1 / 0) 0 0)",
             "lab(50 calc(1e999) 0)", "lab(calc(50 0 0)", "lab(calc(50)) 0 0)",
-            "lch(calc(l) 0 0)", "oklab(calc(.5) 0 0)", "oklch(calc(.5) 0 0)",
+            "lch(calc(l) 0 0)", "oklab(calc(l) 0 0)", "oklch(calc(.5) 0 0)",
             "color(srgb calc(1) 0 0)", "light-dark(red, blue)", "color(--x 1 0 0)",
         ):
             with self.subTest(bad=bad):

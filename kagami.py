@@ -1388,58 +1388,12 @@ def css_color(value, current_color=None):
                 return None
             if head_tokens and head_tokens[0].lower() == "from":
                 return _parse_relative_oklab_css_color(value, sides, head_tokens, current_color=current_color)
-        if "," in body:
+        parsed = _parse_absolute_oklab(sides)
+        if parsed is None:
             return None
-        if "/" in body:
-            sides = body.split("/")
-            if len(sides) != 2:
-                return None
-            oklab_tokens = sides[0].split()
-            alpha_tokens = sides[1].split()
-            if len(oklab_tokens) != 3 or len(alpha_tokens) != 1:
-                return None
-            alpha_token = alpha_tokens[0]
-        else:
-            oklab_tokens = body.split()
-            if len(oklab_tokens) != 3:
-                return None
-            alpha_token = None
         # 段6fr: 直接描画では欠落成分を 0 にする。アルファ省略時は従来どおり不透明。
-        oklab_tokens = ["0" if token.lower() == "none" else token for token in oklab_tokens]
-        if alpha_token is not None and alpha_token.lower() == "none":
-            alpha_token = "0"
-        l_match = RGB_COMPONENT.fullmatch(oklab_tokens[0])
-        if not l_match:
-            return None
-        l_raw = float(l_match[1])
-        if not math.isfinite(l_raw):
-            return None
-        # 明度 L は 0〜1（100% = 1.0）。0 未満は 0、1 超は 1 に切り詰める。
-        l_val = max(0.0, min(1.0, l_raw / 100.0 if l_match[2] else l_raw))
-        ab_values = []
-        for token in oklab_tokens[1:]:
-            match = RGB_COMPONENT.fullmatch(token)
-            if not match:
-                return None
-            raw = float(match[1])
-            if not math.isfinite(raw):
-                return None
-            # a・b 軸は数値そのまま、割合は ±100% = ±0.4。
-            ab_val = raw * 0.004 if match[2] else raw
-            if not math.isfinite(ab_val):
-                return None
-            ab_values.append(ab_val)
-        alpha = 1.0
-        if alpha_token is not None:
-            a_match = RGB_COMPONENT.fullmatch(alpha_token)
-            if not a_match:
-                return None
-            a_raw = float(a_match[1])
-            if not math.isfinite(a_raw):
-                return None
-            a_val = a_raw / 100.0 if a_match[2] else a_raw
-            alpha = max(0.0, min(1.0, a_val))
-        r, g, b = oklab_to_rgb(l_val, ab_values[0], ab_values[1])
+        l_val, a_val, b_val, alpha = (0.0 if v is None else v for v in parsed)
+        r, g, b = oklab_to_rgb(l_val, a_val, b_val)
         hex_color = f"#{r:02x}{g:02x}{b:02x}"
         return hex_color if alpha == 1.0 else (hex_color, alpha)
     if lower.endswith(")") and lower.startswith("oklch("):
@@ -1884,6 +1838,52 @@ def _parse_absolute_lch(sides, computed=False):
         elif is_hue:
             value %= 360.0
             value = 0.0 if value >= 360.0 else value
+        elif index == 3:
+            value = max(0.0, min(1.0, value))
+        values.append(value)
+    return values[0], values[1], values[2], values[3] if len(values) == 4 else 1.0
+
+
+def _parse_absolute_oklab(sides, computed=False):
+    # 段6hg: 絶対 oklab() の4位置で calc() を受け付ける。
+    # 戻り値は (明度, a, b, アルファ) で、欠落成分は補間・相対色のために None のまま返す。
+    if len(sides) > 2 or any("," in side for side in sides):
+        return None
+    tokens = _split_top_level_ws(sides[0])
+    if not tokens or len(tokens) != 3:
+        return None
+    if len(sides) == 2:
+        alpha = _split_top_level_ws(sides[1])
+        if not alpha or len(alpha) != 1:
+            return None
+        tokens.append(alpha[0])
+
+    values = []
+    for index, token in enumerate(tokens):
+        if token.lower() == "none":
+            values.append(None)
+            continue
+        if token.lower().startswith("calc(") and token.endswith(")"):
+            result = _eval_color_calc(token[5:-1], {}, (), strict_tokens=True)
+            if result is None:
+                return None
+            value, percent = result[1], result[0] == "p"
+        else:
+            match = RGB_COMPONENT.fullmatch(token)
+            if not match:
+                return None
+            value, percent = float(match[1]), match[2]
+        if percent:
+            # L は 100% = 1.0、a・b は ±100% = ±0.4（範囲外も保持）、アルファは 100% = 1.0。
+            if index in (1, 2):
+                value *= 0.004
+            else:
+                value /= 100.0
+        if not math.isfinite(value):
+            return None
+        # 内側の color-mix() の計算結果を読み直すときだけ L を保持する。
+        if index == 0 and not computed:
+            value = max(0.0, min(1.0, value))
         elif index == 3:
             value = max(0.0, min(1.0, value))
         values.append(value)
@@ -3501,60 +3501,13 @@ def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False, current_
                 # 相対色の結果は計算値なので、L の指定値の切り詰めをしない。
                 computed = True
             else:
-                if not body or "," in body:
+                parsed = _parse_absolute_oklab(sides, computed=computed)
+                if parsed is None:
                     return None
-                if "/" in body:
-                    sides = body.split("/")
-                    if len(sides) != 2:
-                        return None
-                    oklab_tokens = sides[0].split()
-                    alpha_tokens = sides[1].split()
-                    if len(oklab_tokens) != 3 or len(alpha_tokens) != 1:
-                        return None
-                    alpha_token = alpha_tokens[0]
-                else:
-                    oklab_tokens = body.split()
-                    if len(oklab_tokens) != 3:
-                        return None
-                    alpha_token = None
-                missing = [t.lower() == "none" for t in oklab_tokens]
+                l_val, a_val, b_val, alpha = parsed
+                missing = [v is None for v in (l_val, a_val, b_val)]
                 all_missing = all(missing)
-                alpha_missing = alpha_token is not None and alpha_token.lower() == "none"
-                oklab_tokens = ["0" if token.lower() == "none" else token for token in oklab_tokens]
-                if alpha_missing:
-                    alpha_token = "0"
-                l_match = RGB_COMPONENT.fullmatch(oklab_tokens[0])
-                if not l_match:
-                    return None
-                l_raw = float(l_match[1])
-                if not math.isfinite(l_raw):
-                    return None
-                l_val = l_raw if computed else max(0.0, min(1.0, l_raw / 100.0 if l_match[2] else l_raw))
-                ab_values = []
-                for token in oklab_tokens[1:]:
-                    match = RGB_COMPONENT.fullmatch(token)
-                    if not match:
-                        return None
-                    raw = float(match[1])
-                    if not math.isfinite(raw):
-                        return None
-                    ab_val = raw * 0.004 if match[2] else raw
-                    if not math.isfinite(ab_val):
-                        return None
-                    ab_values.append(ab_val)
-                alpha = 1.0
-                if alpha_token is not None:
-                    if alpha_missing:
-                        alpha = None
-                    else:
-                        a_match = RGB_COMPONENT.fullmatch(alpha_token)
-                        if not a_match:
-                            return None
-                        a_raw = float(a_match[1])
-                        if not math.isfinite(a_raw):
-                            return None
-                        a_val = a_raw / 100.0 if a_match[2] else a_raw
-                        alpha = max(0.0, min(1.0, a_val))
+                l_val, *ab_values = (0.0 if v is None else v for v in (l_val, a_val, b_val))
             try:
                 if all_missing:
                     return None, None, None, alpha
