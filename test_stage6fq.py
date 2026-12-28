@@ -46,7 +46,7 @@ class LchNoneTests(unittest.TestCase):
     def test_invalid_declarations(self):
         baseline = cell("#445566", "#112233", "#778899")
         for bad in [
-            "lch(50%, none, none)", "oklch(from red none c h)", "lch(none none)",
+            "lch(50%, none, none)", "color(from red srgb none g b)", "lch(none none)",
             "lch(none none none none)", "lch(none 20 10px)", "lch(none% 0 0)",
             "lch(50% none nonedeg)", "lch(none 1e500 0)", "lch(50% none NaN)",
             "lch(50% none none / inf)", "lch(50% none none / none%)",

@@ -48,7 +48,7 @@ class OklchNoneTests(unittest.TestCase):
         baseline = cell("#445566", "#112233", "#778899")
         for bad in [
             "oklch(50%, none, none)",
-            "oklch(from red none c h)",
+            "color(from red srgb none g b)",
             "oklch(none none)",
             "oklch(none none none none)",
             "oklch(none 0.1 10px)",

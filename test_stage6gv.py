@@ -233,7 +233,7 @@ class RelativeHwbTests(unittest.TestCase):
             "hwb(from red calc(1e400) w b)",
             "hwb(from red calc(h w b)",
             "color(from red srgb r g b)",
-            "oklch(from red l c h)",
+            "color(from red srgb r g b)",
             "color(from red srgb r g b)",
             "light-dark(red, blue)",
             "color(--custom 1 0 0)",

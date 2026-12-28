@@ -213,7 +213,7 @@ class RelativeHslTests(unittest.TestCase):
             "hsl(from red calc(h+10) s l)",
             "hsl(from red calc(1e400) s l)",
             "hsl(from red calc(h s l)",
-            "oklch(from red l c h)",
+            "color(from red srgb r g b)",
             "color(from red srgb r g b)",
             "light-dark(red, blue)",
             "color(--custom 1 0 0)",
