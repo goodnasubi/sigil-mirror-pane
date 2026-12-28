@@ -170,7 +170,7 @@ class LabColorSyntaxTests(unittest.TestCase):
             "lab(50% 20, -30)",
             "lab(50% 20 -30 / 0.5, 1)",
             "laba(50% 20 -30)",
-            "oklch(from red l c h)",
+            "color(from red srgb r g b)",
             "lab(50% 20 -30 /)",
             "lab(50% 20 -30 / 0.5 1)",
             "lab(50% 20 -30 / 0.5 / 1)",

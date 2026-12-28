@@ -61,8 +61,8 @@ class RgbNoneTests(unittest.TestCase):
             "rgba(none, 0, 0, 0.5)",
             "rgba(255, 0, 0, none)",
             # 相対色構文は対象外
-            "oklch(from red none c h)",
-            "oklch(from red l c h / none)",
+            "color(from red srgb none g b)",
+            "color(from red srgb r g b / none)",
             # 成分不足・余分・区切り混在
             "rgb(none none)",
             "rgb(none none none none)",

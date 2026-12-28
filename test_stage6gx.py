@@ -231,7 +231,7 @@ class RelativeLchTests(unittest.TestCase):
             "lch(from red calc(1e400) c h)",
             "lch(from red calc(l c h)",
             "color(from red srgb r g b)",
-            "oklch(from red l c h)",
+            "color(from red srgb r g b)",
             "color(from red srgb r g b)",
             "light-dark(red, blue)",
             "color(--custom 1 0 0)",

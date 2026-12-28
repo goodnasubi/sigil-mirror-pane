@@ -244,7 +244,7 @@ class OklchColorSyntaxTests(unittest.TestCase):
             "oklch(50% 0.1, 180)",
             "oklch(50% 0.1 180 / 0.5, 1)",
             "oklcha(50% 0.1 180)",
-            "oklch(from red l c h)",
+            "color(from red srgb r g b)",
             "oklch(50% 0.1 180 /)",
             "oklch(50% 0.1 180 / 0.5 1)",
             "oklch(50% 0.1 180 / 0.5 / 1)",

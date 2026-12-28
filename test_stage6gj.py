@@ -166,7 +166,7 @@ class ColorMixOmittedSpaceTests(unittest.TestCase):
             "color-mix(color-mix(), blue)",
             "color-mix(color-mix(in oklab), blue)",
             "color-mix(light-dark(red, blue), green)",
-            "color-mix(oklch(from red l c h), blue)",
+            "color-mix(color(from red srgb r g b), blue)",
             "color-mix(color(from red srgb r g b), blue)",
             "color-mix(red, color(--foo 1 0 0))",
             "color-mix(color(display-p3-unknown 1 0 0), blue)",

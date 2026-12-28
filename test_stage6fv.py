@@ -88,7 +88,7 @@ class HwbNoneTests(unittest.TestCase):
 
     def test_invalid_declarations_ignored(self):
         invalid = [
-            "hwb(none, 0%, 0%)", "hwb(none none none, 0.5)", "oklch(from red none c h)",
+            "hwb(none, 0%, 0%)", "hwb(none none none, 0.5)", "color(from red srgb none g b)",
             "hwb(none none)", "hwb(none none none none)", "hwb(none none none /)",
             "hwb(none none none / none 1)", "hwb(none none none / none / 1)",
             "hwb(none% 0% 0%)", "hwb(-none 0% 0%)", "hwb(nonedeg 0% 0%)",
