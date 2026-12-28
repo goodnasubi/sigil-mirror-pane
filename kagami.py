@@ -1410,52 +1410,11 @@ def css_color(value, current_color=None):
                 return None
             if head_tokens and head_tokens[0].lower() == "from":
                 return _parse_relative_oklch_css_color(value, sides, head_tokens, current_color=current_color)
-        if "," in body:
+        parsed = _parse_absolute_lch(sides, oklch=True)
+        if parsed is None:
             return None
-        if "/" in body:
-            sides = body.split("/")
-            if len(sides) != 2:
-                return None
-            oklch_tokens = sides[0].split()
-            alpha_tokens = sides[1].split()
-            if len(oklch_tokens) != 3 or len(alpha_tokens) != 1:
-                return None
-            alpha_token = alpha_tokens[0]
-        else:
-            oklch_tokens = body.split()
-            if len(oklch_tokens) != 3:
-                return None
-            alpha_token = None
-        # 段6fs: 直接描画では欠落成分を 0（色相は 0 度）として変換する。
-        oklch_tokens = ["0" if token.lower() == "none" else token for token in oklch_tokens]
-        if alpha_token is not None and alpha_token.lower() == "none":
-            alpha_token = "0"
-        l_match = RGB_COMPONENT.fullmatch(oklch_tokens[0])
-        c_match = RGB_COMPONENT.fullmatch(oklch_tokens[1])
-        if not l_match or not c_match:
-            return None
-        l_raw = float(l_match[1])
-        c_raw = float(c_match[1])
-        if not math.isfinite(l_raw) or not math.isfinite(c_raw):
-            return None
-        # 明度 L は 0〜1（100% = 1.0）で範囲外は切り詰める。彩度 C は数値そのまま、割合は 100% = 0.4。負値は 0 に切り詰め、上限は切り詰めない。
-        l_val = max(0.0, min(1.0, l_raw / 100.0 if l_match[2] else l_raw))
-        c_val = max(0.0, c_raw * 0.004 if c_match[2] else c_raw)
-        if not math.isfinite(c_val):
-            return None
-        hue = parse_hue_component(oklch_tokens[2])
-        if hue is None:
-            return None
-        alpha = 1.0
-        if alpha_token is not None:
-            a_match = RGB_COMPONENT.fullmatch(alpha_token)
-            if not a_match:
-                return None
-            a_raw = float(a_match[1])
-            if not math.isfinite(a_raw):
-                return None
-            a_val = a_raw / 100.0 if a_match[2] else a_raw
-            alpha = max(0.0, min(1.0, a_val))
+        # 直接描画では欠落成分を 0 として変換する。
+        l_val, c_val, hue, alpha = (0.0 if v is None else v for v in parsed)
         radians = math.radians(hue)
         r, g, b = oklab_to_rgb(l_val, c_val * math.cos(radians), c_val * math.sin(radians))
         hex_color = f"#{r:02x}{g:02x}{b:02x}"
@@ -1786,8 +1745,8 @@ def _parse_absolute_lab(sides, computed=False):
     return values[0], values[1], values[2], values[3] if len(values) == 4 else 1.0
 
 
-def _parse_absolute_lch(sides, computed=False):
-    # 段6hf: 絶対 lch() の4位置で calc() を受け付ける。
+def _parse_absolute_lch(sides, computed=False, *, oklch=False):
+    # 段6hf・6hh: 絶対 lch()・oklch() の4位置で calc() を受け付ける。
     # 戻り値は (明度, 彩度, 色相(度), アルファ) で、欠落成分は補間・相対色のために None のまま返す。
     if len(sides) > 2 or any("," in side for side in sides):
         return None
@@ -1823,16 +1782,16 @@ def _parse_absolute_lch(sides, computed=False):
                 return None
             value, percent = float(match[1]), match[2]
         if percent:
-            # L は 100% = 100、C は 100% = 150。
+            # 100% の L, C は LCH で 100, 150、OkLCh で 1, 0.4。
             if index == 1:
-                value *= 1.5
-            elif index == 3:
+                value *= 0.004 if oklch else 1.5
+            elif index == 3 or (oklch and index == 0):
                 value /= 100.0
         if not math.isfinite(value):
             return None
         # 内側の color-mix() の計算結果を読み直すときだけ L を保持する。
         if index == 0 and not computed:
-            value = max(0.0, min(100.0, value))
+            value = max(0.0, min(1.0 if oklch else 100.0, value))
         elif index == 1:
             value = max(0.0, value)
         elif is_hue:
@@ -3544,68 +3503,19 @@ def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False, current_
                 return None
             head_tokens = _split_top_level_ws(sides[0]) if len(sides) <= 2 else None
             if head_tokens and head_tokens[0].lower() == "from":
-                parsed_rel = _parse_relative_oklch(
+                parsed = _parse_relative_oklch(
                     sides, head_tokens, depth=depth + 1, current_color=current_color, used_current=used_current
                 )
-                if parsed_rel is None:
-                    return None
-                *components, alpha = parsed_rel
-                missing = [c is None for c in components]
-                all_missing = all(missing)
-                l_val, c_val, hue = (0.0 if c is None else c for c in components)
                 # 相対色の結果は計算値なので、L の指定値の切り詰めをしない。
                 computed = True
-            elif "," in body:
-                return None
             else:
-                if "/" in body:
-                    sides = body.split("/")
-                    if len(sides) != 2:
-                        return None
-                    oklch_tokens = sides[0].split()
-                    alpha_tokens = sides[1].split()
-                    if len(oklch_tokens) != 3 or len(alpha_tokens) != 1:
-                        return None
-                    alpha_token = alpha_tokens[0]
-                else:
-                    oklch_tokens = body.split()
-                    if len(oklch_tokens) != 3:
-                        return None
-                    alpha_token = None
-                missing = [t.lower() == "none" for t in oklch_tokens]
-                all_missing = all(missing)
-                alpha_missing = alpha_token is not None and alpha_token.lower() == "none"
-                oklch_tokens = ["0" if token.lower() == "none" else token for token in oklch_tokens]
-                if alpha_missing:
-                    alpha_token = "0"
-                l_match = RGB_COMPONENT.fullmatch(oklch_tokens[0])
-                c_match = RGB_COMPONENT.fullmatch(oklch_tokens[1])
-                if not l_match or not c_match:
-                    return None
-                l_raw = float(l_match[1])
-                c_raw = float(c_match[1])
-                if not math.isfinite(l_raw) or not math.isfinite(c_raw):
-                    return None
-                l_val = l_raw if computed else max(0.0, min(1.0, l_raw / 100.0 if l_match[2] else l_raw))
-                c_val = max(0.0, c_raw * 0.004 if c_match[2] else c_raw)
-                if not math.isfinite(c_val):
-                    return None
-                hue = parse_hue_component(oklch_tokens[2])
-                if hue is None:
-                    return None
-                alpha = 1.0
-                if alpha_token is not None:
-                    if alpha_missing:
-                        alpha = None
-                    else:
-                        a_match = RGB_COMPONENT.fullmatch(alpha_token)
-                        if not a_match:
-                            return None
-                        a_raw = float(a_match[1])
-                        if not math.isfinite(a_raw):
-                            return None
-                        a_val = a_raw / 100.0 if a_match[2] else a_raw
-                        alpha = max(0.0, min(1.0, a_val))
+                parsed = _parse_absolute_lch(sides, computed=computed, oklch=True)
+            if parsed is None:
+                return None
+            *components, alpha = parsed
+            missing = [c is None for c in components]
+            all_missing = all(missing)
+            l_val, c_val, hue = (0.0 if c is None else c for c in components)
             try:
                 if all_missing:
                     return None, None, None, alpha

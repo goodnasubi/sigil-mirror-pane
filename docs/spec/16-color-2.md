@@ -601,3 +601,12 @@
 - [CSS Values 4 §10.9](https://drafts.csswg.org/css-values-4/#calc-type-checking) の型検査に従い、角度・未知の単位は無効。数値と百分率の加減算、非有限値は既存の `calc()` 評価器の制限で無効。`oklaba()`、カンマ区切り、成分キーワードは無効。
 - `MAX_CALC_DEPTH = 8`・`MAX_CALC_TOKENS = 64`・`MAX_COLOR_MIX_DEPTH = 8` を維持。回帰試験は `test_stage6hg.py`（未対応代表例を差し替えた `test_stage6hc.py`・`test_stage6hd.py`・`test_stage6he.py`・`test_stage6hf.py` も更新）。
 - 未対応は `oklch()`・`color()` の絶対形の `calc()`、`light-dark()`、カスタム色空間、厳密なガマットマッピング、背景画像、複数の半透明祖先の厳密なグループ合成。
+
+## 段6hh　絶対 `oklch()` の明度・彩度・色相・アルファに `calc()` を追加
+
+- [CSS Color 4 §9.2](https://drafts.csswg.org/css-color-4/#specifying-oklab-oklch) に従い、空白区切りの3成分と任意の `/` 後のアルファに `calc()` を使える。例の `oklch(calc(100% / 2) calc(0.05 + 0.05) calc(90deg + 90deg) / calc(1 / 2))` は `oklch(.5 .1 180 / .5)` と同じ色になる。
+- 式の評価後、明度とアルファは数値または百分率（100% = 1）を 0〜1 に収める。彩度は数値または百分率（100% = 0.4）で、負値だけを 0 にする。この値を混合・相対色にも渡す。既に計算した混合結果の明度は再制限しない。
+- 色相は数値を度として扱い、角度と同様に [0, 360) に正規化する。各位置の `none` は直接描画では 0、補間では欠落として扱う。彩度が 0.000004 以下で効果のない色相も、明示された値は同じ OkLCh 空間で保持し、他空間への変換時には欠落とする。
+- [CSS Values 4 §10.9](https://drafts.csswg.org/css-values-4/#calc-type-checking) に沿って数値・百分率・角度の異なる型の加減算を拒否する。非有限値は既存評価器の制限で無効。`oklcha()`、カンマ区切り、相対色の成分キーワードも無効。
+- `MAX_CALC_DEPTH = 8`・`MAX_CALC_TOKENS = 64`・`MAX_COLOR_MIX_DEPTH = 8` を維持。回帰試験は `test_stage6hh.py`。
+- 未対応は `color()` の絶対形の `calc()`、`light-dark()`、カスタム色空間、厳密なガマットマッピング、背景画像、複数の半透明祖先の厳密なグループ合成。
