@@ -1585,9 +1585,20 @@ def css_color(value, current_color=None):
         hex_color = f"#{r:02x}{g:02x}{b:02x}"
         return hex_color if alpha == 1.0 else (hex_color, alpha)
     if lower.endswith(")") and lower.startswith("oklab("):
-        # 段6fe: oklab()。空白区切り（と / のアルファ）だけを受け付ける。カンマ区切り・相対色構文は無効。
+        # 段6fe: oklab()、段6gy: 相対色構文（from …）。空白区切り（と / のアルファ）だけを受け付ける。カンマ区切りは無効。
         body = value[value.index("(") + 1:-1].strip()
-        if not body or "," in body:
+        if not body:
+            return None
+        sides = _split_top_level_slash(body)
+        if sides is None:
+            return None
+        if len(sides) <= 2:
+            head_tokens = _split_top_level_ws(sides[0])
+            if head_tokens is None:
+                return None
+            if head_tokens and head_tokens[0].lower() == "from":
+                return _parse_relative_oklab_css_color(value, sides, head_tokens, current_color=current_color)
+        if "," in body:
             return None
         if "/" in body:
             sides = body.split("/")
@@ -2358,6 +2369,74 @@ def _parse_relative_lab_css_color(value, sides, head_tokens, current_color=None)
         0.0 if b_val is None else b_val,
         clamp_l=True,
     )
+    if not all(math.isfinite(c) for c in (r_f, g_f, b_f)):
+        return None
+    r, g, b = (_srgb_float_to_byte(c, snap=True) for c in (r_f, g_f, b_f))
+    a_out = 0.0 if alpha is None else alpha
+    hex_color = f"#{r:02x}{g:02x}{b:02x}"
+    return hex_color if a_out == 1.0 else (hex_color, a_out)
+
+
+def _parse_relative_oklab(sides, head_tokens, depth=1, current_color=None, used_current=None):
+    if depth > MAX_COLOR_MIX_DEPTH or len(head_tokens) != 5:
+        return None
+    alpha_token = None
+    if len(sides) == 2:
+        alpha_tokens = _split_top_level_ws(sides[1])
+        if alpha_tokens is None or len(alpha_tokens) != 1:
+            return None
+        alpha_token = alpha_tokens[0]
+    origin_used_current = [False]
+    origin = _parse_color_to_srgb(
+        head_tokens[1], target="oklab", depth=depth, current_color=current_color, used_current=origin_used_current
+    )
+    if origin is None:
+        return None
+    if origin_used_current[0] and used_current is not None:
+        used_current[0] = True
+    deferred = current_color is None and origin_used_current[0]
+    # _parse_color_to_srgb(..., target="oklab") の順は (L, a, b, alpha)。
+    orig_l, orig_a, orig_b, orig_alpha = origin
+    allowed = ("l", "a", "b", "alpha")
+    keywords = {"l": orig_l, "a": orig_a, "b": orig_b, "alpha": orig_alpha}
+    channels = []
+    # 百分率の 100% は L が 1.0、a・b が 0.4。
+    for token, max_value in zip(head_tokens[2:], (1.0, 0.4, 0.4)):
+        ok, val = _parse_relative_polar_channel(
+            token, keywords, allowed, is_hue=False, max_value=max_value, deferred=deferred
+        )
+        if not ok:
+            return None
+        channels.append(val)
+    if alpha_token is None:
+        alpha = orig_alpha
+    else:
+        ok_alpha, alpha_val = _parse_relative_polar_channel(
+            alpha_token, keywords, allowed, is_hue=False, max_value=1.0, deferred=deferred
+        )
+        if not ok_alpha:
+            return None
+        alpha = None if alpha_val is None else max(0.0, min(1.0, alpha_val))
+    return channels[0], channels[1], channels[2], alpha
+
+
+def _parse_relative_oklab_css_color(value, sides, head_tokens, current_color=None):
+    used_current = [False]
+    parsed = _parse_relative_oklab(sides, head_tokens, depth=1, current_color=current_color, used_current=used_current)
+    if parsed is None:
+        return None
+    if current_color is None and used_current[0]:
+        return CurrentColorMix(value)
+    l_val, a_val, b_val, alpha = parsed
+    try:
+        r_f, g_f, b_f = _oklab_to_srgb_float(
+            0.0 if l_val is None else l_val,
+            0.0 if a_val is None else a_val,
+            0.0 if b_val is None else b_val,
+            clamp_l=True,
+        )
+    except OverflowError:
+        return None
     if not all(math.isfinite(c) for c in (r_f, g_f, b_f)):
         return None
     r, g, b = (_srgb_float_to_byte(c, snap=True) for c in (r_f, g_f, b_f))
@@ -3332,83 +3411,105 @@ def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False, current_
 
         if lower.startswith("oklab("):
             body = value[value.index("(") + 1:-1].strip()
-            if not body or "," in body:
+            if not body:
                 return None
-            if "/" in body:
-                sides = body.split("/")
-                if len(sides) != 2:
-                    return None
-                oklab_tokens = sides[0].split()
-                alpha_tokens = sides[1].split()
-                if len(oklab_tokens) != 3 or len(alpha_tokens) != 1:
-                    return None
-                alpha_token = alpha_tokens[0]
-            else:
-                oklab_tokens = body.split()
-                if len(oklab_tokens) != 3:
-                    return None
-                alpha_token = None
-            missing = [t.lower() == "none" for t in oklab_tokens]
-            all_missing = all(missing)
-            alpha_missing = alpha_token is not None and alpha_token.lower() == "none"
-            oklab_tokens = ["0" if token.lower() == "none" else token for token in oklab_tokens]
-            if alpha_missing:
-                alpha_token = "0"
-            l_match = RGB_COMPONENT.fullmatch(oklab_tokens[0])
-            if not l_match:
+            sides = _split_top_level_slash(body)
+            if sides is None:
                 return None
-            l_raw = float(l_match[1])
-            if not math.isfinite(l_raw):
-                return None
-            l_val = l_raw if computed else max(0.0, min(1.0, l_raw / 100.0 if l_match[2] else l_raw))
-            ab_values = []
-            for token in oklab_tokens[1:]:
-                match = RGB_COMPONENT.fullmatch(token)
-                if not match:
-                    return None
-                raw = float(match[1])
-                if not math.isfinite(raw):
-                    return None
-                ab_val = raw * 0.004 if match[2] else raw
-                if not math.isfinite(ab_val):
-                    return None
-                ab_values.append(ab_val)
-            alpha = 1.0
-            if alpha_token is not None:
-                if alpha_missing:
-                    alpha = None
-                else:
-                    a_match = RGB_COMPONENT.fullmatch(alpha_token)
-                    if not a_match:
-                        return None
-                    a_raw = float(a_match[1])
-                    if not math.isfinite(a_raw):
-                        return None
-                    a_val = a_raw / 100.0 if a_match[2] else a_raw
-                    alpha = max(0.0, min(1.0, a_val))
-            if all_missing:
-                return None, None, None, alpha
-            if target in _RGB_LIKE_TARGETS or target == "hwb":
-                return (*_xyz65_to_mix_space(_oklab_to_xyz65(l_val, *ab_values, clamp_l=not computed), target), alpha)
-            if target in ("lch", "hsl"):
-                light, chroma, hue = _xyz65_to_mix_space(_oklab_to_xyz65(l_val, *ab_values, clamp_l=not computed), target)
-                if missing[1] and missing[2]:
-                    return None if missing[0] else light, None, None, alpha
-                return None if missing[0] else light, chroma, hue, alpha
-            if target == "oklch":
-                okl, okc, okh = _oklab_to_oklch(l_val, ab_values[0], ab_values[1])
-                return None if missing[0] else okl, okc, okh, alpha
-            if target != "srgb":
-                if target == "lab":
-                    l_val, *ab_values = _xyz65_to_lab(*_oklab_to_xyz65(l_val, ab_values[0], ab_values[1], clamp_l=not computed))
-                return (
-                    None if missing[0] else l_val,
-                    None if missing[1] else ab_values[0],
-                    None if missing[2] else ab_values[1],
-                    alpha,
+            head_tokens = _split_top_level_ws(sides[0]) if len(sides) <= 2 else None
+            if head_tokens and head_tokens[0].lower() == "from":
+                parsed_rel = _parse_relative_oklab(
+                    sides, head_tokens, depth=depth + 1, current_color=current_color, used_current=used_current
                 )
-            r, g, b = _oklab_to_srgb_float(l_val, ab_values[0], ab_values[1], clamp_l=not computed)
-            return r, g, b, alpha
+                if parsed_rel is None:
+                    return None
+                *components, alpha = parsed_rel
+                missing = [c is None for c in components]
+                all_missing = all(missing)
+                l_val, *ab_values = (0.0 if c is None else c for c in components)
+                # 相対色の結果は計算値なので、L の指定値の切り詰めをしない。
+                computed = True
+            else:
+                if not body or "," in body:
+                    return None
+                if "/" in body:
+                    sides = body.split("/")
+                    if len(sides) != 2:
+                        return None
+                    oklab_tokens = sides[0].split()
+                    alpha_tokens = sides[1].split()
+                    if len(oklab_tokens) != 3 or len(alpha_tokens) != 1:
+                        return None
+                    alpha_token = alpha_tokens[0]
+                else:
+                    oklab_tokens = body.split()
+                    if len(oklab_tokens) != 3:
+                        return None
+                    alpha_token = None
+                missing = [t.lower() == "none" for t in oklab_tokens]
+                all_missing = all(missing)
+                alpha_missing = alpha_token is not None and alpha_token.lower() == "none"
+                oklab_tokens = ["0" if token.lower() == "none" else token for token in oklab_tokens]
+                if alpha_missing:
+                    alpha_token = "0"
+                l_match = RGB_COMPONENT.fullmatch(oklab_tokens[0])
+                if not l_match:
+                    return None
+                l_raw = float(l_match[1])
+                if not math.isfinite(l_raw):
+                    return None
+                l_val = l_raw if computed else max(0.0, min(1.0, l_raw / 100.0 if l_match[2] else l_raw))
+                ab_values = []
+                for token in oklab_tokens[1:]:
+                    match = RGB_COMPONENT.fullmatch(token)
+                    if not match:
+                        return None
+                    raw = float(match[1])
+                    if not math.isfinite(raw):
+                        return None
+                    ab_val = raw * 0.004 if match[2] else raw
+                    if not math.isfinite(ab_val):
+                        return None
+                    ab_values.append(ab_val)
+                alpha = 1.0
+                if alpha_token is not None:
+                    if alpha_missing:
+                        alpha = None
+                    else:
+                        a_match = RGB_COMPONENT.fullmatch(alpha_token)
+                        if not a_match:
+                            return None
+                        a_raw = float(a_match[1])
+                        if not math.isfinite(a_raw):
+                            return None
+                        a_val = a_raw / 100.0 if a_match[2] else a_raw
+                        alpha = max(0.0, min(1.0, a_val))
+            try:
+                if all_missing:
+                    return None, None, None, alpha
+                if target in _RGB_LIKE_TARGETS or target == "hwb":
+                    return (*_xyz65_to_mix_space(_oklab_to_xyz65(l_val, *ab_values, clamp_l=not computed), target), alpha)
+                if target in ("lch", "hsl"):
+                    light, chroma, hue = _xyz65_to_mix_space(_oklab_to_xyz65(l_val, *ab_values, clamp_l=not computed), target)
+                    if missing[1] and missing[2]:
+                        return None if missing[0] else light, None, None, alpha
+                    return None if missing[0] else light, chroma, hue, alpha
+                if target == "oklch":
+                    okl, okc, okh = _oklab_to_oklch(l_val, ab_values[0], ab_values[1])
+                    return None if missing[0] else okl, okc, okh, alpha
+                if target != "srgb":
+                    if target == "lab":
+                        l_val, *ab_values = _xyz65_to_lab(*_oklab_to_xyz65(l_val, ab_values[0], ab_values[1], clamp_l=not computed))
+                    return (
+                        None if missing[0] else l_val,
+                        None if missing[1] else ab_values[0],
+                        None if missing[2] else ab_values[1],
+                        alpha,
+                    )
+                r, g, b = _oklab_to_srgb_float(l_val, ab_values[0], ab_values[1], clamp_l=not computed)
+                return r, g, b, alpha
+            except OverflowError:
+                return None
 
         if lower.startswith("oklch("):
             body = value[value.index("(") + 1:-1].strip()

@@ -506,3 +506,16 @@
   - 入れ子深さ上限は既存の `MAX_COLOR_MIX_DEPTH = 8`、`calc()` は `MAX_CALC_DEPTH = 8`・`MAX_CALC_TOKENS = 64` を共有する。
 - 現行維持: 既存の色構文（色名・16進・`rgb()`〜`oklch()`・`hwb()`・`color()` 各定義済み空間・各色関数の `none`・段6fx〜6gsの `color-mix()`・段6gt〜6gwの相対色 `rgb()` / `hsl()` / `hwb()` / `lab()`・`transparent`・`currentcolor`）。不正な宣言（起源色の不足、相対色でない `lch(l c h)` の成分キーワード、未知の成分キーワード、`lcha()`、成分の不足・過剰、カンマ区切り、他色関数の相対色構文、`light-dark()`、カスタム色空間 `color(--* …)`、未知の単位、非有限値、括弧不整合、深さ上限超過）はその宣言だけを無視する。既存試験（`test_stage6fc.py`・`test_stage6fd.py`・`test_stage6fp.py`・`test_stage6fq.py`・`test_stage6gl.py`・`test_stage6gn.py`・`test_stage6gp.py`・`test_stage6gv.py`・`test_stage6gw.py`）で未対応代表例だった `lch(from …)` は、引き続き未対応の `oklab(from …)`・`oklch(from …)` へ差し替えまたは除外した。`MAX_*`・信頼境界は変更せず、画像・動画・サブリソース取得はしない。回帰試験は `test_stage6gx.py`。
 - 未対応: 他色関数（`oklab()`・`oklch()`・`color()`）の相対色構文、`light-dark()`、カスタム色空間、厳密なガマットマッピング、絶対 `rgb()` の `calc()` 対応、背景画像、複数の半透明祖先の厳密なグループ合成。
+
+## 段6gy　`oklab()` に相対色構文（`from …`）を追加
+
+- 対応範囲: 色パーサを通る全箇所で、`oklab(from <origin> l a b [ / alpha ])` を受け付ける（単独の色・`color-mix()` の入力色（入れ子・多色混合を含む）・相対色 `rgb()` / `hsl()` / `hwb()` / `lab()` / `lch()` / `oklab()` の起源色）。起源色は既存の対応済み色構文を指定できる。関数名・`from`・成分キーワードの大文字小文字は区別しない。
+- 仕様根拠（CSS Color 5 の Relative Color Syntax・Relative Oklab Colors、CSS Color 4 の Oklab と欠落成分、CSS Values 4 §10.2）:
+  - 起源色を Oklab へ変換し、`l`（`1.0 = 100%`）・`a`・`b`（`0.4 = 100%`）・`alpha`（`0〜1`）を数値として解決する。対応しない位置や `calc()` 内でも使える。
+  - 出力は成分キーワード・`calc()`・数値・百分率（`l` は `100% = 1`、`a` / `b` は `100% = 0.4`）・`none`。`calc()` 内で数値と百分率の加減算（`calc(l + 10%)` など）は無効。
+  - アルファ省略時は起源色のアルファ（欠落を含む）を引き継ぐ。指定値は `[0, 1]` に切り詰める。
+  - 欠落成分は単独参照では欠落のまま、`calc()` 内と直接描画では `0` とする。
+  - 出力の `l` の範囲外は、`color-mix()` や入れ子の相対色へ渡す計算値では保持し、直接描画時だけ `[0, 1]` に切り詰める。`a` / `b` は切り詰めず、直接描画時は最終 sRGB 成分を `[0, 1]` に切り詰めて8ビットに丸める。
+  - 深さの上限は既存の `MAX_COLOR_MIX_DEPTH = 8`・`MAX_CALC_DEPTH = 8`・`MAX_CALC_TOKENS = 64` を使う。
+- 現行維持: 既存の色構文と絶対 `oklab()`。不正な宣言はその宣言だけを無視する。それまで未対応の代表例だった `oklab(from …)` は、`color(from …)` などの別の不正形へ差し替えた。画像・動画・サブリソース取得はしない。回帰試験は `test_stage6gy.py`。
+- 未対応: 他色関数（`oklch()`・`color()`）の相対色構文、`light-dark()`、カスタム色空間、厳密なガマットマッピング、絶対 `rgb()` の `calc()` 対応、背景画像、複数の半透明祖先の厳密なグループ合成。

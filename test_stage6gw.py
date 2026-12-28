@@ -197,7 +197,7 @@ class RelativeLabTests(unittest.TestCase):
             "lab(from red calc(l+10) a b)",
             "lab(from red calc(1e400) a b)",
             "lab(from red calc(l a b)",
-            "oklab(from red l a b)",
+            "color(from red srgb r g b)",
             "oklch(from red l c h)",
             "color(from red srgb r g b)",
             "light-dark(red, blue)",

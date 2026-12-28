@@ -189,7 +189,7 @@ class OklabColorSyntaxTests(unittest.TestCase):
             "oklab(50% 0.1, -0.05)",
             "oklab(50% 0.1 -0.05 / 0.5, 1)",
             "oklaba(50% 0.1 -0.05)",
-            "oklab(from red l a b)",
+            "color(from red srgb r g b)",
             "oklab(50% 0.1 -0.05 /)",
             "oklab(50% 0.1 -0.05 / 0.5 1)",
             "oklab(50% 0.1 -0.05 / 0.5 / 1)",
