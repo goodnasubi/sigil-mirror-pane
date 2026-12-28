@@ -127,7 +127,7 @@ class ColorMixCalcPercentTests(unittest.TestCase):
     def test_invalid_declarations_ignored(self):
         for expr in (
             "calc(50)", "calc(0)", "calc(infinity)", "calc(50% + 10)", "calc(10 - 5%)", "calc(1deg)", "calc(1px)",
-            "calc(50% * 1%)", "calc(1 / 1%)", "calc(r)", "calc()", "calc(50%", "calc(50%+1%)", "min(50%, 1%)",
+            "calc(50% * 1%)", "calc(1 / 1%)", "calc(r)", "calc()", "calc(50%", "calc(50%+1%)", "sin(50%)",
             "calc(50%) 10%", "-10%", "150%",
         ):
             with self.subTest(expr=expr):

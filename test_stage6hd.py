@@ -166,7 +166,7 @@ class AbsoluteHwbCalcTests(unittest.TestCase):
             "hwb(calc(1px) 0% 0%)",
             "hwb(calc(1 0% 0%)", "hwb(calc(1)) 0% 0%)", "hwb(calc() 0% 0%)",
             "hwb(calc(1) 0%)", "hwb(calc(1) 0% 0% 1)", "hwb(calc(1) 0% 0% / )",
-            "hwb(calc(1) 0% 0% / calc(1) calc(1))", "hwb(min(1, 2) 0% 0%)",
+            "hwb(calc(1) 0% 0% / calc(1) calc(1))", "hwb(sin(1) 0% 0%)",
             # 未対応の他色関数の絶対形 calc()・light-dark()・カスタム色空間
             "lab(calc(50deg) 0 0)", "lch(calc(l) 0 0)", "oklab(calc(l) 0 0)",
             "oklch(calc(l) 0 0)", "color(srgb calc(r) 0 0)",

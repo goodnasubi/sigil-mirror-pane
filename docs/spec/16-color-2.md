@@ -661,4 +661,16 @@
 - `calc()` の結果が範囲外なら無効にせず [0, 100] に収める（[CSS Values 4 §10.12](https://drafts.csswg.org/css-values-4/#calc-range)）。±∞ は範囲の端、NaN は 0（[§10.9.2](https://drafts.csswg.org/css-values-4/#calc-ieee)）。直値の範囲外は従来どおり無効。
 - 型が百分率にならない式（数値のみ、角度・長さ、百分率どうしの積）と、数値と百分率の加減算は無効。段6hk の換算は成分の基準がある位置だけの拡張で、割合には適用しない。
 - `MAX_COLOR_MIX_DEPTH = 8`・`MAX_CALC_DEPTH = 8`・`MAX_CALC_TOKENS = 64` は変えない。回帰試験は `test_stage6hl.py`。
-- 未対応は `min()`・`max()`・`clamp()`（色の関数内）、百分率どうしの除算で数値を作る式、`light-dark()`、カスタム色空間、厳密なガマットマッピング、背景画像、複数の半透明祖先の厳密なグループ合成。
+- 未対応は `light-dark()`、カスタム色空間、厳密なガマットマッピング、背景画像、複数の半透明祖先の厳密なグループ合成。
+
+## 段6hm　色成分・アルファ・`color-mix()` 割合への `min()`・`max()`・`clamp()` の追加
+
+- [CSS Values 4 §10.2](https://drafts.csswg.org/css-values-4/#calc-func-min-max)・[§10.3](https://drafts.csswg.org/css-values-4/#calc-func-clamp) に従い、絶対色・相対色の成分とアルファ、および [CSS Color 5 §3](https://drafts.csswg.org/css-color-5/#color-mix) の `color-mix()` 割合の位置で `min()`・`max()`・`clamp()` を受け付ける（大文字小文字を区別しない）。`calc()` 内と数学関数内の入れ子も同じ評価器で処理する。
+- 型規則（[CSS Values 4 §10.9](https://drafts.csswg.org/css-values-4/#calc-type-checking)）:
+  - 同型（数値どうし・百分率どうし・角度どうし）を比較・選択する。角度と数値・百分率の混在は無効。
+  - 数値と百分率の混在は、色成分・アルファ位置では段6hk の Kagami 拡張（出力成分の基準による換算、結果は数値型）に揃え、`color-mix()` 割合位置では無効とする。旧カンマ構文 `rgb()` では評価後の型が一致する場合のみ有効。
+- 引数・非有限値・境界（[§10.3](https://drafts.csswg.org/css-values-4/#calc-func-clamp)・[§10.9.2](https://drafts.csswg.org/css-values-4/#calc-ieee)・[§10.12](https://drafts.csswg.org/css-values-4/#calc-range)）:
+  - `min()` / `max()` は 1 個以上、`clamp()` はちょうど 3 個の引数を取る。`clamp()` の第1・第3引数では `none`（片側上限・下限の省略）を許容し、下限 > 上限のときは `max(MIN, min(VAL, MAX))` により下限が優先される。
+  - 引数のいずれかが `NaN` なら結果は `NaN` になり、最外層で 0 に解決される。±∞ は比較で解消されるか、最外層で範囲端点・単精度最大値（無界軸）・0度（色相）に解決される。負のゼロも比較で保持し、最外層で +0 にする。
+- `MAX_CALC_DEPTH = 8`・`MAX_CALC_TOKENS = 64`・`MAX_COLOR_MIX_DEPTH = 8` は変更しない。回帰試験は `test_stage6hm.py` と段6hc・6hd・6hf〜6hi・6hl の未対応代表例の差し替え。
+- 未対応は三角関数等のその他 CSS 数学関数、百分率どうしの除算で数値を作る式、`light-dark()`、カスタム色空間（`--*`／`@color-profile`）、厳密なガマットマッピング、8ビット直列化の丸め是正、背景画像、複数の半透明祖先の厳密なグループ合成。

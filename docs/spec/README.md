@@ -260,3 +260,4 @@
 | 段6hj　`rec2020` の伝達関数をガンマ 2.4（BT.1886）へ是正 | [16-color-2.md](16-color-2.md) |
 | 段6hk　色成分の `calc()` での数値と百分率の加減算・非有限値 | [16-color-2.md](16-color-2.md) |
 | 段6hl　`color-mix()` の割合に `calc()` を追加 | [16-color-2.md](16-color-2.md) |
+| 段6hm　色成分・アルファ・`color-mix()` 割合に `min()`・`max()`・`clamp()` を追加 | [16-color-2.md](16-color-2.md) |
