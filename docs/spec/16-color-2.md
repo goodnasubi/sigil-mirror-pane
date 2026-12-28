@@ -674,3 +674,10 @@
   - 引数のいずれかが `NaN` なら結果は `NaN` になり、最外層で 0 に解決される。±∞ は比較で解消されるか、最外層で範囲端点・単精度最大値（無界軸）・0度（色相）に解決される。負のゼロも比較で保持し、最外層で +0 にする。
 - `MAX_CALC_DEPTH = 8`・`MAX_CALC_TOKENS = 64`・`MAX_COLOR_MIX_DEPTH = 8` は変更しない。回帰試験は `test_stage6hm.py` と段6hc・6hd・6hf〜6hi・6hl の未対応代表例の差し替え。
 - 未対応は三角関数等のその他 CSS 数学関数、百分率どうしの除算で数値を作る式、`light-dark()`、カスタム色空間（`--*`／`@color-profile`）、厳密なガマットマッピング、8ビット直列化の丸め是正、背景画像、複数の半透明祖先の厳密なグループ合成。
+
+## 段6hn　`light-dark()` と `color-scheme`
+
+- [CSS Color 5 §7](https://drafts.csswg.org/css-color-5/#light-dark) の色形式は、両引数が対応する `<color>` のときだけ有効。light は第1色、dark は第2色を選ぶ。非選択側の不正も宣言全体を無効にする。入れ子・相対色の起点・`color-mix()` の入力でも同じ文脈を渡し、深さはこれらを通算して `MAX_COLOR_MIX_DEPTH = 8` のまま。
+- [CSS Color Adjust 1 §2.2](https://drafts.csswg.org/css-color-adjust-1/#color-scheme-prop)・[§2.3](https://drafts.csswg.org/css-color-adjust-1/#color-scheme-resolution) に従い、初期値は `normal`、ページ既定は light。未指定・`inherit`・`unset` は親の値を継承し、自身の `normal`・`initial` はページ既定に戻す。利用者の選好なしとして、light / dark のリストの先頭を使う。`light dark` は light、`dark light` は dark。先頭または末尾の `only` は UA による上書きを禁じる指定で、選択順は変えない。
+- 宣言順に依存せず、文字色では親の文字色、背景・枠では自身の文字色を `currentcolor` とする。`<col>` の描画や `style()` の照合も対象要素の配色を使う。独立検算と描画の回帰は `test_stage6hn.py`。旧試験の未対応例は未知の関数 `unsupported-color()` に変更した。
+- 未対応は任意の配色識別子、OS 設定・`prefers-color-scheme`・強制上書き、画像形式と背景画像、カスタム色空間（`--*`／`@color-profile`）、厳密なガマットマッピング、8ビット直列化の丸め是正、複数の半透明祖先を含む厳密なグループ合成。

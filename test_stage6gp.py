@@ -126,11 +126,11 @@ class NestedColorMixTests(unittest.TestCase):
             "color-mix(in unknown, red, blue)", "color-mix(in srgb longer hue, red, blue)",
             "color-mix(in hsl sideways hue, red, blue)", "color-mix(in srgb, red 10% 20%, blue)",
             "color-mix(in srgb, red 101%, blue)", "color-mix(in srgb, red 1px, blue)",
-            "color-mix(in srgb, color(from red --custom r g b), blue)", "color-mix(in srgb, light-dark(red, blue), blue)",
+            "color-mix(in srgb, color(from red --custom r g b), blue)", "color-mix(in srgb, unsupported-color(red, blue), blue)",
             "color-mix(in srgb, color(from red --custom r g b), blue)",
             "color-mix(in srgb, color(display-p3-unknown 1 0 0), blue)",
             "color-mix(in srgb, color(srgb 1e999 0 0), blue)", "color-mix(in srgb, red, blue",
-            "color-mix(in srgb, red, blue))", "light-dark(red, blue)", "color(from red --custom r g b)",
+            "color-mix(in srgb, red, blue))", "unsupported-color(red, blue)", "color(from red --custom r g b)",
         ):
             value = mix("srgb", "red", inner)
             with self.subTest(value=value):

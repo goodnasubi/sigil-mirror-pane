@@ -90,7 +90,7 @@ class LinearP3InputTests(unittest.TestCase):
                    ("1 0", "1 0 0 0", "1px 0 0", "1e999 0 0", "1 0 0 / 1e999", "1 0 0 /")]
         invalid += [RED[:-1], RED + ")", "color(unknown 1 0 0)", "color(--p3 1 0 0)",
                     "color(from red --custom r g b)", "color(from red --custom r g b)",
-                    f"light-dark({RED}, blue)", f"color-mix({RED}, )", f"color-mix({RED}, color(--p3 1 0 0))"]
+                    f"unsupported-color({RED}, blue)", f"color-mix({RED}, )", f"color-mix({RED}, color(--p3 1 0 0))"]
         for value in invalid:
             with self.subTest(value=value):
                 self.assertIsNone(css_color(value))

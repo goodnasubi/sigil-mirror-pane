@@ -111,7 +111,7 @@ class ColorMixLchTests(unittest.TestCase):
             "color-mix(in lch, red inf%, blue)",
             "color-mix(in lch, color-mix(in lch), blue)",
             "color-mix(in lch, color-mix(), blue)",
-            "color-mix(in lch, light-dark(red, blue), green)",
+            "color-mix(in lch, unsupported-color(red, blue), green)",
             "color-mix(in lch, color(from red --custom r g b), blue)",
             "color-mix(in lch, color(from red --custom r g b), blue)",
             "color-mix(in lch, color(display-p3-unknown 1 0 0), blue)",

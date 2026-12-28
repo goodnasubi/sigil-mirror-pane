@@ -118,7 +118,7 @@ class AbsoluteOklchCalcTests(unittest.TestCase):
             "oklch(50 0 calc(50%))", "oklch(50 0 calc(90 + 90deg))", "oklch(50 0 50%)", "oklch(calc(1px) 0 0)",
             "oklch(calc(1 0 0)", "oklch(calc(1)) 0 0)", "oklch(calc() 0 0)", "oklch(sin(1) 0 0)",
             "color(display-p3 calc(r) 0 0)", "color(srgb calc(r) 0 0)",
-            "light-dark(oklch(calc(50) 0 0), red)", "color(--custom calc(1) 0 0)",
+            "unsupported-color(oklch(calc(50) 0 0), red)", "color(--custom calc(1) 0 0)",
         ):
             with self.subTest(bad=bad):
                 self.assertIsNone(css_color(bad))

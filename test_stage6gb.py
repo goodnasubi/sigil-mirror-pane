@@ -97,14 +97,14 @@ class ColorMixXYZTests(unittest.TestCase):
             "color-mix(in foo, red, blue)", "color-mix(in lch longer, red, blue)", "color-mix(in xyz longer hue, red, blue)",
             "color-mix(in xyz, )", "color-mix(in xyz, color(--foo 1 0 0), blue)", "color-mix(in xyz, red 10% 20%, blue)",
             "color-mix(in xyz, red -1%, blue)", "color-mix(in xyz, red 101%, blue)", "color-mix(in xyz, red 1px, blue)",
-            "color-mix(in xyz, color-mix(in xyz), blue)", "color-mix(in xyz, light-dark(red, blue), blue)",
+            "color-mix(in xyz, color-mix(in xyz), blue)", "color-mix(in xyz, unsupported-color(red, blue), blue)",
             "color-mix(in xyz, color(from red --custom r g b), blue)", "color-mix(in xyz, color(display-p3-unknown 1 0 0), blue)",
             "color-mix(in xyz, lab(1e999 0 0), blue)", "color-mix(in xyz, red, blue",
         ]
         for bad in invalid:
             with self.subTest(bad=bad):
                 self.assertIsNone(css_color(bad))
-        html = '<p style="color:#112233;color:color-mix(in xyz, red, light-dark(red, blue));background-color:red">A</p>'
+        html = '<p style="color:#112233;color:color-mix(in xyz, red, unsupported-color(red, blue));background-color:red">A</p>'
         self.assertEqual(layout(html.encode(), 320, 100),
                          layout(b'<p style="color:#112233;background-color:red">A</p>', 320, 100))
 

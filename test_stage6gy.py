@@ -188,9 +188,9 @@ class RelativeOklabTests(unittest.TestCase):
             "oklab(from red l a b / 1 / 1)",
             "oklab(from red 1e999 a b)", "oklab(from red NaN a b)",
             "oklab(from red l 1px b)", "oklab(from red l a 10deg)", "oklab(from red calc(l a b)",
-            "oklab(from notacolor l a b)", "oklab(from light-dark(red, blue) l a b)",
+            "oklab(from notacolor l a b)", "oklab(from unsupported-color(red, blue) l a b)",
             "oklab(from color(--custom 1 0 0) l a b)", "oklab(from color(srgb 1e200 0 0) l a b)",
-            "color(from red --custom r g b)", "color(from red --custom r g b)", "light-dark(red, blue)",
+            "color(from red --custom r g b)", "color(from red --custom r g b)", "unsupported-color(red, blue)",
         ):
             with self.subTest(bad=bad):
                 self.assertIsNone(css_color(bad))

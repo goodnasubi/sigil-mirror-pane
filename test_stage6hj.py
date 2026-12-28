@@ -256,7 +256,7 @@ class Rec2020Gamma24Tests(unittest.TestCase):
             "color(rec2020 0.5 0)",
             "color(rec2020 0.5 0 0 0)",
             "color(rec2020 calc(10deg) 0 0)",
-            "light-dark(color(rec2020 0.5 0 0), white)",
+            "unsupported-color(color(rec2020 0.5 0 0), white)",
             "color-mix(in rec2020, color(--custom 1 0 0), blue)",
             "color(from red --custom r g b)",
         ]
@@ -265,7 +265,7 @@ class Rec2020Gamma24Tests(unittest.TestCase):
                 self.assertIsNone(css_color(bad))
         html = (
             '<p style="color:#112233;color:color(rec2020, 0.5, 0, 0);'
-            'color:light-dark(red, blue);background-color:color(rec2020 0.5 0 0)">A</p>'
+            'color:unsupported-color(red, blue);background-color:color(rec2020 0.5 0 0)">A</p>'
         )
         runs = layout(html.encode(), 320, 100)
         run = text_run(runs, "A")

@@ -209,7 +209,7 @@ class RelativeLabTests(unittest.TestCase):
             "color(from red --custom r g b)",
             "color(from red --custom r g b)",
             "color(from red --custom r g b)",
-            "light-dark(red, blue)",
+            "unsupported-color(red, blue)",
             "color(--custom 1 0 0)",
         ]
         for expr in invalid_cases:

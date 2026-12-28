@@ -161,9 +161,9 @@ class AbsoluteOklabCalcTests(unittest.TestCase):
             "oklab(0.5 0 0 / calc(1rad))", "oklab(calc(1px) 0 0)", "oklab(0.5 calc(1em) 0)",
             # 括弧不整合・空・未対応関数。
             "oklab(calc(0.5 0 0)", "oklab(calc(0.5)) 0 0)", "oklab(calc() 0 0)", "oklab(sin(0.5) 0 0)",
-            # 他色関数の未対応絶対形 calc()・light-dark()・カスタム色空間。
+            # 他色関数の未対応絶対形 calc()・unsupported-color()・カスタム色空間。
             "oklch(calc(l) 0 0)", "color(srgb calc(r) 0 0)",
-            "light-dark(oklab(calc(0.5) 0 0), red)", "color(--custom calc(1) 0 0)",
+            "unsupported-color(oklab(calc(0.5) 0 0), red)", "color(--custom calc(1) 0 0)",
         ):
             with self.subTest(bad=bad):
                 self.assertIsNone(css_color(bad))
