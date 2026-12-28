@@ -181,7 +181,7 @@ class AbsoluteColorCalcTests(unittest.TestCase):
             "color(srgb calc(1deg) 0 0)", "color(srgb 0 0 0 / calc(1deg))",
             "color(srgb calc(1px) 0 0)",
             "color(srgb calc(1 0 0)",
-            "color(srgb calc(1)) 0 0)", "color(srgb calc() 0 0)", "color(srgb min(1, 2) 0 0)",
+            "color(srgb calc(1)) 0 0)", "color(srgb calc() 0 0)", "color(srgb sin(1) 0 0)",
             "light-dark(color(srgb calc(1) 0 0), red)",
         ):
             with self.subTest(bad=bad):

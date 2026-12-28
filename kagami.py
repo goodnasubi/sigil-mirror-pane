@@ -1492,6 +1492,20 @@ def _split_top_level_comma(text):
     return parts
 
 
+def _has_top_level_comma(text):
+    depth = 0
+    for ch in text:
+        if ch == "(":
+            depth += 1
+        elif ch == ")":
+            depth -= 1
+            if depth < 0:
+                return False
+        elif not depth and ch == ",":
+            return True
+    return False
+
+
 def _split_top_level_ws(text):
     tokens = []
     start = depth = 0
@@ -1544,10 +1558,24 @@ _ABSOLUTE_COLOR_SPACES = (
 )
 
 
+_COLOR_MATH_FUNCTIONS = ("calc", "min", "max", "clamp")
+
+
+def _split_color_math_token(token):
+    if not token.endswith(")"):
+        return None
+    lower = token.lower()
+    for name in _COLOR_MATH_FUNCTIONS:
+        prefix = name + "("
+        if lower.startswith(prefix):
+            return name, token[len(prefix):-1]
+    return None
+
+
 def _parse_absolute_color(sides):
-    # 段6hi: 絶対 color() の3成分とアルファで calc() を受け付ける。
+    # 段6hi・6hm: 絶対 color() の3成分とアルファで calc()・min()・max()・clamp() を受け付ける。
     # 戻り値は (色空間, [c0, c1, c2], アルファ) で、None は欠落。xyz-d65 は xyz にそろえる。
-    if len(sides) > 2 or any("," in side for side in sides):
+    if len(sides) > 2 or any(_has_top_level_comma(side) for side in sides):
         return None
     tokens = _split_top_level_ws(sides[0])
     if not tokens or len(tokens) != 4:
@@ -1568,9 +1596,10 @@ def _parse_absolute_color(sides):
         if token.lower() == "none":
             values.append(None)
             continue
-        if token.lower().startswith("calc(") and token.endswith(")"):
+        math_fn = _split_color_math_token(token)
+        if math_fn is not None:
             result = _eval_color_calc(
-                token[5:-1], {}, (), basis=1.0, unbounded=index < 3, strict_tokens=True
+                math_fn[1], {}, (), basis=1.0, unbounded=index < 3, strict_tokens=True, fn=math_fn[0]
             )
             if result is None:
                 return None
@@ -1595,7 +1624,7 @@ def _parse_absolute_rgb(sides):
     # 段6hb: calc 内の除算・空白は区切りにせず、旧文法では評価後の型を比較する。
     if len(sides) > 2:
         return None
-    legacy = "," in sides[0]
+    legacy = _has_top_level_comma(sides[0])
     if legacy:
         if len(sides) != 1:
             return None
@@ -1616,9 +1645,10 @@ def _parse_absolute_rgb(sides):
         if not legacy and token.lower() == "none":
             values.append(None)
             continue
-        if token.lower().startswith("calc(") and token.endswith(")"):
+        math_fn = _split_color_math_token(token)
+        if math_fn is not None:
             result = _eval_color_calc(
-                token[5:-1], {}, (), basis=limit, strict_tokens=True
+                math_fn[1], {}, (), basis=limit, strict_tokens=True, fn=math_fn[0]
             )
             if result is None:
                 return None
@@ -1647,7 +1677,7 @@ def _parse_absolute_hsl(sides, computed=False):
     # 戻り値は (色相, 彩度, 明度, アルファ) で、None は欠落。computed=True は混合結果の読み直し。
     if len(sides) > 2:
         return None
-    legacy = "," in sides[0]
+    legacy = _has_top_level_comma(sides[0])
     if legacy:
         if len(sides) != 1:
             return None
@@ -1668,10 +1698,11 @@ def _parse_absolute_hsl(sides, computed=False):
         if not legacy and token.lower() == "none":
             values.append(None)
             continue
-        if token.lower().startswith("calc(") and token.endswith(")"):
+        math_fn = _split_color_math_token(token)
+        if math_fn is not None:
             result = _eval_color_calc(
-                token[5:-1], {}, (), allow_pct=not is_hue, allow_angle=is_hue,
-                basis=limit, strict_tokens=True
+                math_fn[1], {}, (), allow_pct=not is_hue, allow_angle=is_hue,
+                basis=limit, strict_tokens=True, fn=math_fn[0]
             )
             if result is None:
                 return None
@@ -1707,7 +1738,7 @@ def _parse_absolute_hsl(sides, computed=False):
 
 def _parse_absolute_lab(sides, computed=False):
     # 段6he: 欠落成分は補間・相対色のために None のまま返す。
-    if len(sides) > 2 or any("," in side for side in sides):
+    if len(sides) > 2 or any(_has_top_level_comma(side) for side in sides):
         return None
     tokens = _split_top_level_ws(sides[0])
     if not tokens or len(tokens) != 3:
@@ -1723,9 +1754,11 @@ def _parse_absolute_lab(sides, computed=False):
         if token.lower() == "none":
             values.append(None)
             continue
-        if token.lower().startswith("calc(") and token.endswith(")"):
+        math_fn = _split_color_math_token(token)
+        if math_fn is not None:
             result = _eval_color_calc(
-                token[5:-1], {}, (), basis=(100, 125, 125, 1)[index], unbounded=index in (1, 2), strict_tokens=True
+                math_fn[1], {}, (), basis=(100, 125, 125, 1)[index], unbounded=index in (1, 2),
+                strict_tokens=True, fn=math_fn[0]
             )
             if result is None:
                 return None
@@ -1755,7 +1788,7 @@ def _parse_absolute_lab(sides, computed=False):
 def _parse_absolute_lch(sides, computed=False, *, oklch=False):
     # 段6hf・6hh: 絶対 lch()・oklch() の4位置で calc() を受け付ける。
     # 戻り値は (明度, 彩度, 色相(度), アルファ) で、欠落成分は補間・相対色のために None のまま返す。
-    if len(sides) > 2 or any("," in side for side in sides):
+    if len(sides) > 2 or any(_has_top_level_comma(side) for side in sides):
         return None
     tokens = _split_top_level_ws(sides[0])
     if not tokens or len(tokens) != 3:
@@ -1772,11 +1805,12 @@ def _parse_absolute_lch(sides, computed=False, *, oklch=False):
         if token.lower() == "none":
             values.append(None)
             continue
-        if token.lower().startswith("calc(") and token.endswith(")"):
+        math_fn = _split_color_math_token(token)
+        if math_fn is not None:
             result = _eval_color_calc(
-                token[5:-1], {}, (), allow_pct=not is_hue, allow_angle=is_hue,
+                math_fn[1], {}, (), allow_pct=not is_hue, allow_angle=is_hue,
                 basis=((1, 0.4, None, 1) if oklch else (100, 150, None, 1))[index],
-                unbounded=index == 1, strict_tokens=True
+                unbounded=index == 1, strict_tokens=True, fn=math_fn[0]
             )
             if result is None:
                 return None
@@ -1815,7 +1849,7 @@ def _parse_absolute_lch(sides, computed=False, *, oklch=False):
 def _parse_absolute_oklab(sides, computed=False):
     # 段6hg: 絶対 oklab() の4位置で calc() を受け付ける。
     # 戻り値は (明度, a, b, アルファ) で、欠落成分は補間・相対色のために None のまま返す。
-    if len(sides) > 2 or any("," in side for side in sides):
+    if len(sides) > 2 or any(_has_top_level_comma(side) for side in sides):
         return None
     tokens = _split_top_level_ws(sides[0])
     if not tokens or len(tokens) != 3:
@@ -1831,9 +1865,11 @@ def _parse_absolute_oklab(sides, computed=False):
         if token.lower() == "none":
             values.append(None)
             continue
-        if token.lower().startswith("calc(") and token.endswith(")"):
+        math_fn = _split_color_math_token(token)
+        if math_fn is not None:
             result = _eval_color_calc(
-                token[5:-1], {}, (), basis=(1, 0.4, 0.4, 1)[index], unbounded=index in (1, 2), strict_tokens=True
+                math_fn[1], {}, (), basis=(1, 0.4, 0.4, 1)[index], unbounded=index in (1, 2),
+                strict_tokens=True, fn=math_fn[0]
             )
             if result is None:
                 return None
@@ -1867,7 +1903,7 @@ def _parse_absolute_hwb(sides):
     # 白み・黒みは直値と同じく範囲外を切り詰めず保持する。
     if len(sides) > 2:
         return None
-    if any("," in side for side in sides):
+    if any(_has_top_level_comma(side) for side in sides):
         return None
     tokens = _split_top_level_ws(sides[0])
     if not tokens or len(tokens) != 3:
@@ -1885,10 +1921,11 @@ def _parse_absolute_hwb(sides):
             continue
         is_hue = index == 0
         is_alpha = index == 3
-        if token.lower().startswith("calc(") and token.endswith(")"):
+        math_fn = _split_color_math_token(token)
+        if math_fn is not None:
             result = _eval_color_calc(
-                token[5:-1], {}, (), allow_pct=not is_hue, allow_angle=is_hue,
-                basis=1 if is_alpha else 100, strict_tokens=True
+                math_fn[1], {}, (), allow_pct=not is_hue, allow_angle=is_hue,
+                basis=1 if is_alpha else 100, strict_tokens=True, fn=math_fn[0]
             )
             if result is None:
                 return None
@@ -1923,12 +1960,28 @@ def _parse_absolute_hwb(sides):
     return values[0], values[1], values[2], values[3] if len(values) == 4 else 1.0
 
 
+def _css_min(a, b):
+    if math.isnan(a) or math.isnan(b):
+        return math.nan
+    if a == 0.0 and b == 0.0:
+        return -0.0 if (math.copysign(1.0, a) < 0 or math.copysign(1.0, b) < 0) else 0.0
+    return a if a < b else b
+
+
+def _css_max(a, b):
+    if math.isnan(a) or math.isnan(b):
+        return math.nan
+    if a == 0.0 and b == 0.0:
+        return 0.0 if (math.copysign(1.0, a) > 0 or math.copysign(1.0, b) > 0) else -0.0
+    return a if a > b else b
+
+
 def _eval_relative_color_calc(
-    expr_body, keywords, allowed_keywords, max_value, allow_pct=True, allow_angle=False, unbounded=False
+    expr_body, keywords, allowed_keywords, max_value, allow_pct=True, allow_angle=False, unbounded=False, fn="calc"
 ):
     result = _eval_color_calc(
         expr_body, keywords, allowed_keywords, allow_pct, allow_angle,
-        basis=max_value, unbounded=unbounded,
+        basis=max_value, unbounded=unbounded, fn=fn,
     )
     if result is None:
         return None
@@ -1937,10 +1990,11 @@ def _eval_relative_color_calc(
 
 def _eval_color_calc(
     expr_body, keywords, allowed_keywords, allow_pct=True, allow_angle=False, *, basis, unbounded=False,
-    strict_tokens=False, mixed_percent=True,
+    strict_tokens=False, mixed_percent=True, fn="calc",
 ):
-    # CSS Color 5 §4.1〜§4.2 / CSS Values 4 §10.9: 成分キーワードはすべて数値型。
+    # CSS Color 5 §4.1〜§4.2 / CSS Values 4 §10.2〜§10.3, §10.9: 成分キーワードはすべて数値型。
     # 段6hk: 数値と百分率の加減算のみ、出力成分の基準による拡張を行う。
+    # 段6hm: min()・max()・clamp() を同じ評価器で処理する。
     tokens, i, n = [], 0, len(expr_body)
     while i < n:
         ch = expr_body[i]
@@ -1949,13 +2003,23 @@ def _eval_color_calc(
             continue
         if len(tokens) > MAX_CALC_TOKENS or (strict_tokens and len(tokens) == MAX_CALC_TOKENS):
             return None
-        if expr_body[i:i + 5].lower() == "calc(":
+        lower_rest = expr_body[i:i + 6].lower()
+        if lower_rest.startswith("calc("):
             tokens.append(("(",))
             i += 5
-        elif ch in "()*/":
+        elif lower_rest.startswith("min("):
+            tokens.append(("fn", "min"))
+            i += 4
+        elif lower_rest.startswith("max("):
+            tokens.append(("fn", "max"))
+            i += 4
+        elif lower_rest == "clamp(":
+            tokens.append(("fn", "clamp"))
+            i += 6
+        elif ch in "(),*/":
             tokens.append((ch,))
             i += 1
-        elif ch in "+-" and tokens and tokens[-1][0] not in ("(", "+", "-", "*", "/"):
+        elif ch in "+-" and tokens and tokens[-1][0] not in ("(", ",", "fn", "+", "-", "*", "/"):
             if not (expr_body[i - 1].isspace() and i + 1 < n and expr_body[i + 1].isspace()):
                 return None
             tokens.append((ch,))
@@ -1994,6 +2058,10 @@ def _eval_color_calc(
                 tokens.append(("num", float(ident), "n"))
                 i = match.end()
                 continue
+            if ident == "none":
+                tokens.append(("none",))
+                i = match.end()
+                continue
             if ident not in allowed_keywords:
                 return None
             # CSS Color 5 §4.4: 計算式中の欠落成分は 0 として扱う。
@@ -2006,6 +2074,91 @@ def _eval_color_calc(
 
     def peek():
         return tokens[pos][0] if pos < len(tokens) else None
+
+    def unify_args(args):
+        kinds = {k for k, _ in args}
+        if len(kinds) == 1:
+            kind = next(iter(kinds))
+            return kind, [v for _, v in args]
+        if not mixed_percent or kinds != {"n", "p"}:
+            return None
+        return "n", [v / 100.0 * basis if k == "p" else v for k, v in args]
+
+    def eval_math_fn(name, depth, require_close):
+        nonlocal pos
+        if depth > MAX_CALC_DEPTH:
+            return None
+        if name == "clamp":
+            if peek() == "none":
+                pos += 1
+                if peek() != ",":
+                    return None
+                arg0 = "none"
+            else:
+                arg0 = expr(depth)
+                if arg0 is None:
+                    return None
+            if peek() != ",":
+                return None
+            pos += 1
+            arg1 = expr(depth)
+            if arg1 is None or peek() != ",":
+                return None
+            pos += 1
+            if peek() == "none":
+                pos += 1
+                if (peek() != ")") if require_close else (pos != len(tokens)):
+                    return None
+                arg2 = "none"
+            else:
+                arg2 = expr(depth)
+                if arg2 is None:
+                    return None
+                if require_close and peek() != ")":
+                    return None
+            if require_close:
+                pos += 1
+            non_none = [a for a in (arg0, arg1, arg2) if a != "none"]
+            unified = unify_args(non_none)
+            if unified is None:
+                return None
+            kind, vals = unified
+            idx = 0
+            min_v = vals[idx] if arg0 != "none" else None
+            if arg0 != "none":
+                idx += 1
+            val = vals[idx]
+            idx += 1
+            max_v = vals[idx] if arg2 != "none" else None
+            if max_v is not None:
+                val = _css_min(val, max_v)
+            if min_v is not None:
+                val = _css_max(min_v, val)
+            return kind, val
+
+        args = []
+        while True:
+            val = expr(depth)
+            if val is None:
+                return None
+            args.append(val)
+            if peek() == ",":
+                pos += 1
+                continue
+            break
+        if require_close:
+            if peek() != ")":
+                return None
+            pos += 1
+        unified = unify_args(args)
+        if unified is None:
+            return None
+        kind, vals = unified
+        acc = vals[0]
+        step = _css_min if name == "min" else _css_max
+        for v in vals[1:]:
+            acc = step(acc, v)
+        return kind, acc
 
     def expr(depth):
         nonlocal pos
@@ -2064,12 +2217,15 @@ def _eval_color_calc(
                 return None
             pos += 1
             return value
+        if token[0] == "fn":
+            pos += 1
+            return eval_math_fn(token[1], depth + 1, require_close=True)
         if token[0] == "num":
             pos += 1
             return (token[2], token[1])
         return None
 
-    result = expr(0)
+    result = expr(0) if fn == "calc" else eval_math_fn(fn, 0, require_close=False)
     if result is None or pos != len(tokens):
         return None
     # CSS Values 4 §10.9.2: 最外層でのみ非有限値を解消する。
@@ -2092,10 +2248,11 @@ def _parse_relative_rgb_channel(token, keywords, max_value):
         return True, None
     if lower in ("r", "g", "b", "alpha"):
         return True, keywords[lower]
-    if lower.startswith("calc(") and token.endswith(")"):
+    math_fn = _split_color_math_token(token)
+    if math_fn is not None:
         val = _eval_relative_color_calc(
-            token[token.index("(") + 1:-1], keywords, ("r", "g", "b", "alpha"), max_value,
-            allow_pct=True, allow_angle=False,
+            math_fn[1], keywords, ("r", "g", "b", "alpha"), max_value,
+            allow_pct=True, allow_angle=False, fn=math_fn[0],
         )
         return (False, None) if val is None else (True, val)
     match = RGB_COMPONENT.fullmatch(token)
@@ -2176,10 +2333,11 @@ def _parse_relative_polar_channel(
             val = val % 360.0
             val = 0.0 if val >= 360.0 else val
         return True, val
-    if lower.startswith("calc(") and token.endswith(")"):
+    math_fn = _split_color_math_token(token)
+    if math_fn is not None:
         val = _eval_relative_color_calc(
-            token[token.index("(") + 1:-1], keywords, allowed_keywords, max_value,
-            allow_pct=not is_hue, allow_angle=is_hue, unbounded=unbounded,
+            math_fn[1], keywords, allowed_keywords, max_value,
+            allow_pct=not is_hue, allow_angle=is_hue, unbounded=unbounded, fn=math_fn[0],
         )
         if val is None:
             return False, None
@@ -2742,10 +2900,13 @@ def _parse_relative_color_css_color(value, sides, head_tokens, current_color=Non
 
 
 def _parse_mix_percentage(token):
-    # 段6hl: 百分率を返す calc()。範囲外は無効にせず [0, 100] に収める（CSS Values 4 §10.12）。
-    # NaN と ±∞ は評価器が最外層で解消する（§10.9.2）。割合位置に数値の基準は無いので、数値との加減算はしない。
-    if token[:5].lower() == "calc(" and token.endswith(")"):
-        result = _eval_color_calc(token[5:-1], {}, (), basis=100.0, strict_tokens=True, mixed_percent=False)
+    # 段6hl・6hm: 百分率を返す calc()・min()・max()・clamp()。範囲外は無効にせず [0, 100] に収める（CSS Values 4 §10.12）。
+    # NaN と ±∞ は評価器が最外層で解消する（§10.9.2）。割合位置に数値の基準は無いので、数値との加減算・混在はしない。
+    math_fn = _split_color_math_token(token)
+    if math_fn is not None:
+        result = _eval_color_calc(
+            math_fn[1], {}, (), basis=100.0, strict_tokens=True, mixed_percent=False, fn=math_fn[0]
+        )
         if result is None or result[0] != "p":
             return None
         return max(0.0, min(100.0, result[1]))
