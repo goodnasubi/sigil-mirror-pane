@@ -654,3 +654,11 @@
 - [CSS Values 4 §10.7.2](https://drafts.csswg.org/css-values-4/#calc-error-constants)・[§10.9.2](https://drafts.csswg.org/css-values-4/#calc-ieee)・[§10.12](https://drafts.csswg.org/css-values-4/#calc-range) に従い、式中では ±∞・NaN・演算で生じる負のゼロを伝播する。定数は大文字小文字を区別しない。最外層で NaN は 0、±∞ は範囲の端点、色相の ±∞ は 0 度（CSS Color 4 §4.3）にする。
 - 無界の a・b・彩度 C・定義済み色空間の座標では、変換時のべき乗に余裕を残すため、無限大に限って符号付き単精度最大有限値を代用する（CSS Color 4 §15）。有限値の範囲を制限しない。C の負値には既存の処理を適用する。
 - 同型の加減算、乗除算の型規則、旧カンマ構文の制約、直値、欠落成分、合成、深さ・トークン数の制限は維持。`color-mix()` の割合に `calc()` は使えない。回帰試験は `test_stage6hk.py` と段6gt〜6hi の更新分。
+
+## 段6hl　`color-mix()` の割合に `calc()` を追加
+
+- [CSS Color 5 §3](https://drafts.csswg.org/css-color-5/#color-mix) の割合 `<percentage [0,100]>` に、百分率を返す `calc()` を書ける。前置・後置・省略、多色混合、入れ子、`currentcolor` の混合、正規化は直値と同じ経路。
+- `calc()` の結果が範囲外なら無効にせず [0, 100] に収める（[CSS Values 4 §10.12](https://drafts.csswg.org/css-values-4/#calc-range)）。±∞ は範囲の端、NaN は 0（[§10.9.2](https://drafts.csswg.org/css-values-4/#calc-ieee)）。直値の範囲外は従来どおり無効。
+- 型が百分率にならない式（数値のみ、角度・長さ、百分率どうしの積）と、数値と百分率の加減算は無効。段6hk の換算は成分の基準がある位置だけの拡張で、割合には適用しない。
+- `MAX_COLOR_MIX_DEPTH = 8`・`MAX_CALC_DEPTH = 8`・`MAX_CALC_TOKENS = 64` は変えない。回帰試験は `test_stage6hl.py`。
+- 未対応は `min()`・`max()`・`clamp()`（色の関数内）、百分率どうしの除算で数値を作る式、`light-dark()`、カスタム色空間、厳密なガマットマッピング、背景画像、複数の半透明祖先の厳密なグループ合成。

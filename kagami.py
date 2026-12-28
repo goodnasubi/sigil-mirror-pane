@@ -1937,7 +1937,7 @@ def _eval_relative_color_calc(
 
 def _eval_color_calc(
     expr_body, keywords, allowed_keywords, allow_pct=True, allow_angle=False, *, basis, unbounded=False,
-    strict_tokens=False,
+    strict_tokens=False, mixed_percent=True,
 ):
     # CSS Color 5 §4.1〜§4.2 / CSS Values 4 §10.9: 成分キーワードはすべて数値型。
     # 段6hk: 数値と百分率の加減算のみ、出力成分の基準による拡張を行う。
@@ -2017,7 +2017,7 @@ def _eval_color_calc(
             if right is None:
                 return None
             if left[0] != right[0]:
-                if {left[0], right[0]} != {"n", "p"}:
+                if not mixed_percent or {left[0], right[0]} != {"n", "p"}:
                     return None
                 if left[0] == "p":
                     left = ("n", left[1] / 100.0 * basis)
@@ -2742,6 +2742,13 @@ def _parse_relative_color_css_color(value, sides, head_tokens, current_color=Non
 
 
 def _parse_mix_percentage(token):
+    # 段6hl: 百分率を返す calc()。範囲外は無効にせず [0, 100] に収める（CSS Values 4 §10.12）。
+    # NaN と ±∞ は評価器が最外層で解消する（§10.9.2）。割合位置に数値の基準は無いので、数値との加減算はしない。
+    if token[:5].lower() == "calc(" and token.endswith(")"):
+        result = _eval_color_calc(token[5:-1], {}, (), basis=100.0, strict_tokens=True, mixed_percent=False)
+        if result is None or result[0] != "p":
+            return None
+        return max(0.0, min(100.0, result[1]))
     match = RGB_COMPONENT.fullmatch(token)
     if not match or not match[2]:
         return None
