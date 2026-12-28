@@ -577,3 +577,11 @@
 - 欠落 `none` は `calc()` の成分と混在でき、欠落のまま渡す。
 - 上限は既存の `MAX_CALC_DEPTH = 8`・`MAX_CALC_TOKENS = 64`・`MAX_COLOR_MIX_DEPTH = 8`。回帰試験は `test_stage6hd.py`（未対応代表例を差し替えた `test_stage6hb.py`・`test_stage6hc.py` も更新）。
 - 未対応は `lab()`・`lch()`・`oklab()`・`oklch()`・`color()` の絶対形の `calc()`、`light-dark()`、カスタム色空間、厳密なガマットマッピング、背景画像、複数の半透明祖先の厳密なグループ合成。
+
+## 段6he　絶対 `lab()` の明度・a・b・アルファに `calc()` を追加
+
+- [CSS Color 4 §9.3](https://drafts.csswg.org/css-color-4/#specifying-lab-lch)・§4.2・§4.4 に従い、空白区切りの3成分と任意の `/` 後のアルファに数値・百分率・`none`・`calc()` を混在できる。例は `lab(calc(100% / 2) calc(20 + 20) -30 / calc(1 / 2))`。欠落は描画時に 0、補間時には欠落として扱う。
+- 外側の式を評価してから L（100% = 100）は 0〜100、アルファ（100% = 1）は 0〜1 に収め、混合・相対色にもこの値を渡す。a・b は ±100% = ±125 で、範囲外も保持する。内側の混合結果を再読込するときは従来どおり L を再度制限しない。
+- [CSS Values 4 §10.9](https://drafts.csswg.org/css-values-4/#calc-type-checking)・§10.12 に従い数値と百分率の加減算、角度は無効。`laba()`、カンマ区切り、成分キーワードも無効。非有限値は既存評価器の制限で無効。
+- `MAX_CALC_DEPTH = 8`・`MAX_CALC_TOKENS = 64`・`MAX_COLOR_MIX_DEPTH = 8` を維持。回帰試験は `test_stage6he.py`。
+- 未対応は `lch()`・`oklab()`・`oklch()`・`color()` の絶対形の `calc()`、`light-dark()`、カスタム色空間、厳密なガマットマッピング、背景画像、複数の半透明祖先の厳密なグループ合成。
