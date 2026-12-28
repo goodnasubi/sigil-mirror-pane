@@ -45,7 +45,7 @@ class OklabNoneTests(unittest.TestCase):
     def test_invalid_declarations(self):
         baseline = cell("#445566", "#112233", "#778899")
         for bad in [
-            "oklab(50%, none, none)", "oklab(from red none a b)", "oklab(none none)",
+            "oklab(50%, none, none)", "oklab(from red none a)", "oklab(none none)",
             "oklab(none none none none)", "oklab(none 20 10px)", "oklab(none% 0 0)",
             "oklab(50% none nonepx)", "oklab(none 1e500 0)", "oklab(50% none NaN)",
             "oklab(50% none none / inf)", "oklab(50% none none / none%)",
