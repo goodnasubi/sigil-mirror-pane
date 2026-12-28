@@ -610,3 +610,12 @@
 - [CSS Values 4 §10.9](https://drafts.csswg.org/css-values-4/#calc-type-checking) に沿って数値・百分率・角度の異なる型の加減算を拒否する。非有限値は既存評価器の制限で無効。`oklcha()`、カンマ区切り、相対色の成分キーワードも無効。
 - `MAX_CALC_DEPTH = 8`・`MAX_CALC_TOKENS = 64`・`MAX_COLOR_MIX_DEPTH = 8` を維持。回帰試験は `test_stage6hh.py`。
 - 未対応は `color()` の絶対形の `calc()`、`light-dark()`、カスタム色空間、厳密なガマットマッピング、背景画像、複数の半透明祖先の厳密なグループ合成。
+
+## 段6hi　絶対 `color()` の各定義済み空間の成分・アルファに `calc()` を追加
+
+- [CSS Color 4 §10](https://drafts.csswg.org/css-color-4/#color-function) の `color()` 文法に従い、定義済みの色空間（`srgb`・`srgb-linear`・`display-p3`・`display-p3-linear`・`a98-rgb`・`prophoto-rgb`・`rec2020`・`xyz`・`xyz-d50`・`xyz-d65`）の3成分と任意の `/` 後のアルファに、数値・百分率（100% = 1）・`none`・`calc()` を混在できる。欠落は描画時に 0、補間時には欠落として扱う。
+- 色成分の範囲外は直値と同じく保持して混合・相対色へ渡し、アルファだけ 0〜1 に収める。
+- [CSS Values 4 §10.9](https://drafts.csswg.org/css-values-4/#calc-type-checking) の型検査に従い角度は無効。数値と百分率の加減算と非有限値は、既存の `calc()` 評価器の制限で無効。カンマ区切り、成分キーワード、カスタム色空間は無効。
+- `MAX_CALC_DEPTH = 8`・`MAX_CALC_TOKENS = 64`・`MAX_COLOR_MIX_DEPTH = 8` を維持。回帰試験は `test_stage6hi.py`。
+- 既知の差（本段では変更していない）: `rec2020` の伝達関数は段6fl以来 BT.2020 の区分関数で、CSS Color 4 の現行版はガンマ 2.4（BT.1886）。
+- 未対応は `light-dark()`、カスタム色空間、厳密なガマットマッピング、背景画像、複数の半透明祖先の厳密なグループ合成。
