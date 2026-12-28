@@ -1343,65 +1343,11 @@ def css_color(value, current_color=None):
                 return None
             if head_tokens and head_tokens[0].lower() == "from":
                 return _parse_relative_lab_css_color(value, sides, head_tokens, current_color=current_color)
-        if "," in body:
+        parsed = _parse_absolute_lab(sides)
+        if parsed is None:
             return None
-        if "/" in body:
-            sides = body.split("/")
-            if len(sides) != 2:
-                return None
-            lab_tokens = sides[0].split()
-            alpha_tokens = sides[1].split()
-            if len(lab_tokens) != 3 or len(alpha_tokens) != 1:
-                return None
-            alpha_token = alpha_tokens[0]
-        else:
-            lab_tokens = body.split()
-            if len(lab_tokens) != 3:
-                return None
-            alpha_token = None
-        if lab_tokens[0].lower() == "none":
-            # CSS Color 4 §4.4: 直接描画・色空間変換では欠落成分を 0 として扱う。
-            l_val = 0.0
-        else:
-            l_match = RGB_COMPONENT.fullmatch(lab_tokens[0])
-            if not l_match:
-                return None
-            l_raw = float(l_match[1])
-            if not math.isfinite(l_raw):
-                return None
-            # 明度 L は 0〜100（100% = 100）。0 未満は 0、100 超は 100 に切り詰める。
-            l_val = max(0.0, min(100.0, l_raw))
-        ab_values = []
-        for token in lab_tokens[1:]:
-            if token.lower() == "none":
-                ab_values.append(0.0)
-                continue
-            match = RGB_COMPONENT.fullmatch(token)
-            if not match:
-                return None
-            raw = float(match[1])
-            if not math.isfinite(raw):
-                return None
-            # a・b 軸は数値そのまま、割合は ±100% = ±125。
-            ab_val = raw * 1.25 if match[2] else raw
-            if not math.isfinite(ab_val):
-                return None
-            ab_values.append(ab_val)
-        alpha = 1.0
-        if alpha_token is not None:
-            if alpha_token.lower() == "none":
-                # CSS Color 4 §4.2・§4.4: 現代構文のアルファも none を許し、直接描画では 0（透明）として扱う。
-                alpha = 0.0
-            else:
-                a_match = RGB_COMPONENT.fullmatch(alpha_token)
-                if not a_match:
-                    return None
-                a_raw = float(a_match[1])
-                if not math.isfinite(a_raw):
-                    return None
-                a_val = a_raw / 100.0 if a_match[2] else a_raw
-                alpha = max(0.0, min(1.0, a_val))
-        r, g, b = lab_to_rgb(l_val, ab_values[0], ab_values[1])
+        light, a, b, alpha = (0.0 if v is None else v for v in parsed)
+        r, g, b = lab_to_rgb(light, a, b)
         hex_color = f"#{r:02x}{g:02x}{b:02x}"
         return hex_color if alpha == 1.0 else (hex_color, alpha)
     if lower.endswith(")") and lower.startswith("lch("):
@@ -1878,6 +1824,51 @@ def _parse_absolute_hsl(sides, computed=False):
         # 旧文法の彩度・明度は百分率だけ。
         if legacy and index in (1, 2) and not percent:
             return None
+        values.append(value)
+    return values[0], values[1], values[2], values[3] if len(values) == 4 else 1.0
+
+
+def _parse_absolute_lab(sides, computed=False):
+    # 段6he: 欠落成分は補間・相対色のために None のまま返す。
+    if len(sides) > 2 or any("," in side for side in sides):
+        return None
+    tokens = _split_top_level_ws(sides[0])
+    if not tokens or len(tokens) != 3:
+        return None
+    if len(sides) == 2:
+        alpha = _split_top_level_ws(sides[1])
+        if not alpha or len(alpha) != 1:
+            return None
+        tokens.append(alpha[0])
+
+    values = []
+    for index, token in enumerate(tokens):
+        if token.lower() == "none":
+            values.append(None)
+            continue
+        if token.lower().startswith("calc(") and token.endswith(")"):
+            result = _eval_color_calc(token[5:-1], {}, (), strict_tokens=True)
+            if result is None:
+                return None
+            value, percent = result[1], result[0] == "p"
+        else:
+            match = RGB_COMPONENT.fullmatch(token)
+            if not match:
+                return None
+            value, percent = float(match[1]), match[2]
+        if percent:
+            # L は 100% = 100。a・b は ±125 を超えても保持する。
+            if index in (1, 2):
+                value *= 1.25
+            elif index == 3:
+                value /= 100.0
+        if not math.isfinite(value):
+            return None
+        # 内側の color-mix() の計算結果を読み直すときだけ L を保持する。
+        if index == 0 and not computed:
+            value = max(0.0, min(100.0, value))
+        elif index == 3:
+            value = max(0.0, min(1.0, value))
         values.append(value)
     return values[0], values[1], values[2], values[3] if len(values) == 4 else 1.0
 
@@ -3306,63 +3297,13 @@ def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False, current_
                     if not all(c is None or math.isfinite(c) for c in coords):
                         return None
                     return (*coords, alpha)
-            if "," in body:
+            parsed = _parse_absolute_lab(sides, computed=computed)
+            if parsed is None:
                 return None
-            if "/" in body:
-                sides = body.split("/")
-                if len(sides) != 2:
-                    return None
-                lab_tokens = sides[0].split()
-                alpha_tokens = sides[1].split()
-                if len(lab_tokens) != 3 or len(alpha_tokens) != 1:
-                    return None
-                alpha_token = alpha_tokens[0]
-            else:
-                lab_tokens = body.split()
-                if len(lab_tokens) != 3:
-                    return None
-                alpha_token = None
-            missing = [t.lower() == "none" for t in lab_tokens]
+            missing = [v is None for v in parsed[:3]]
             all_missing = all(missing)
-            alpha_missing = alpha_token is not None and alpha_token.lower() == "none"
-            if lab_tokens[0].lower() == "none":
-                l_val = 0.0
-            else:
-                l_match = RGB_COMPONENT.fullmatch(lab_tokens[0])
-                if not l_match:
-                    return None
-                l_raw = float(l_match[1])
-                if not math.isfinite(l_raw):
-                    return None
-                l_val = l_raw if computed else max(0.0, min(100.0, l_raw))
-            ab_values = []
-            for token in lab_tokens[1:]:
-                if token.lower() == "none":
-                    ab_values.append(0.0)
-                    continue
-                match = RGB_COMPONENT.fullmatch(token)
-                if not match:
-                    return None
-                raw = float(match[1])
-                if not math.isfinite(raw):
-                    return None
-                ab_val = raw * 1.25 if match[2] else raw
-                if not math.isfinite(ab_val):
-                    return None
-                ab_values.append(ab_val)
-            alpha = 1.0
-            if alpha_token is not None:
-                if alpha_missing:
-                    alpha = None
-                else:
-                    a_match = RGB_COMPONENT.fullmatch(alpha_token)
-                    if not a_match:
-                        return None
-                    a_raw = float(a_match[1])
-                    if not math.isfinite(a_raw):
-                        return None
-                    a_val = a_raw / 100.0 if a_match[2] else a_raw
-                    alpha = max(0.0, min(1.0, a_val))
+            l_val, *ab_values = (0.0 if v is None else v for v in parsed[:3])
+            alpha = parsed[3]
             if all_missing:
                 return None, None, None, alpha
             if target == "xyz-d50":

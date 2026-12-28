@@ -86,7 +86,7 @@ class AbsoluteRgbCalc(unittest.TestCase):
             "rgb(calc(1px) 0 0)", "rgb(calc(1deg) 0 0)", "rgb(calc(1e400) 0 0)",
             "rgb(calc(1 / 0) 0 0)", "rgb(calc(1e300 * 1e300) 0 0)", "rgb(calc(1 0 0)",
             "rgb(1 2 3 / calc(1) calc(2))", "hsl(calc(h) 100% 50%)", "hwb(0 0% 0% / calc(alpha))",
-            "lab(calc(1) 0 0)", "color(srgb calc(1) 0 0)", "light-dark(red, blue)", "color(--x 1 0 0)",
+            "lab(calc(50deg) 0 0)", "color(srgb calc(1) 0 0)", "light-dark(red, blue)", "color(--x 1 0 0)",
         ):
             with self.subTest(color=color):
                 self.assertIsNone(css_color(color))
