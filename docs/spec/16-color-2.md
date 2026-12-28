@@ -681,3 +681,13 @@
 - [CSS Color Adjust 1 §2.2](https://drafts.csswg.org/css-color-adjust-1/#color-scheme-prop)・[§2.3](https://drafts.csswg.org/css-color-adjust-1/#color-scheme-resolution) に従い、初期値は `normal`、ページ既定は light。未指定・`inherit`・`unset` は親の値を継承し、自身の `normal`・`initial` はページ既定に戻す。利用者の選好なしとして、light / dark のリストの先頭を使う。`light dark` は light、`dark light` は dark。先頭または末尾の `only` は UA による上書きを禁じる指定で、選択順は変えない。
 - 宣言順に依存せず、文字色では親の文字色、背景・枠では自身の文字色を `currentcolor` とする。`<col>` の描画や `style()` の照合も対象要素の配色を使う。独立検算と描画の回帰は `test_stage6hn.py`。旧試験の未対応例は未知の関数 `unsupported-color()` に変更した。
 - 未対応は任意の配色識別子、OS 設定・`prefers-color-scheme`・強制上書き、画像形式と背景画像、カスタム色空間（`--*`／`@color-profile`）、厳密なガマットマッピング、8ビット直列化の丸め是正、複数の半透明祖先を含む厳密なグループ合成。
+
+## 段6ho　`prefers-color-scheme` を `@media` へ接続
+
+- [Media Queries 5 §12.5](https://drafts.csswg.org/mediaqueries-5/#prefers-color-scheme) の値は `light` / `dark`。OS や利用者の設定は読まず、選好は常に light とする。`(prefers-color-scheme: light)` は一致、`(prefers-color-scheme: dark)` は不一致、値を省いた真偽文脈 `(prefers-color-scheme)` は一致。
+- `not`・`only`・`and`（幅条件との併用）・カンマ区切り・メディアタイプは既存の `@media` の経路と同じ。
+- 未知の値（廃止された `no-preference` を含む）や `min-` 接頭辞は、`not` を付けてもそのクエリだけを不一致にする。
+- ページ側の `color-scheme` 指定はメディアクエリの結果を変えない。`light-dark()` は段6hn のとおり要素の used color scheme で選ぶため、`color-scheme: dark` の要素では、選好が light でも dark の色になる。
+- 仕様の現行草案（[CSS Color Adjust 1 §2.1](https://drafts.csswg.org/css-color-adjust-1/#color-scheme-page)）では、`prefers-color-scheme` はページの color scheme（`<meta name="color-scheme">` などの対応指定と選好から決まる）を反映する。Kagami はこの meta を扱わないため、常に選好の値を返す。
+- `MEDIA_DEPTH = 8`・`MEDIA_QUERIES = 128`・`MEDIA_CONDITIONS = 32` は変えない。回帰試験は `test_stage6ho.py`。`test_stage6ar.py` の未対応条件の例は `not (prefers-color-scheme:sepia)` に変更した。
+- 未対応は OS 設定との連動・利用者設定、`<meta name="color-scheme">`、`ua-color-scheme`、強制上書き（`forced-colors` 等）、任意の配色識別子、カスタム色空間、厳密なガマットマッピング。
