@@ -1278,51 +1278,13 @@ def css_color(value, current_color=None):
                 return None
             if head_tokens and head_tokens[0].lower() == "from":
                 return _parse_relative_rgb_css_color(value, sides, head_tokens, current_color=current_color)
-        if "," in body:
-            if "/" in body:
-                return None
-            parts = [part.strip() for part in body.split(",")]
-            if len(parts) not in (3, 4) or any(not part for part in parts):
-                return None
-            rgb_tokens, alpha_token = parts[:3], parts[3] if len(parts) == 4 else None
-            legacy = True
-        else:
-            if "/" in body:
-                sides = body.split("/")
-                if len(sides) != 2:
-                    return None
-                rgb_tokens = sides[0].split()
-                alpha_tokens = sides[1].split()
-                if len(rgb_tokens) != 3 or len(alpha_tokens) != 1:
-                    return None
-                alpha_token = alpha_tokens[0]
-            else:
-                rgb_tokens = body.split()
-                if len(rgb_tokens) != 3:
-                    return None
-                alpha_token = None
-            legacy = False
-            # 段6ft: 空白区切り＋/ 形式では欠落成分 none を直接描画で 0 として扱う。
-            rgb_tokens = ["0" if token.lower() == "none" else token for token in rgb_tokens]
-            if alpha_token is not None and alpha_token.lower() == "none":
-                alpha_token = "0"
-        channels = []
-        kinds = set()
-        for token in rgb_tokens:
-            parsed = parse_rgb_component(token, 255)
-            if parsed is None:
-                return None
-            val, percent = parsed
-            channels.append(round(val))
-            kinds.add(percent)
-        if legacy and len(kinds) > 1:
+        parsed = _parse_absolute_rgb(sides)
+        if parsed is None:
             return None
-        alpha = 1.0
-        if alpha_token is not None:
-            parsed = parse_rgb_component(alpha_token, 1)
-            if parsed is None:
-                return None
-            alpha = parsed[0]
+        channels, alpha = parsed
+        channels = [round(v) if v is not None else 0 for v in channels]
+        if alpha is None:
+            alpha = 0.0
         hex_color = f"#{channels[0]:02x}{channels[1]:02x}{channels[2]:02x}"
         return hex_color if alpha == 1.0 else (hex_color, alpha)
     if lower.endswith(")") and (lower.startswith("hsl(") or lower.startswith("hsla(")):
@@ -1886,10 +1848,74 @@ _REL_RGB_CALC_IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*")
 _ANGLE_UNITS = ("deg", "grad", "rad", "turn")
 
 
+def _parse_absolute_rgb(sides):
+    # 段6hb: calc 内の除算・空白は区切りにせず、旧文法では評価後の型を比較する。
+    if len(sides) > 2:
+        return None
+    legacy = "," in sides[0]
+    if legacy:
+        if len(sides) != 1:
+            return None
+        tokens = _split_top_level_comma(sides[0])
+        if not tokens or len(tokens) not in (3, 4):
+            return None
+    else:
+        tokens = _split_top_level_ws(sides[0])
+        if not tokens or len(tokens) != 3:
+            return None
+        if len(sides) == 2:
+            tokens.append(sides[1])
+
+    values = []
+    kinds = set()
+    for index, token in enumerate(tokens):
+        limit = 255 if index < 3 else 1
+        if not legacy and token.lower() == "none":
+            values.append(None)
+            continue
+        if token.lower().startswith("calc(") and token.endswith(")"):
+            result = _eval_color_calc(token[5:-1], {}, (), strict_tokens=True)
+            if result is None:
+                return None
+            percent = result[0] == "p"
+            value = result[1]
+            if percent:
+                value = min(100.0, max(0.0, value)) * limit / 100
+            if not math.isfinite(value):
+                return None
+            value = max(0.0, min(float(limit), value))
+        else:
+            parsed = parse_rgb_component(token, limit)
+            if parsed is None:
+                return None
+            value, percent = parsed
+        values.append(value)
+        if index < 3:
+            kinds.add(percent)
+    if legacy and len(kinds) > 1:
+        return None
+    return values[:3], values[3] if len(values) == 4 else 1.0
+
+
 def _eval_relative_color_calc(
     expr_body, keywords, allowed_keywords, max_value, allow_pct=True, allow_angle=False, deferred=False
 ):
-    # CSS Color 5 §4.1〜§4.2 / CSS Values 4 §10.2: 成分キーワードはすべて数値型。
+    result = _eval_color_calc(expr_body, keywords, allowed_keywords, allow_pct, allow_angle, deferred)
+    if result is None:
+        return None
+    val = result[1] * (max_value / 100.0) if result[0] == "p" else result[1]
+    if not math.isfinite(val):
+        if not (deferred and result[2]):
+            return None
+        return 0.0
+    return val
+
+
+def _eval_color_calc(
+    expr_body, keywords, allowed_keywords, allow_pct=True, allow_angle=False, deferred=False,
+    strict_tokens=False,
+):
+    # CSS Color 5 §4.1〜§4.2 / CSS Values 4 §10.9: 成分キーワードはすべて数値型。
     # 数値・百分率・角度は別型として扱い、加算・減算での混在や単位付き同士の乗除算は無効とする。
     tokens, i, n = [], 0, len(expr_body)
     while i < n:
@@ -1897,7 +1923,7 @@ def _eval_relative_color_calc(
         if ch.isspace():
             i += 1
             continue
-        if len(tokens) > MAX_CALC_TOKENS:
+        if len(tokens) > MAX_CALC_TOKENS or (strict_tokens and len(tokens) == MAX_CALC_TOKENS):
             return None
         if expr_body[i:i + 5].lower() == "calc(":
             tokens.append(("(",))
@@ -2060,12 +2086,7 @@ def _eval_relative_color_calc(
     result = expr(0)
     if result is None or pos != len(tokens):
         return None
-    val = result[1] * (max_value / 100.0) if result[0] == "p" else result[1]
-    if not math.isfinite(val):
-        if not (deferred and result[2]):
-            return None
-        return 0.0
-    return val
+    return result
 
 
 def _parse_relative_rgb_channel(token, keywords, max_value, deferred=False):
@@ -2969,53 +2990,11 @@ def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False, current_
                         except OverflowError:
                             return None
                     return channels[0], channels[1], channels[2], alpha
-            if "," in body:
-                if "/" in body:
-                    return None
-                parts = [part.strip() for part in body.split(",")]
-                if len(parts) not in (3, 4) or any(not part for part in parts):
-                    return None
-                rgb_tokens, alpha_token = parts[:3], parts[3] if len(parts) == 4 else None
-                legacy = True
-            else:
-                if "/" in body:
-                    sides = body.split("/")
-                    if len(sides) != 2:
-                        return None
-                    rgb_tokens = sides[0].split()
-                    alpha_tokens = sides[1].split()
-                    if len(rgb_tokens) != 3 or len(alpha_tokens) != 1:
-                        return None
-                    alpha_token = alpha_tokens[0]
-                else:
-                    rgb_tokens = body.split()
-                    if len(rgb_tokens) != 3:
-                        return None
-                    alpha_token = None
-                legacy = False
-            channels = []
-            kinds = set()
-            for token in rgb_tokens:
-                if not legacy and token.lower() == "none":
-                    channels.append(None)
-                    continue
-                parsed = parse_rgb_component(token, 255)
-                if parsed is None:
-                    return None
-                val, percent = parsed
-                channels.append(val / 255.0)
-                kinds.add(percent)
-            if legacy and len(kinds) > 1:
+            parsed = _parse_absolute_rgb(sides)
+            if parsed is None:
                 return None
-            alpha = 1.0
-            if alpha_token is not None:
-                if not legacy and alpha_token.lower() == "none":
-                    alpha = None
-                else:
-                    parsed = parse_rgb_component(alpha_token, 1)
-                    if parsed is None:
-                        return None
-                    alpha = parsed[0]
+            channels, alpha = parsed
+            channels = [None if v is None else v / 255.0 for v in channels]
             if target != "srgb":
                 if all(c is None for c in channels):
                     return None, None, None, alpha
