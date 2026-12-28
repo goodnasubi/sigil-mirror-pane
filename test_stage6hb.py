@@ -6,6 +6,19 @@ from kagami import MAX_CALC_DEPTH, MAX_CALC_TOKENS, MAX_COLOR_MIX_DEPTH, css_col
 
 
 class AbsoluteRgbCalc(unittest.TestCase):
+    def test_stage6hk_calc(self):
+        # 段6hk: 旧無効例を、百分率換算・最外層の処理を手計算した式と比較。
+        for expr, reference in (
+            ("rgb(calc(100 + 50%) 0 0)", "rgb(227.5 0 0)"),
+            ("rgb(calc(1e400) 0 0)", "rgb(255 0 0)"),
+            ("rgb(calc(1 / 0) 0 0)", "rgb(255 0 0)"),
+            ("rgb(calc(1e300 * 1e300) 0 0)", "rgb(255 0 0)"),
+        ):
+            with self.subTest(expr=expr):
+                expected = css_color(reference, "#ff0000")
+                self.assertIsNotNone(expected)
+                self.assertEqual(css_color(expr, "#ff0000"), expected)
+
     def test_components(self):
         for color, expected in (
             ("RgBa(CaLc(255 / 2) 50% none / calc(1 / 2))", ("#808000", .5)),
@@ -82,9 +95,9 @@ class AbsoluteRgbCalc(unittest.TestCase):
         for color in (
             "rgb(r g b)", "rgb(calc(r) 0 0)", "rgb(0 0 0 / calc(alpha))",
             "rgb(calc(1), 0%, 0%)", "rgba(calc(10%),0,0,1)", "rgb(calc(1),none,0)",
-            "rgb(calc(1) 0)", "rgb(calc(1) 0 0 0)", "rgb(calc(100 + 50%) 0 0)",
-            "rgb(calc(1px) 0 0)", "rgb(calc(1deg) 0 0)", "rgb(calc(1e400) 0 0)",
-            "rgb(calc(1 / 0) 0 0)", "rgb(calc(1e300 * 1e300) 0 0)", "rgb(calc(1 0 0)",
+            "rgb(calc(1) 0)", "rgb(calc(1) 0 0 0)",
+            "rgb(calc(1px) 0 0)", "rgb(calc(1deg) 0 0)",
+            "rgb(calc(1 0 0)",
             "rgb(1 2 3 / calc(1) calc(2))", "hsl(calc(h) 100% 50%)", "hwb(0 0% 0% / calc(alpha))",
             "lab(calc(50deg) 0 0)", "color(srgb calc(r) 0 0)", "light-dark(red, blue)", "color(--x 1 0 0)",
         ):

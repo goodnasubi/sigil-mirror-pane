@@ -32,6 +32,21 @@ class AbsoluteLchCalcTests(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertEqual(css_color(value), want)
 
+    def test_stage6hk_calc(self):
+        # 段6hk: 旧無効例を、百分率換算・最外層の処理を手計算した式と比較。
+        for expr, reference in (
+            ("lch(calc(50 + 10%) 0 0)", "lch(60 0 0)"),
+            ("lch(50 calc(10 + 10%) 0)", "lch(50 25 0)"),
+            ("lch(calc(1e999) 0 0)", "lch(100 0 0)"),
+            ("lch(calc(1 / 0) 0 0)", "lch(100 0 0)"),
+            ("lch(calc(NaN) 0 0)", "lch(0 0 0)"),
+            ("lch(calc(1e308 * 10) 0 0)", "lch(100 0 0)"),
+        ):
+            with self.subTest(expr=expr):
+                expected = css_color(reference, "#ff0000")
+                self.assertIsNotNone(expected)
+                self.assertEqual(css_color(expr, "#ff0000"), expected)
+
     def test_lightness_and_chroma(self):
         base = expected(50, 40, 180)
         self.check([
@@ -121,10 +136,8 @@ class AbsoluteLchCalcTests(unittest.TestCase):
             "lch(l c h)", "lch(calc(l) 0 0)", "lch(50 calc(c) 0)", "lch(50 0 calc(h))", "lch(50 0 0 / calc(alpha))",
             "lcha(50 40 180)", "lch(50, 40, 180)", "lch(calc(50), 40, 180)", "lch(calc(50) 40)",
             "lch(calc(50) 40 180 1)", "lch(calc(50) 40 180 / calc(1) calc(1))", "lch(calc(50) 40 180 / 1 / 1)",
-            # 数値と百分率の加減算は、既存の calc() 評価器の制限で無効。
-            "lch(calc(50 + 10%) 0 0)", "lch(50 calc(10 + 10%) 0)", "lch(calc(1deg) 0 0)", "lch(50 calc(1deg) 0)",
+            "lch(calc(1deg) 0 0)", "lch(50 calc(1deg) 0)",
             "lch(50 0 calc(50%))", "lch(50 0 calc(90 + 90deg))", "lch(50 0 50%)", "lch(calc(1px) 0 0)",
-            "lch(calc(1e999) 0 0)", "lch(calc(1 / 0) 0 0)", "lch(calc(NaN) 0 0)", "lch(calc(1e308 * 10) 0 0)",
             "lch(calc(1 0 0)", "lch(calc(1)) 0 0)", "lch(calc() 0 0)", "lch(min(1, 2) 0 0)",
             "oklab(calc(l) 0 0)", "oklch(calc(l) 0 0)", "color(srgb calc(r) 0 0)",
             "light-dark(lch(calc(50) 0 0), red)", "color(--custom calc(1) 0 0)",

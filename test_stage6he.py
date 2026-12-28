@@ -27,6 +27,18 @@ class AbsoluteLabCalcTests(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertEqual(css_color(value), want)
 
+    def test_stage6hk_calc(self):
+        # 段6hk: 旧無効例を、百分率換算・最外層の処理を手計算した式と比較。
+        for expr, reference in (
+            ("lab(calc(50 + 10%) 0 0)", "lab(60 0 0)"),
+            ("lab(calc(1 / 0) 0 0)", "lab(100 0 0)"),
+            ("lab(50 calc(1e999) 0)", "lab(50 3.4028234663852886e38 0)"),
+        ):
+            with self.subTest(expr=expr):
+                expected = css_color(reference, "#ff0000")
+                self.assertIsNotNone(expected)
+                self.assertEqual(css_color(expr, "#ff0000"), expected)
+
     def test_components(self):
         color = expected_lab(50, 40, -30)
         self.check([
@@ -63,9 +75,9 @@ class AbsoluteLabCalcTests(unittest.TestCase):
             "lab(l a b)", "lab(calc(l) 0 0)", "lab(50 calc(a) 0)", "lab(50 0 calc(b))",
             "lab(50 0 0 / calc(alpha))", "laba(calc(50) 0 0)", "lab(calc(50),0,0)",
             "lab(calc(50) 0)", "lab(calc(50) 0 0 0)", "lab(calc(50) 0 0 / 1 / 2)",
-            "lab(calc(50 + 10%) 0 0)", "lab(calc(50 + 1deg) 0 0)", "lab(50 calc(1deg) 0)",
-            "lab(50 0 calc(1px))", "lab(50 0 0 / calc(1turn))", "lab(calc(1 / 0) 0 0)",
-            "lab(50 calc(1e999) 0)", "lab(calc(50 0 0)", "lab(calc(50)) 0 0)",
+            "lab(calc(50 + 1deg) 0 0)", "lab(50 calc(1deg) 0)",
+            "lab(50 0 calc(1px))", "lab(50 0 0 / calc(1turn))",
+            "lab(calc(50 0 0)", "lab(calc(50)) 0 0)",
             "lch(calc(l) 0 0)", "oklab(calc(l) 0 0)", "oklch(calc(l) 0 0)",
             "color(srgb calc(r) 0 0)", "light-dark(red, blue)", "color(--x 1 0 0)",
         ):

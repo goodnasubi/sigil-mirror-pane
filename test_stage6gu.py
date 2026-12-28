@@ -21,6 +21,19 @@ class RelativeHslTests(unittest.TestCase):
         else:
             self.assertEqual(actual, expected)
 
+    def test_stage6hk_calc(self):
+        # 段6hk: 旧無効例を、百分率換算・最外層の処理を手計算した式と比較。
+        for expr, reference in (
+            ("hsl(from red h calc(s + 10%) l)", "hsl(from red h 110 l)"),
+            ("hsl(from red h calc(10 + 10%) l)", "hsl(from red h 20 l)"),
+            ("hsl(from red calc(h / 0) s l)", "hsl(from red 0 s l)"),
+            ("hsl(from red calc(1e400) s l)", "hsl(from red 0 s l)"),
+        ):
+            with self.subTest(expr=expr):
+                expected = css_color(reference, "#ff0000")
+                self.assertIsNotNone(expected)
+                self.assertEqual(css_color(expr, "#ff0000"), expected)
+
     def test_minimal_repro(self):
         html = (
             '<table style="border-collapse:separate;border-spacing:0"><tr>'
@@ -152,7 +165,7 @@ class RelativeHslTests(unittest.TestCase):
         self.assertEqual(css_color(deferred_div), CurrentColorMix(deferred_div))
         self.assertEqual(css_color(deferred_div, "#00ff00"), "#00ff00")
 
-        # 解決時ゼロ除算フォールバック（opacity 併用・border 含む）
+        # 解決時ゼロ除算のクランプ（opacity 併用・border 含む）
         fail_html = (
             '<div style="color:red;opacity:0.5;border:1px solid hsl(from currentcolor calc(1 / h) s l)">'
             '<span style="color:hsl(from currentcolor calc(1 / h) s l)">X</span></div>'
@@ -204,14 +217,10 @@ class RelativeHslTests(unittest.TestCase):
             "hsl(from red h s l / 90deg)",
             "hsl(from red calc(h + 120deg) s l)",
             "hsl(from red calc(10% + 20%) s l)",
-            "hsl(from red h calc(s + 10%) l)",
-            "hsl(from red h calc(10 + 10%) l)",
             "hsl(from red h calc(50% * 50%) l)",
             "hsl(from red h calc(100 / 50%) l)",
-            "hsl(from red calc(h / 0) s l)",
             "hsl(from red calc(h + 10px) s l)",
             "hsl(from red calc(h+10) s l)",
-            "hsl(from red calc(1e400) s l)",
             "hsl(from red calc(h s l)",
             "color(from red --custom r g b)",
             "color(from red --custom r g b)",

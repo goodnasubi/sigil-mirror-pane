@@ -13,6 +13,21 @@ def expected(light, chroma, hue, alpha=1.0):
 
 
 class AbsoluteOklchCalcTests(unittest.TestCase):
+    def test_stage6hk_calc(self):
+        # 段6hk: 旧無効例を、百分率換算・最外層の処理を手計算した式と比較。
+        for expr, reference in (
+            ("oklch(calc(.5 + 10%) 0 0)", "oklch(.6 0 0)"),
+            ("oklch(50 calc(10 + 10%) 0)", "oklch(50 10.04 0)"),
+            ("oklch(calc(1e999) 0 0)", "oklch(1 0 0)"),
+            ("oklch(calc(1 / 0) 0 0)", "oklch(1 0 0)"),
+            ("oklch(calc(NaN) 0 0)", "oklch(0 0 0)"),
+            ("oklch(calc(1e308 * 10) 0 0)", "oklch(1 0 0)"),
+        ):
+            with self.subTest(expr=expr):
+                expected = css_color(reference, "#ff0000")
+                self.assertIsNotNone(expected)
+                self.assertEqual(css_color(expr, "#ff0000"), expected)
+
     def test_channels(self):
         base = expected(.5, .1, 180)
         for body, want in [
@@ -99,10 +114,8 @@ class AbsoluteOklchCalcTests(unittest.TestCase):
             "oklch(l c h)", "oklch(calc(l) 0 0)", "oklch(50 calc(c) 0)", "oklch(50 0 calc(h))", "oklch(50 0 0 / calc(alpha))",
             "oklcha(50 40 180)", "oklch(50, 40, 180)", "oklch(calc(50), 40, 180)", "oklch(calc(50) 40)",
             "oklch(calc(50) 40 180 1)", "oklch(calc(50) 40 180 / calc(1) calc(1))", "oklch(calc(50) 40 180 / 1 / 1)",
-            # 数値と百分率の加減算は、既存の calc() 評価器の制限で無効。
-            "oklch(calc(.5 + 10%) 0 0)", "oklch(50 calc(10 + 10%) 0)", "oklch(calc(1deg) 0 0)", "oklch(50 calc(1deg) 0)",
+            "oklch(calc(1deg) 0 0)", "oklch(50 calc(1deg) 0)",
             "oklch(50 0 calc(50%))", "oklch(50 0 calc(90 + 90deg))", "oklch(50 0 50%)", "oklch(calc(1px) 0 0)",
-            "oklch(calc(1e999) 0 0)", "oklch(calc(1 / 0) 0 0)", "oklch(calc(NaN) 0 0)", "oklch(calc(1e308 * 10) 0 0)",
             "oklch(calc(1 0 0)", "oklch(calc(1)) 0 0)", "oklch(calc() 0 0)", "oklch(min(1, 2) 0 0)",
             "color(display-p3 calc(r) 0 0)", "color(srgb calc(r) 0 0)",
             "light-dark(oklch(calc(50) 0 0), red)", "color(--custom calc(1) 0 0)",

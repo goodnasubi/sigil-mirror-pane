@@ -21,6 +21,19 @@ class RelativeLabTests(unittest.TestCase):
         else:
             self.assertEqual(actual, expected)
 
+    def test_stage6hk_calc(self):
+        # 段6hk: 旧無効例を、百分率換算・最外層の処理を手計算した式と比較。
+        for expr, reference in (
+            ("lab(from red calc(10 + 20%) a b)", "lab(from red 30 a b)"),
+            ("lab(from red l calc(a + 10%) b)", "lab(from red l calc(a + 12.5) b)"),
+            ("lab(from red calc(l / 0) a b)", "lab(from red 100 a b)"),
+            ("lab(from red calc(1e400) a b)", "lab(from red 100 a b)"),
+        ):
+            with self.subTest(expr=expr):
+                expected = css_color(reference, "#ff0000")
+                self.assertIsNotNone(expected)
+                self.assertEqual(css_color(expr, "#ff0000"), expected)
+
     def test_minimal_repro(self):
         html = (
             '<table style="border-collapse:separate;border-spacing:0"><tr>'
@@ -134,12 +147,12 @@ class RelativeLabTests(unittest.TestCase):
         self.assertEqual(css_color(deferred_div), CurrentColorMix(deferred_div))
         self.assertEqual(css_color(deferred_div, "#00ff00"), "#777777")
 
-        # 解決時ゼロ除算フォールバック（opacity 併用・border 含む）
+        # 解決時ゼロ除算のクランプ（opacity 併用・border 含む）
         fail_html = (
             '<div style="color:black;opacity:0.5;border:1px solid lab(from currentcolor calc(1 / l) a b)">'
             '<span style="color:lab(from currentcolor calc(1 / l) a b)">X</span></div>'
         )
-        fail_ref = '<div style="color:black;opacity:0.5;border:1px solid currentcolor"><span>X</span></div>'
+        fail_ref = '<div style="color:black;opacity:0.5;border:1px solid white"><span style="color:white">X</span></div>'
         self.assertEqual(layout(fail_html.encode(), 400, 100), layout(fail_ref.encode(), 400, 100))
 
         # color 自身への指定・opacity 併用・表列 <col> とセル背景・アルファ 0 背景なし扱い
@@ -188,14 +201,10 @@ class RelativeLabTests(unittest.TestCase):
             "lab(from red l a 10deg)",
             "lab(from red l a b / 90deg)",
             "lab(from red calc(l + 120deg) a b)",
-            "lab(from red calc(10 + 20%) a b)",
-            "lab(from red l calc(a + 10%) b)",
             "lab(from red l calc(50% * 50%) b)",
             "lab(from red l calc(100 / 50%) b)",
-            "lab(from red calc(l / 0) a b)",
             "lab(from red calc(l + 10px) a b)",
             "lab(from red calc(l+10) a b)",
-            "lab(from red calc(1e400) a b)",
             "lab(from red calc(l a b)",
             "color(from red --custom r g b)",
             "color(from red --custom r g b)",

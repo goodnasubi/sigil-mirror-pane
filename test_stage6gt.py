@@ -20,6 +20,19 @@ class RelativeRgbTests(unittest.TestCase):
         else:
             self.assertEqual(actual, expected)
 
+    def test_stage6hk_calc(self):
+        # 段6hk: 旧無効例を、百分率換算・最外層の処理を手計算した式と比較。
+        for expr, reference in (
+            ("rgb(from red calc(r + 10%) g b)", "rgb(from red 280.5 g b)"),
+            ("rgb(from red calc(100 + 50%) g b)", "rgb(from red 227.5 g b)"),
+            ("rgb(from red calc(r / 0) g b)", "rgb(from red 255 g b)"),
+            ("rgb(from red calc(1e400) g b)", "rgb(from red 255 g b)"),
+        ):
+            with self.subTest(expr=expr):
+                expected = css_color(reference, "#ff0000")
+                self.assertIsNotNone(expected)
+                self.assertEqual(css_color(expr, "#ff0000"), expected)
+
     def test_minimal_repro(self):
         html = (
             '<table style="border-collapse:separate;border-spacing:0"><tr>'
@@ -177,14 +190,10 @@ class RelativeRgbTests(unittest.TestCase):
             "rgb(from red, r, g, b)",
             "rgb(r g b)",
             "rgb(from red r g h)",
-            "rgb(from red calc(r + 10%) g b)",
-            "rgb(from red calc(100 + 50%) g b)",
             "rgb(from red calc(50% * 50%) g b)",
             "rgb(from red calc(100 / 50%) g b)",
-            "rgb(from red calc(r / 0) g b)",
             "rgb(from red calc(r + 10px) g b)",
             "rgb(from red calc(r+10) g b)",
-            "rgb(from red calc(1e400) g b)",
             "rgb(from red calc(r g b)",
             "color(from red --custom r g b)",
             "color(from red --custom r g b)",
@@ -252,11 +261,13 @@ class RelativeRgbTests(unittest.TestCase):
         mix_expr = f"color-mix(in srgb, {expr}, white)"
         self.assertEqual(css_color(mix_expr), CurrentColorMix(mix_expr))
         self.assertEqual(css_color(mix_expr, "#ff0000"), "#c08080")
-        # ただし定数ゼロ除算は currentcolor があっても解析時に拒否する。
-        self.assertIsNone(css_color("rgb(from currentcolor calc(r / 0) g b)"))
-        self.assertIsNone(css_color("color-mix(in srgb, currentcolor, rgb(from red calc(1 / 0) 0 0))"))
+        # 段6hk: 定数ゼロ除算も currentcolor 解決後にクランプする。
+        for expr in ("rgb(from currentcolor calc(r / 0) g b)",
+                     "color-mix(in srgb, currentcolor, rgb(from red calc(1 / 0) 0 0))"):
+            self.assertEqual(css_color(expr), CurrentColorMix(expr))
+            self.assertEqual(css_color(expr, "#ff0000"), "#ff0000")
 
-        # P1 (5067768139): 遅延計算が解決時にゼロ除算等で失敗した場合も None を描画色へ流さずフォールバックする。
+        # 1 / (255 - 255) は正の無限大なので赤成分は 255。
         fail_html = (
             '<div style="color:red;opacity:0.5">Before'
             '<span style="color:rgb(from currentcolor calc(1 / (r - 255)) 0 0)">X</span>'
@@ -290,7 +301,7 @@ class RelativeRgbTests(unittest.TestCase):
 
         # P3 (5067768146): 百分率変換時の中間オーバーフローを防ぎ、変換後の有限性を検証する。
         self.assertEqual(css_color("rgb(from rgb(from red calc(1e306%) 0 0) calc(r / 1e306) 0 0)"), "#030000")
-        self.assertIsNone(css_color("rgb(from red calc(1e308%) 0 0)"))
+        self.assertEqual(css_color("rgb(from red calc(1e308%) 0 0)"), "#ff0000")
 
 
 if __name__ == "__main__":

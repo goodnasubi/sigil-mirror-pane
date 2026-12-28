@@ -21,6 +21,19 @@ class RelativeLchTests(unittest.TestCase):
         else:
             self.assertEqual(actual, expected)
 
+    def test_stage6hk_calc(self):
+        # 段6hk: 旧無効例を、百分率換算・最外層の処理を手計算した式と比較。
+        for expr, reference in (
+            ("lch(from red calc(l + 10%) c h)", "lch(from red calc(l + 10) c h)"),
+            ("lch(from red l calc(c + 10%) h)", "lch(from red l calc(c + 15) h)"),
+            ("lch(from red calc(l / 0) c h)", "lch(from red 100 c h)"),
+            ("lch(from red calc(1e400) c h)", "lch(from red 100 c h)"),
+        ):
+            with self.subTest(expr=expr):
+                expected = css_color(reference, "#ff0000")
+                self.assertIsNotNone(expected)
+                self.assertEqual(css_color(expr, "#ff0000"), expected)
+
     def test_minimal_repro(self):
         html = (
             '<table style="border-collapse:separate;border-spacing:0"><tr>'
@@ -161,12 +174,12 @@ class RelativeLchTests(unittest.TestCase):
         self.assertEqual(css_color(deferred_div), CurrentColorMix(deferred_div))
         self.assertEqual(css_color(deferred_div, "#00ff00"), "#777777")
 
-        # 解決時ゼロ除算フォールバック（opacity 併用・border 含む）
+        # 解決時ゼロ除算のクランプ（opacity 併用・border 含む）
         fail_html = (
             '<div style="color:black;opacity:0.5;border:1px solid lch(from currentcolor calc(1 / l) c h)">'
             '<span style="color:lch(from currentcolor calc(1 / l) c h)">X</span></div>'
         )
-        fail_ref = '<div style="color:black;opacity:0.5;border:1px solid currentcolor"><span>X</span></div>'
+        fail_ref = '<div style="color:black;opacity:0.5;border:1px solid white"><span style="color:white">X</span></div>'
         self.assertEqual(layout(fail_html.encode(), 400, 100), layout(fail_ref.encode(), 400, 100))
 
         # color 自身への指定・opacity 併用・表列 <col> とセル背景・アルファ 0 背景なし扱い
@@ -218,17 +231,13 @@ class RelativeLchTests(unittest.TestCase):
             "lch(from red l c calc(50%))",
             "lch(from red l c h / 90deg)",
             "lch(from red calc(l + 120deg) c h)",
-            "lch(from red calc(l + 10%) c h)",
-            "lch(from red l calc(c + 10%) h)",
             "lch(from red l c calc(h + 120deg))",
             "lch(from red l calc(50% * 50%) h)",
             "lch(from red l calc(100 / 50%) h)",
             "lch(from red l c calc(10deg * 2deg))",
             "lch(from red l c calc(10deg / 2deg))",
-            "lch(from red calc(l / 0) c h)",
             "lch(from red calc(l + 10px) c h)",
             "lch(from red calc(l+10) c h)",
-            "lch(from red calc(1e400) c h)",
             "lch(from red calc(l c h)",
             "color(from red --custom r g b)",
             "color(from red --custom r g b)",
