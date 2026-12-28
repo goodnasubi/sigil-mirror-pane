@@ -1532,7 +1532,7 @@ def _split_top_level_slash(text):
     return parts
 
 
-_REL_RGB_CALC_NUM = re.compile(r"((?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)(%|[A-Za-z_][A-Za-z0-9_-]*)?")
+_REL_RGB_CALC_NUM = re.compile(r"([+-]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)(%|[A-Za-z_][A-Za-z0-9_-]*)?")
 _REL_RGB_CALC_IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*")
 
 
@@ -1569,7 +1569,9 @@ def _parse_absolute_color(sides):
             values.append(None)
             continue
         if token.lower().startswith("calc(") and token.endswith(")"):
-            result = _eval_color_calc(token[5:-1], {}, (), strict_tokens=True)
+            result = _eval_color_calc(
+                token[5:-1], {}, (), basis=1.0, unbounded=index < 3, strict_tokens=True
+            )
             if result is None:
                 return None
             value, percent = result[1], result[0] == "p"
@@ -1615,7 +1617,9 @@ def _parse_absolute_rgb(sides):
             values.append(None)
             continue
         if token.lower().startswith("calc(") and token.endswith(")"):
-            result = _eval_color_calc(token[5:-1], {}, (), strict_tokens=True)
+            result = _eval_color_calc(
+                token[5:-1], {}, (), basis=limit, strict_tokens=True
+            )
             if result is None:
                 return None
             percent = result[0] == "p"
@@ -1666,7 +1670,8 @@ def _parse_absolute_hsl(sides, computed=False):
             continue
         if token.lower().startswith("calc(") and token.endswith(")"):
             result = _eval_color_calc(
-                token[5:-1], {}, (), allow_pct=not is_hue, allow_angle=is_hue, strict_tokens=True
+                token[5:-1], {}, (), allow_pct=not is_hue, allow_angle=is_hue,
+                basis=limit, strict_tokens=True
             )
             if result is None:
                 return None
@@ -1719,7 +1724,9 @@ def _parse_absolute_lab(sides, computed=False):
             values.append(None)
             continue
         if token.lower().startswith("calc(") and token.endswith(")"):
-            result = _eval_color_calc(token[5:-1], {}, (), strict_tokens=True)
+            result = _eval_color_calc(
+                token[5:-1], {}, (), basis=(100, 125, 125, 1)[index], unbounded=index in (1, 2), strict_tokens=True
+            )
             if result is None:
                 return None
             value, percent = result[1], result[0] == "p"
@@ -1767,7 +1774,9 @@ def _parse_absolute_lch(sides, computed=False, *, oklch=False):
             continue
         if token.lower().startswith("calc(") and token.endswith(")"):
             result = _eval_color_calc(
-                token[5:-1], {}, (), allow_pct=not is_hue, allow_angle=is_hue, strict_tokens=True
+                token[5:-1], {}, (), allow_pct=not is_hue, allow_angle=is_hue,
+                basis=((1, 0.4, None, 1) if oklch else (100, 150, None, 1))[index],
+                unbounded=index == 1, strict_tokens=True
             )
             if result is None:
                 return None
@@ -1823,7 +1832,9 @@ def _parse_absolute_oklab(sides, computed=False):
             values.append(None)
             continue
         if token.lower().startswith("calc(") and token.endswith(")"):
-            result = _eval_color_calc(token[5:-1], {}, (), strict_tokens=True)
+            result = _eval_color_calc(
+                token[5:-1], {}, (), basis=(1, 0.4, 0.4, 1)[index], unbounded=index in (1, 2), strict_tokens=True
+            )
             if result is None:
                 return None
             value, percent = result[1], result[0] == "p"
@@ -1876,7 +1887,8 @@ def _parse_absolute_hwb(sides):
         is_alpha = index == 3
         if token.lower().startswith("calc(") and token.endswith(")"):
             result = _eval_color_calc(
-                token[5:-1], {}, (), allow_pct=not is_hue, allow_angle=is_hue, strict_tokens=True
+                token[5:-1], {}, (), allow_pct=not is_hue, allow_angle=is_hue,
+                basis=1 if is_alpha else 100, strict_tokens=True
             )
             if result is None:
                 return None
@@ -1912,25 +1924,23 @@ def _parse_absolute_hwb(sides):
 
 
 def _eval_relative_color_calc(
-    expr_body, keywords, allowed_keywords, max_value, allow_pct=True, allow_angle=False, deferred=False
+    expr_body, keywords, allowed_keywords, max_value, allow_pct=True, allow_angle=False, unbounded=False
 ):
-    result = _eval_color_calc(expr_body, keywords, allowed_keywords, allow_pct, allow_angle, deferred)
+    result = _eval_color_calc(
+        expr_body, keywords, allowed_keywords, allow_pct, allow_angle,
+        basis=max_value, unbounded=unbounded,
+    )
     if result is None:
         return None
-    val = result[1] * (max_value / 100.0) if result[0] == "p" else result[1]
-    if not math.isfinite(val):
-        if not (deferred and result[2]):
-            return None
-        return 0.0
-    return val
+    return result[1] * (max_value / 100.0) if result[0] == "p" else result[1]
 
 
 def _eval_color_calc(
-    expr_body, keywords, allowed_keywords, allow_pct=True, allow_angle=False, deferred=False,
+    expr_body, keywords, allowed_keywords, allow_pct=True, allow_angle=False, *, basis, unbounded=False,
     strict_tokens=False,
 ):
     # CSS Color 5 §4.1〜§4.2 / CSS Values 4 §10.9: 成分キーワードはすべて数値型。
-    # 数値・百分率・角度は別型として扱い、加算・減算での混在や単位付き同士の乗除算は無効とする。
+    # 段6hk: 数値と百分率の加減算のみ、出力成分の基準による拡張を行う。
     tokens, i, n = [], 0, len(expr_body)
     while i < n:
         ch = expr_body[i]
@@ -1945,48 +1955,20 @@ def _eval_color_calc(
         elif ch in "()*/":
             tokens.append((ch,))
             i += 1
-        elif ch in "+-":
-            prev = tokens[-1] if tokens else None
-            sign = prev is None or prev[0] in ("(", "+", "-", "*", "/")
-            if sign and i + 1 < n and (expr_body[i + 1].isdigit() or expr_body[i + 1] == "."):
-                match = _REL_RGB_CALC_NUM.match(expr_body, i + 1)
-                if not match:
-                    return None
-                unit = None if match[2] is None else match[2].lower()
-                value = float(match[1]) * (-1.0 if ch == "-" else 1.0)
-                if not math.isfinite(value):
-                    return None
-                if unit is None:
-                    kind = "n"
-                elif unit == "%" and allow_pct:
-                    kind = "p"
-                elif unit in _ANGLE_UNITS and allow_angle:
-                    if unit == "grad":
-                        value *= 0.9
-                    elif unit == "rad":
-                        value = math.degrees(value)
-                    elif unit == "turn":
-                        value *= 360.0
-                    if not math.isfinite(value):
-                        return None
-                    kind = "a"
-                else:
-                    return None
-                tokens.append(("num", value, kind))
-                i = match.end()
-            elif not sign and i > 0 and expr_body[i - 1].isspace() and i + 1 < n and expr_body[i + 1].isspace():
-                tokens.append((ch,))
-                i += 1
-            else:
+        elif ch in "+-" and tokens and tokens[-1][0] not in ("(", "+", "-", "*", "/"):
+            if not (expr_body[i - 1].isspace() and i + 1 < n and expr_body[i + 1].isspace()):
                 return None
-        elif ch.isdigit() or ch == ".":
+            tokens.append((ch,))
+            i += 1
+        elif expr_body[i:i + 9].lower() == "-infinity":
+            tokens.append(("num", -math.inf, "n"))
+            i += 9
+        elif ch.isdigit() or ch in ".+-":
             match = _REL_RGB_CALC_NUM.match(expr_body, i)
             if not match:
                 return None
             unit = None if match[2] is None else match[2].lower()
-            value = float(match[1])
-            if not math.isfinite(value):
-                return None
+            value = float(match[1]) or 0.0  # リテラルの -0 は正のゼロ。
             if unit is None:
                 kind = "n"
             elif unit == "%" and allow_pct:
@@ -1998,8 +1980,6 @@ def _eval_color_calc(
                     value = math.degrees(value)
                 elif unit == "turn":
                     value *= 360.0
-                if not math.isfinite(value):
-                    return None
                 kind = "a"
             else:
                 return None
@@ -2010,11 +1990,15 @@ def _eval_color_calc(
             if not match:
                 return None
             ident = match[0].lower()
+            if ident in ("infinity", "nan"):
+                tokens.append(("num", float(ident), "n"))
+                i = match.end()
+                continue
             if ident not in allowed_keywords:
                 return None
             # CSS Color 5 §4.4: 計算式中の欠落成分は 0 として扱う。
             kw_val = keywords[ident]
-            tokens.append(("kw", 0.0 if kw_val is None else kw_val))
+            tokens.append(("num", 0.0 if kw_val is None else kw_val, "n"))
             i = match.end()
     if not tokens:
         return None
@@ -2030,15 +2014,17 @@ def _eval_color_calc(
             op = tokens[pos][0]
             pos += 1
             right = term(depth)
-            if right is None or right[0] != left[0]:
+            if right is None:
                 return None
-            has_kw = left[2] or right[2]
-            val = left[1] + right[1] if op == "+" else left[1] - right[1]
-            if not math.isfinite(val):
-                if not (deferred and has_kw):
+            if left[0] != right[0]:
+                if {left[0], right[0]} != {"n", "p"}:
                     return None
-                val = 0.0
-            left = (left[0], val, has_kw)
+                if left[0] == "p":
+                    left = ("n", left[1] / 100.0 * basis)
+                else:
+                    right = ("n", right[1] / 100.0 * basis)
+            val = left[1] + right[1] if op == "+" else left[1] - right[1]
+            left = (left[0], val)
         return left
 
     def term(depth):
@@ -2050,31 +2036,20 @@ def _eval_color_calc(
             right = factor(depth)
             if right is None:
                 return None
-            has_kw = left[2] or right[2]
             if op == "*":
                 if left[0] != "n" and right[0] != "n":
                     return None
                 kind = right[0] if left[0] == "n" else left[0]
                 val = left[1] * right[1]
-                if not math.isfinite(val):
-                    if not (deferred and has_kw):
-                        return None
-                    val = 0.0
-                left = (kind, val, has_kw)
+                left = (kind, val)
             else:
                 if right[0] != "n":
                     return None
-                if right[1] == 0.0:
-                    if not (deferred and right[2]):
-                        return None
-                    val = 0.0
-                else:
-                    val = left[1] / right[1]
-                    if not math.isfinite(val):
-                        if not (deferred and has_kw):
-                            return None
-                        val = 0.0
-                left = (left[0], val, has_kw)
+                # Python はゼロ除算で例外を投げる。符号付きゼロの逆数を使い、
+                # 0 × ±∞ は NaN として外側の式まで伝播させる。
+                val = (left[1] / right[1] if right[1] != 0.0
+                       else left[1] * math.copysign(math.inf, right[1]))
+                left = (left[0], val)
         return left
 
     def factor(depth):
@@ -2089,21 +2064,29 @@ def _eval_color_calc(
                 return None
             pos += 1
             return value
-        if token[0] == "kw":
-            pos += 1
-            return ("n", token[1], True)
         if token[0] == "num":
             pos += 1
-            return (token[2], token[1], False)
+            return (token[2], token[1])
         return None
 
     result = expr(0)
     if result is None or pos != len(tokens):
         return None
+    # CSS Values 4 §10.9.2: 最外層でのみ非有限値を解消する。
+    kind, value = result
+    scaled = value * (basis / 100.0) if kind == "p" else value
+    if value == 0.0 or math.isnan(scaled) or (allow_angle and math.isinf(scaled)):
+        return kind, 0.0
+    if math.isinf(scaled):
+        if unbounded:
+            # 無界の軸では変換行列・べき乗に余裕を残す単精度最大値を代用。
+            return "n", math.copysign(float.fromhex("0x1.fffffep127"), scaled)
+        upper = 100.0 if kind == "p" else basis
+        return kind, upper if scaled > 0 else 0.0
     return result
 
 
-def _parse_relative_rgb_channel(token, keywords, max_value, deferred=False):
+def _parse_relative_rgb_channel(token, keywords, max_value):
     lower = token.lower()
     if lower == "none":
         return True, None
@@ -2112,7 +2095,7 @@ def _parse_relative_rgb_channel(token, keywords, max_value, deferred=False):
     if lower.startswith("calc(") and token.endswith(")"):
         val = _eval_relative_color_calc(
             token[token.index("(") + 1:-1], keywords, ("r", "g", "b", "alpha"), max_value,
-            allow_pct=True, allow_angle=False, deferred=deferred,
+            allow_pct=True, allow_angle=False,
         )
         return (False, None) if val is None else (True, val)
     match = RGB_COMPONENT.fullmatch(token)
@@ -2144,7 +2127,6 @@ def _parse_relative_rgb(sides, head_tokens, depth=1, current_color=None, used_cu
         return None
     if origin_used_current[0] and used_current is not None:
         used_current[0] = True
-    deferred = current_color is None and origin_used_current[0]
     orig_r, orig_g, orig_b, orig_a = origin
     keywords = {
         "r": None if orig_r is None else orig_r * 255.0,
@@ -2154,14 +2136,14 @@ def _parse_relative_rgb(sides, head_tokens, depth=1, current_color=None, used_cu
     }
     channels = []
     for token in head_tokens[2:]:
-        ok, val = _parse_relative_rgb_channel(token, keywords, 255.0, deferred=deferred)
+        ok, val = _parse_relative_rgb_channel(token, keywords, 255.0)
         if not ok:
             return None
         channels.append(val)
     if alpha_token is None:
         alpha = orig_a
     else:
-        ok, a_val = _parse_relative_rgb_channel(alpha_token, keywords, 1.0, deferred=deferred)
+        ok, a_val = _parse_relative_rgb_channel(alpha_token, keywords, 1.0)
         if not ok:
             return None
         alpha = None if a_val is None else max(0.0, min(1.0, a_val))
@@ -2183,7 +2165,7 @@ def _parse_relative_rgb_css_color(value, sides, head_tokens, current_color=None)
 
 
 def _parse_relative_polar_channel(
-    token, keywords, allowed_keywords, is_hue=False, max_value=100.0, deferred=False
+    token, keywords, allowed_keywords, is_hue=False, max_value=100.0, deferred=False, unbounded=False
 ):
     lower = token.lower()
     if lower == "none":
@@ -2197,7 +2179,7 @@ def _parse_relative_polar_channel(
     if lower.startswith("calc(") and token.endswith(")"):
         val = _eval_relative_color_calc(
             token[token.index("(") + 1:-1], keywords, allowed_keywords, max_value,
-            allow_pct=not is_hue, allow_angle=is_hue, deferred=deferred,
+            allow_pct=not is_hue, allow_angle=is_hue, unbounded=unbounded,
         )
         if val is None:
             return False, None
@@ -2391,12 +2373,12 @@ def _parse_relative_lab(sides, head_tokens, depth=1, current_color=None, used_cu
     if not ok_l:
         return None
     ok_a, a_val = _parse_relative_polar_channel(
-        head_tokens[3], keywords, allowed, is_hue=False, max_value=125.0, deferred=deferred
+        head_tokens[3], keywords, allowed, is_hue=False, max_value=125.0, unbounded=True, deferred=deferred
     )
     if not ok_a:
         return None
     ok_b, b_val = _parse_relative_polar_channel(
-        head_tokens[4], keywords, allowed, is_hue=False, max_value=125.0, deferred=deferred
+        head_tokens[4], keywords, allowed, is_hue=False, max_value=125.0, unbounded=True, deferred=deferred
     )
     if not ok_b:
         return None
@@ -2460,7 +2442,7 @@ def _parse_relative_oklab(sides, head_tokens, depth=1, current_color=None, used_
     # 百分率の 100% は L が 1.0、a・b が 0.4。
     for token, max_value in zip(head_tokens[2:], (1.0, 0.4, 0.4)):
         ok, val = _parse_relative_polar_channel(
-            token, keywords, allowed, is_hue=False, max_value=max_value, deferred=deferred
+            token, keywords, allowed, is_hue=False, max_value=max_value, unbounded=max_value != 1.0, deferred=deferred
         )
         if not ok:
             return None
@@ -2531,7 +2513,7 @@ def _parse_relative_oklch(sides, head_tokens, depth=1, current_color=None, used_
     if not ok_l:
         return None
     ok_c, c_val = _parse_relative_polar_channel(
-        head_tokens[3], keywords, allowed, is_hue=False, max_value=0.4, deferred=deferred
+        head_tokens[3], keywords, allowed, is_hue=False, max_value=0.4, unbounded=True, deferred=deferred
     )
     if not ok_c:
         return None
@@ -2610,7 +2592,7 @@ def _parse_relative_lch(sides, head_tokens, depth=1, current_color=None, used_cu
     if not ok_l:
         return None
     ok_c, c_val = _parse_relative_polar_channel(
-        head_tokens[3], keywords, allowed, is_hue=False, max_value=150.0, deferred=deferred
+        head_tokens[3], keywords, allowed, is_hue=False, max_value=150.0, unbounded=True, deferred=deferred
     )
     if not ok_c:
         return None
@@ -2706,7 +2688,7 @@ def _parse_relative_color(sides, head_tokens, depth=1, current_color=None, used_
     channels = []
     for token in head_tokens[3:6]:
         ok, val = _parse_relative_polar_channel(
-            token, keywords, allowed, is_hue=False, max_value=1.0, deferred=deferred
+            token, keywords, allowed, is_hue=False, max_value=1.0, unbounded=True, deferred=deferred
         )
         if not ok:
             return None

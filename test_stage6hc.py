@@ -18,6 +18,21 @@ class AbsoluteHslCalcTests(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertEqual(css_color(value), want)
 
+    def test_stage6hk_calc(self):
+        # 段6hk: 旧無効例を、百分率換算・最外層の処理を手計算した式と比較。
+        for expr, reference in (
+            ("hsl(120 calc(50 + 50%) 50%)", "hsl(120 100 50%)"),
+            ("hsl(120 100% 50% / calc(1 + 1%))", "hsl(120 100% 50% / 1)"),
+            ("hsl(calc(1e999) 100% 50%)", "hsl(0 100% 50%)"),
+            ("hsl(calc(1e308 * 10) 100% 50%)", "hsl(0 100% 50%)"),
+            ("hsl(calc(1 / 0) 100% 50%)", "hsl(0 100% 50%)"),
+            ("hsl(calc(NaN) 100% 50%)", "hsl(0 100% 50%)"),
+        ):
+            with self.subTest(expr=expr):
+                expected = css_color(reference, "#ff0000")
+                self.assertIsNotNone(expected)
+                self.assertEqual(css_color(expr, "#ff0000"), expected)
+
     def test_hue(self):
         self.check([
             ("hsl(calc(360 / 3) 100% 50%)", expected(120, 100, 50)),
@@ -123,10 +138,10 @@ class AbsoluteHslCalcTests(unittest.TestCase):
     def test_invalid_declarations_ignored(self):
         for bad in (
             "hsl(h s l)", "hsl(calc(h) 100% 50%)", "hsl(120 calc(s) 50%)", "hsl(120 100% 50% / calc(alpha))",
-            "hsl(calc(120 + 30deg) 100% 50%)", "hsl(120 calc(50 + 50%) 50%)", "hsl(120 100% 50% / calc(1 + 1%))",
+            "hsl(calc(120 + 30deg) 100% 50%)",
             "hsl(calc(50%) 100% 50%)", "hsl(120 calc(90deg) 50%)", "hsl(120 100% 50% / calc(1deg))",
-            "hsl(calc(1px) 100% 50%)", "hsl(calc(1e999) 100% 50%)", "hsl(calc(1e308 * 10) 100% 50%)",
-            "hsl(calc(1 / 0) 100% 50%)", "hsl(calc(NaN) 100% 50%)", "hsl(calc(1 100% 50%)", "hsl(calc(1)) 100% 50%)",
+            "hsl(calc(1px) 100% 50%)",
+            "hsl(calc(1 100% 50%)", "hsl(calc(1)) 100% 50%)",
             "hsl(calc() 100% 50%)", "hsl(calc(1) 100%)", "hsl(calc(1) 100% 50% 1)", "hsl(calc(1), 100%)",
             "hsl(calc(1) 100% 50% / calc(1) calc(1))", "hsl(calc(1),, 100%, 50%)", "hsl(min(1, 2) 100% 50%)",
             "hwba(calc(120) 0% 0%)", "lab(calc(50deg) 0 0)", "lch(calc(l) 0 0)", "oklab(calc(l) 0 0)",

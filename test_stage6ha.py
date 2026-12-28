@@ -99,6 +99,21 @@ class RelativeColorFuncTests(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertEqual(css_color(value), expected)
 
+    def test_stage6hk_calc(self):
+        # 段6hk: 旧無効例を、百分率換算・最外層の処理を手計算した式と比較。
+        for expr, reference in (
+            ("color(from red srgb calc(r + 10%) g b)", "color(from red srgb 1.1 g b)"),
+            ("color(from red xyz calc(x + 10%) y z)", "color(from red xyz calc(x + .1) y z)"),
+            ("color(from red srgb calc(r / 0) g b)", "color(from red srgb 3.4028234663852886e38 g b)"),
+            ("color(from currentcolor srgb calc(r / 0) g b)", "color(from currentcolor srgb 3.4028234663852886e38 g b)"),
+            ("color(from red srgb calc(1e400) g b)", "color(from red srgb 3.4028234663852886e38 g b)"),
+            ("color(from color(srgb-linear 1e308 0 0) srgb-linear calc(r * 2) g b)", "color(from color(srgb-linear 1e308 0 0) srgb-linear 3.4028234663852886e38 g b)"),
+        ):
+            with self.subTest(expr=expr):
+                expected = css_color(reference, "#ff0000")
+                self.assertIsNotNone(expected)
+                self.assertEqual(css_color(expr, "#ff0000"), expected)
+
     def test_keywords_and_spaces_match_independent_values(self):
         pr, pg, pb = srgb_to_p3(1.0, 0.5, 0.25)
         x65, y65, z65 = srgb_to_xyz65(1.0, 0.5, 0.25)
@@ -314,11 +329,6 @@ class RelativeColorFuncTests(unittest.TestCase):
             "color(from red srgb r g b / 1 1)",
             "color(from red srgb r g b / 1 / 1)",
             # calc() の型混在・単位・非有限値・括弧不整合
-            "color(from red srgb calc(r + 10%) g b)",
-            "color(from red xyz calc(x + 10%) y z)",
-            "color(from red srgb calc(r / 0) g b)",
-            "color(from currentcolor srgb calc(r / 0) g b)",
-            "color(from red srgb calc(1e400) g b)",
             "color(from red srgb 1e999 g b)",
             "color(from red srgb NaN g b)",
             "color(from red srgb 10deg g b)",
@@ -330,7 +340,6 @@ class RelativeColorFuncTests(unittest.TestCase):
             "color(from color(--custom 1 0 0) srgb r g b)",
             "color(from color(srgb 1e200 0 0) display-p3 r g b)",
             "color(from color(srgb 1e200 0 0) srgb-linear r g b)",
-            "color(from color(srgb-linear 1e308 0 0) srgb-linear calc(r * 2) g b)",
             "light-dark(red, blue)",
         ):
             with self.subTest(bad=bad):

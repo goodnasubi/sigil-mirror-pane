@@ -83,6 +83,20 @@ class AbsoluteColorCalcTests(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertEqual(css_color(value), want)
 
+    def test_stage6hk_calc(self):
+        # 段6hk: 旧無効例を、百分率換算・最外層の処理を手計算した式と比較。
+        for expr, reference in (
+            ("color(srgb calc(0.5 + 10%) 0 0)", "color(srgb .6 0 0)"),
+            ("color(srgb calc(1e999) 0 0)", "color(srgb 3.4028234663852886e38 0 0)"),
+            ("color(srgb calc(1 / 0) 0 0)", "color(srgb 3.4028234663852886e38 0 0)"),
+            ("color(srgb calc(NaN) 0 0)", "color(srgb 0 0 0)"),
+            ("color(srgb calc(1e308 * 10) 0 0)", "color(srgb 3.4028234663852886e38 0 0)"),
+        ):
+            with self.subTest(expr=expr):
+                expected = css_color(reference, "#ff0000")
+                self.assertIsNotNone(expected)
+                self.assertEqual(css_color(expr, "#ff0000"), expected)
+
     def test_components_in_every_space(self):
         for space in SPACES:
             self.check([
@@ -164,10 +178,9 @@ class AbsoluteColorCalcTests(unittest.TestCase):
             "color(srgb, 1, 0, 0)", "color(srgb calc(1), 0, 0)", "color(--x calc(1) 0 0)", "color(foo calc(1) 0 0)",
             "color(calc(1) 0 0)", "color(srgb calc(1) 0)", "color(srgb calc(1) 0 0 0)",
             "color(srgb calc(1) 0 0 /)", "color(srgb calc(1) 0 0 / calc(1) calc(1))", "color(srgb calc(1) 0 0 / 1 / 1)",
-            # 数値と百分率の加減算は、既存の calc() 評価器の制限で無効。
-            "color(srgb calc(0.5 + 10%) 0 0)", "color(srgb calc(1deg) 0 0)", "color(srgb 0 0 0 / calc(1deg))",
-            "color(srgb calc(1px) 0 0)", "color(srgb calc(1e999) 0 0)", "color(srgb calc(1 / 0) 0 0)",
-            "color(srgb calc(NaN) 0 0)", "color(srgb calc(1e308 * 10) 0 0)", "color(srgb calc(1 0 0)",
+            "color(srgb calc(1deg) 0 0)", "color(srgb 0 0 0 / calc(1deg))",
+            "color(srgb calc(1px) 0 0)",
+            "color(srgb calc(1 0 0)",
             "color(srgb calc(1)) 0 0)", "color(srgb calc() 0 0)", "color(srgb min(1, 2) 0 0)",
             "light-dark(color(srgb calc(1) 0 0), red)",
         ):

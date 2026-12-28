@@ -62,6 +62,19 @@ class RelativeOklchTests(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertEqual(css_color(value), expected)
 
+    def test_stage6hk_calc(self):
+        # 段6hk: 旧無効例を、百分率換算・最外層の処理を手計算した式と比較。
+        for expr, reference in (
+            ("oklch(from red calc(l + 10%) c h)", "oklch(from red calc(l + .1) c h)"),
+            ("oklch(from red l calc(c + 10%) h)", "oklch(from red l calc(c + .04) h)"),
+            ("oklch(from red calc(l / 0) c h)", "oklch(from red 1 c h)"),
+            ("oklch(from red calc(1e400) c h)", "oklch(from red 1 c h)"),
+        ):
+            with self.subTest(expr=expr):
+                expected = css_color(reference, "#ff0000")
+                self.assertIsNotNone(expected)
+                self.assertEqual(css_color(expr, "#ff0000"), expected)
+
     def test_keywords_match_independent_values(self):
         l, c, h = to_oklch(255, 0, 0)
         self.check([
@@ -189,9 +202,9 @@ class RelativeOklchTests(unittest.TestCase):
             "oklch(from)", "oklch(from red)", "oklch(from red l c)", "oklch(from red l c h h)",
             "oklch(from red, l, c, h)", "oklch(l c h)", "oklcha(from red l c h)", "oklch(from red r c h)",
             "oklch(from red l a b)", "oklch(from red l c w)", "oklch(from red l c h /)",
-            "oklch(from red l c h / 1 1)", "oklch(from red l c h / 1 / 1)", "oklch(from red calc(l + 10%) c h)",
-            "oklch(from red l calc(c + 10%) h)", "oklch(from red l c calc(h + 120deg))", "oklch(from red l c 50%)",
-            "oklch(from red l 10deg h)", "oklch(from red calc(l / 0) c h)", "oklch(from red calc(1e400) c h)",
+            "oklch(from red l c h / 1 1)", "oklch(from red l c h / 1 / 1)",
+            "oklch(from red l c calc(h + 120deg))", "oklch(from red l c 50%)",
+            "oklch(from red l 10deg h)",
             "oklch(from red 1e999 c h)", "oklch(from red NaN c h)", "oklch(from red l c 1px)",
             "oklch(from red calc(l c h)", "oklch(from notacolor l c h)", "oklch(from light-dark(red, blue) l c h)",
             "oklch(from color(--custom 1 0 0) l c h)", "oklch(from color(srgb 1e200 0 0) l c h)",

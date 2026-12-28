@@ -52,6 +52,19 @@ class RelativeOklabTests(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertEqual(css_color(value), expected)
 
+    def test_stage6hk_calc(self):
+        # 段6hk: 旧無効例を、百分率換算・最外層の処理を手計算した式と比較。
+        for expr, reference in (
+            ("oklab(from red calc(l + 10%) a b)", "oklab(from red calc(l + .1) a b)"),
+            ("oklab(from red calc(a + 10%) a b)", "oklab(from red calc(a + .1) a b)"),
+            ("oklab(from red calc(l / 0) a b)", "oklab(from red 1 a b)"),
+            ("oklab(from red calc(1e400) a b)", "oklab(from red 1 a b)"),
+        ):
+            with self.subTest(expr=expr):
+                expected = css_color(reference, "#ff0000")
+                self.assertIsNotNone(expected)
+                self.assertEqual(css_color(expr, "#ff0000"), expected)
+
     def test_keywords_match_independent_values(self):
         l, a, b = to_oklab(255, 0, 0)
         self.check([
@@ -172,9 +185,8 @@ class RelativeOklabTests(unittest.TestCase):
             "oklab(from)", "oklab(from red)", "oklab(from red l a)", "oklab(from red l a b b)",
             "oklab(from red, l, a, b)", "oklab(l a b)", "oklab(from red r a b)", "oklab(from red l c h)",
             "oklab(from red l a w)", "oklab(from red l a b /)", "oklab(from red l a b / 1 1)",
-            "oklab(from red l a b / 1 / 1)", "oklab(from red calc(l + 10%) a b)",
-            "oklab(from red calc(a + 10%) a b)", "oklab(from red calc(l / 0) a b)",
-            "oklab(from red calc(1e400) a b)", "oklab(from red 1e999 a b)", "oklab(from red NaN a b)",
+            "oklab(from red l a b / 1 / 1)",
+            "oklab(from red 1e999 a b)", "oklab(from red NaN a b)",
             "oklab(from red l 1px b)", "oklab(from red l a 10deg)", "oklab(from red calc(l a b)",
             "oklab(from notacolor l a b)", "oklab(from light-dark(red, blue) l a b)",
             "oklab(from color(--custom 1 0 0) l a b)", "oklab(from color(srgb 1e200 0 0) l a b)",

@@ -26,6 +26,21 @@ class AbsoluteHwbCalcTests(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertEqual(css_color(value), want)
 
+    def test_stage6hk_calc(self):
+        # 段6hk: 旧無効例を、百分率換算・最外層の処理を手計算した式と比較。
+        for expr, reference in (
+            ("hwb(120 calc(10 + 10%) 0%)", "hwb(120 20 0%)"),
+            ("hwb(120 0% 0% / calc(1 + 1%))", "hwb(120 0% 0% / 1)"),
+            ("hwb(calc(1e999) 0% 0%)", "hwb(0 0% 0%)"),
+            ("hwb(calc(1e308 * 10) 0% 0%)", "hwb(0 0% 0%)"),
+            ("hwb(calc(1 / 0) 0% 0%)", "hwb(0 0% 0%)"),
+            ("hwb(calc(NaN) 0% 0%)", "hwb(0 0% 0%)"),
+        ):
+            with self.subTest(expr=expr):
+                expected = css_color(reference, "#ff0000")
+                self.assertIsNotNone(expected)
+                self.assertEqual(css_color(expr, "#ff0000"), expected)
+
     def test_hue(self):
         self.check([
             ("hwb(calc(360 / 3) 0% 0%)", expected_hwb(120, 0, 0)),
@@ -144,12 +159,11 @@ class AbsoluteHwbCalcTests(unittest.TestCase):
             "hwba(120 0% 0%)", "hwba(calc(120) 0% 0% / calc(0.5))",
             "hwb(calc(120), 0%, 0%)", "hwb(120, calc(0%), 0%)", "hwb(calc(120), 0%, 0%, calc(0.5))",
             # calc() 内の型の混在・不正な型
-            "hwb(calc(120 + 30deg) 0% 0%)", "hwb(120 calc(10 + 10%) 0%)",
-            "hwb(120 0% 0% / calc(1 + 1%))", "hwb(calc(50%) 0% 0%)",
+            "hwb(calc(120 + 30deg) 0% 0%)",
+            "hwb(calc(50%) 0% 0%)",
             "hwb(120 calc(90deg) 0%)", "hwb(120 0% calc(1turn))", "hwb(120 0% 0% / calc(1deg))",
-            # 未知の単位・非有限値・括弧不整合・成分不足/過剰
-            "hwb(calc(1px) 0% 0%)", "hwb(calc(1e999) 0% 0%)", "hwb(calc(1e308 * 10) 0% 0%)",
-            "hwb(calc(1 / 0) 0% 0%)", "hwb(calc(NaN) 0% 0%)",
+            # 未知の単位・括弧不整合・成分不足/過剰
+            "hwb(calc(1px) 0% 0%)",
             "hwb(calc(1 0% 0%)", "hwb(calc(1)) 0% 0%)", "hwb(calc() 0% 0%)",
             "hwb(calc(1) 0%)", "hwb(calc(1) 0% 0% 1)", "hwb(calc(1) 0% 0% / )",
             "hwb(calc(1) 0% 0% / calc(1) calc(1))", "hwb(min(1, 2) 0% 0%)",

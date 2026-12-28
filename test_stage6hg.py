@@ -30,6 +30,23 @@ class AbsoluteOklabCalcTests(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertEqual(css_color(value), want)
 
+    def test_stage6hk_calc(self):
+        # 段6hk: 旧無効例を、百分率換算・最外層の処理を手計算した式と比較。
+        for expr, reference in (
+            ("oklab(calc(0.5 + 10%) 0 0)", "oklab(.6 0 0)"),
+            ("oklab(0.5 calc(0.1 + 10%) 0)", "oklab(0.5 .14 0)"),
+            ("oklab(0.5 0 0 / calc(0.5 + 10%))", "oklab(0.5 0 0 / .6)"),
+            ("oklab(calc(1e999) 0 0)", "oklab(1 0 0)"),
+            ("oklab(calc(1 / 0) 0 0)", "oklab(1 0 0)"),
+            ("oklab(calc(NaN) 0 0)", "oklab(0 0 0)"),
+            ("oklab(calc(1e308 * 10) 0 0)", "oklab(1 0 0)"),
+            ("oklab(0.5 calc(1e308 * 10) 0)", "oklab(0.5 3.4028234663852886e38 0)"),
+        ):
+            with self.subTest(expr=expr):
+                expected = css_color(reference, "#ff0000")
+                self.assertIsNotNone(expected)
+                self.assertEqual(css_color(expr, "#ff0000"), expected)
+
     def test_lightness_and_ab(self):
         base = expected(0.5, 0.2, -0.1)
         self.check([
@@ -139,14 +156,9 @@ class AbsoluteOklabCalcTests(unittest.TestCase):
             "oklab(calc(0.5) 0.2)", "oklab(calc(0.5) 0.2 -0.1 1)",
             "oklab(calc(0.5) 0.2 -0.1 /)", "oklab(calc(0.5) 0.2 -0.1 / calc(1) calc(1))",
             "oklab(calc(0.5) 0.2 -0.1 / 1 / 1)",
-            # 数値と百分率の加減算は、既存の calc() 評価器の制限で無効。
-            "oklab(calc(0.5 + 10%) 0 0)", "oklab(0.5 calc(0.1 + 10%) 0)", "oklab(0.5 0 0 / calc(0.5 + 10%))",
             # 角度・未知の単位は無効。
             "oklab(calc(1deg) 0 0)", "oklab(0.5 calc(1deg) 0)", "oklab(0.5 0 calc(0.5turn))",
             "oklab(0.5 0 0 / calc(1rad))", "oklab(calc(1px) 0 0)", "oklab(0.5 calc(1em) 0)",
-            # 非有限値は既存評価器の制限で無効。
-            "oklab(calc(1e999) 0 0)", "oklab(calc(1 / 0) 0 0)", "oklab(calc(NaN) 0 0)",
-            "oklab(calc(1e308 * 10) 0 0)", "oklab(0.5 calc(1e308 * 10) 0)",
             # 括弧不整合・空・未対応関数。
             "oklab(calc(0.5 0 0)", "oklab(calc(0.5)) 0 0)", "oklab(calc() 0 0)", "oklab(min(0.5, 1) 0 0)",
             # 他色関数の未対応絶対形 calc()・light-dark()・カスタム色空間。
