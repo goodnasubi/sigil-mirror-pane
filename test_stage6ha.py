@@ -356,7 +356,7 @@ class RelativeColorFuncTests(unittest.TestCase):
             ("color(display-p3-linear 1 0 0)", "#ff0000"),
             ("color(a98-rgb 0.5 0.25 0.25)", "#923e3e"),
             ("color(prophoto-rgb 0.5 0.5 0.5)", "#929292"),
-            ("color(rec2020 0.5 0.25 0.25)", "#a6434d"),
+            ("color(rec2020 0.5 0.25 0.25)", "#932333"),
             ("color(xyz 0.95047 1 1.08883)", "#ffffff"),
             ("color(xyz-d50 0.96430 1 0.82510)", "#ffffff"),
             ("color(xyz-d65 0.95047 1 1.08883)", "#ffffff"),

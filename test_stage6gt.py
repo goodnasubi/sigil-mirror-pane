@@ -87,7 +87,7 @@ class RelativeRgbTests(unittest.TestCase):
             ("rgb(from color(display-p3-linear 0.5 0.5 0.5) r g b)", "#bcbcbc"),
             ("rgb(from color(a98-rgb 0.5 0.25 0.25) r g b)", "#923e3e"),
             ("rgb(from color(prophoto-rgb 0.5 0.25 0.25) r g b)", "#bb3550"),
-            ("rgb(from color(rec2020 0.5 0.25 0.25) r g b)", "#a6434d"),
+            ("rgb(from color(rec2020 0.5 0.25 0.25) r g b)", "#932333"),
             ("rgb(from color(xyz 0.472 0.372 0.131) r g b)", "#f38854"),
             ("rgb(from color(xyz-d50 0.482 0.385 0.105) r g b)", "#ec8e56"),
             ("rgb(from transparent r g b)", ("#000000", 0.0)),

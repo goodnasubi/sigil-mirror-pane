@@ -139,7 +139,7 @@ class ColorMixXyzD65Tests(unittest.TestCase):
             ("color-mix(in xyz-d50, rgb(none 0 0), blue)", "#8200bc"),
             ("color-mix(in display-p3, red 30%, blue)", "#4d08bd"),
             ("color-mix(in display-p3-linear, red 30%, blue)", "#9500da"),
-            ("color-mix(in rec2020, red 30%, blue)", "#7711bf"),
+            ("color-mix(in rec2020, red 30%, blue)", "#7610bd"),
             ("color(xyz-d65 0 0.5 0)", "#00f800"),
             ("transparent", None),
         ]:

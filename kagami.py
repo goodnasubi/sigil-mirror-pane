@@ -1000,25 +1000,17 @@ _REC2020_TO_SRGB_ROWS = (
     (-0.12455047452159074, 1.1328998971259603, -0.008349422604369477),
     (-0.018150763354905303, -0.10057889800800739, 1.1187296613629127),
 )
-_REC2020_ALPHA = 1.09929682680944
-_REC2020_BETA = 0.018053968510807
-_REC2020_EXPONENT = 1 / 0.45
+_REC2020_EXPONENT = 2.4
 
 
 def _rec2020_to_linear(c):
-    # BT.2020 伝達関数の逆変換（CSS Color 4 §10.5 lin_2020）。線形区間は |c| < 4.5β（順変換側の境界 β ではない）。
-    mag = abs(c)
-    if mag < _REC2020_BETA * 4.5:
-        return c / 4.5
-    return math.copysign(((mag + _REC2020_ALPHA - 1) / _REC2020_ALPHA) ** _REC2020_EXPONENT, c)
+    # ITU-R BT.1886 ガンマ 2.4 伝達関数の逆変換（CSS Color 4 §10.8 / §19 lin_2020）。
+    return math.copysign(abs(c) ** _REC2020_EXPONENT, c)
 
 
 def _linear_to_rec2020(c):
-    # BT.2020 伝達関数の順変換（CSS Color 4 §10.8 / §19 gam_2020）。
-    mag = abs(c)
-    if mag > _REC2020_BETA:
-        return math.copysign(_REC2020_ALPHA * (mag ** 0.45) - (_REC2020_ALPHA - 1), c)
-    return 4.5 * c
+    # ITU-R BT.1886 ガンマ 2.4 伝達関数の順変換（CSS Color 4 §10.8 / §19 gam_2020）。
+    return math.copysign(abs(c) ** (1 / _REC2020_EXPONENT), c)
 
 
 # 段6fm: XYZ (D65) -> 線形 sRGB（CSS Color 4 §19 の有理数行列。段6fc〜6fk の lab()/lch()/oklab()/oklch() と同じ行列）。

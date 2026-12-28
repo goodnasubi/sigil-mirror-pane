@@ -195,7 +195,7 @@ class ColorMixHslTests(unittest.TestCase):
         self.assertEqual(css_color("color-mix(in display-p3-linear, red 30%, blue)"), "#9500da")
         self.assertEqual(css_color("color-mix(in a98-rgb, red 30%, blue)"), "#4b00b4")
         self.assertEqual(css_color("color-mix(in prophoto-rgb, red 30%, blue)"), "#9303c6")
-        self.assertEqual(css_color("color-mix(in rec2020, red 30%, blue)"), "#7711bf")
+        self.assertEqual(css_color("color-mix(in rec2020, red 30%, blue)"), "#7610bd")
         html = b'<div style="color:#112233;background-color:transparent;border:1px solid currentcolor">A</div>'
         runs = layout(html, 320, 100)
         self.assertEqual(fills(runs), [])

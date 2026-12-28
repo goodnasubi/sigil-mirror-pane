@@ -27,10 +27,10 @@ class ColorRec2020SyntaxTests(unittest.TestCase):
     def test_minimal_repro_table_cell(self):
         # 最小再現: セルAの背景(color(rec2020 1 0 0) = sRGB ガマット外で切り詰め #ff0000, a=0.5 -> 白下地で #ff8080)・
         # 文字(color(rec2020 0 0 1) = #0000ff, a=0.5 -> #8080ff)・
-        # 枠(color(rec2020 0 0.5 0) = #009400, a=0.5 -> #80ca80) が白下地と合成され、セルBは既定色のまま。
+        # 枠(color(rec2020 0 0.5 0) = #008000, a=0.5 -> #80c080) が白下地と合成され、セルBは既定色のまま。
         self.assertEqual(
             (css_color("color(rec2020 1 0 0)"), css_color("color(rec2020 0 0 1)"), css_color("color(rec2020 0 0.5 0)")),
-            ("#ff0000", "#0000ff", "#009400"),
+            ("#ff0000", "#0000ff", "#008000"),
         )
         html = (
             '<table style="border-collapse:separate;border-spacing:0"><tr>'
@@ -43,7 +43,7 @@ class ColorRec2020SyntaxTests(unittest.TestCase):
             '<table style="border-collapse:separate;border-spacing:0"><tr>'
             '<td style="background-color:rgba(255,0,0,0.5);'
             'color:rgba(0,0,255,0.5);'
-            'border:1px solid rgba(0,148,0,0.5)">A</td>'
+            'border:1px solid rgba(0,128,0,0.5)">A</td>'
             '<td>B</td></tr></table>'
         )
         runs = layout(html.encode(), 320, 100)
@@ -55,26 +55,26 @@ class ColorRec2020SyntaxTests(unittest.TestCase):
         self.assertEqual(a["color"], "#8080ff")
         self.assertFalse(a.get("background"))
         self.assertEqual(borders(runs), borders(ref_runs))
-        self.assertEqual([line[3] for line in borders(runs)[0][4]], ["#80ca80"] * 4)
+        self.assertEqual([line[3] for line in borders(runs)[0][4]], ["#80c080"] * 4)
         self.assertEqual(text_run(runs, "B")["color"], "#000000")
 
     def test_forms_across_properties(self):
         # 空白区切り＋/ のアルファ、数値・割合（100% = 1.0）、色空間名・関数名の大文字小文字、余分な空白、
         # 16進表記・色名・rgba() との対照。color / background-color / 枠色のすべてで同じ。
         cases = [
-            ("m1", "color(rec2020 0.5 0.25 0.25)", "#a6434d"),
-            ("m2", "color(rec2020 50% 25% 25%)", "#a6434d"),
-            ("m3", "color(rec2020 0.5 25% 0.25)", "#a6434d"),
-            ("m4", "COLOR(REC2020 0.5 0.25 0.25)", "#a6434d"),
-            ("m5", "Color(REC2020 0.5 0.25 0.25)", "#a6434d"),
-            ("m6", "color(  rec2020   0.5   0.25   0.25  )", "#a6434d"),
-            ("m7", "color(rec2020 0.5 0.25 0.25 / 0.5)", "#d2a1a6"),
-            ("m8", "color(rec2020 0.5 0.25 0.25/50%)", "#d2a1a6"),
-            ("m9", "color(rec2020 .5 .25 .25)", "#a6434d"),
-            ("m10", "color(rec2020 5e-1 2.5e-1 2.5e-1)", "#a6434d"),
-            ("hex_ref", "#a6434d", "#a6434d"),
+            ("m1", "color(rec2020 0.5 0.25 0.25)", "#932333"),
+            ("m2", "color(rec2020 50% 25% 25%)", "#932333"),
+            ("m3", "color(rec2020 0.5 25% 0.25)", "#932333"),
+            ("m4", "COLOR(REC2020 0.5 0.25 0.25)", "#932333"),
+            ("m5", "Color(REC2020 0.5 0.25 0.25)", "#932333"),
+            ("m6", "color(  rec2020   0.5   0.25   0.25  )", "#932333"),
+            ("m7", "color(rec2020 0.5 0.25 0.25 / 0.5)", "#c99199"),
+            ("m8", "color(rec2020 0.5 0.25 0.25/50%)", "#c99199"),
+            ("m9", "color(rec2020 .5 .25 .25)", "#932333"),
+            ("m10", "color(rec2020 5e-1 2.5e-1 2.5e-1)", "#932333"),
+            ("hex_ref", "#932333", "#932333"),
             ("named_ref", "red", "#ff0000"),
-            ("rgba_ref", "rgba(166, 67, 77, 0.5)", "#d2a1a6"),
+            ("rgba_ref", "rgba(147, 35, 51, 0.5)", "#c99199"),
         ]
         html = "".join(
             f'<p style="color:{val};background-color:{val};border:1px solid {val}">{label}</p>'
@@ -91,10 +91,9 @@ class ColorRec2020SyntaxTests(unittest.TestCase):
                 self.assertEqual([line[3] for line in b_list[idx][4]], [exp] * 4)
 
     def test_white_black_and_gray_differ_from_srgb(self):
-        # 白・黒は色名・16進表記と一致する。無彩色の灰色は BT.2020 伝達関数（α=1.09929682680944、指数 1/0.45）が
-        # sRGB の伝達関数と異なるため、color(srgb …) と異なる値になる。期待値は仕様の伝達関数の逆変換・行列・
-        # sRGB 伝達関数から 500 桁の十進演算で独立に求めた
-        # （線形 sRGB は成分が全て等しくなり、255 倍の値は 0.5 -> 139.379、0.25 -> 79.033、0.75 -> 197.829）。
+        # 白・黒は色名・16進表記と一致する。無彩色の灰色は BT.1886 ガンマ 2.4 伝達関数（段6hj で是正）が
+        # sRGB の伝達関数と異なるため、color(srgb …) と異なる値になる。期待値は仕様のガンマ 2.4 逆変換・行列・
+        # sRGB 伝達関数から独立に求めた。
         for value, ref in [
             ("color(rec2020 1 1 1)", "white"),
             ("color(rec2020 100% 100% 100%)", "white"),
@@ -104,12 +103,12 @@ class ColorRec2020SyntaxTests(unittest.TestCase):
             with self.subTest(value=value):
                 self.assertEqual(css_color(value), css_color(ref))
         cases = [
-            ("color(rec2020 0.5 0.5 0.5)", "#8b8b8b"),
-            ("color(rec2020 50% 50% 50%)", "#8b8b8b"),
-            ("color(rec2020 0.25 0.25 0.25)", "#4f4f4f"),
-            ("color(rec2020 0.2 0.2 0.2)", "#434343"),
-            ("color(rec2020 0.75 0.75 0.75)", "#c6c6c6"),
-            ("color(rec2020 0.01 0.01 0.01)", "#070707"),
+            ("color(rec2020 0.5 0.5 0.5)", "#787878"),
+            ("color(rec2020 50% 50% 50%)", "#787878"),
+            ("color(rec2020 0.25 0.25 0.25)", "#353535"),
+            ("color(rec2020 0.2 0.2 0.2)", "#282828"),
+            ("color(rec2020 0.75 0.75 0.75)", "#bcbcbc"),
+            ("color(rec2020 0.01 0.01 0.01)", "#000000"),
         ]
         for value, expected in cases:
             with self.subTest(value=value):
@@ -123,30 +122,26 @@ class ColorRec2020SyntaxTests(unittest.TestCase):
         self.assertEqual(css_color("color(rec2020 0 0 0)"), "#000000")
 
     def test_transfer_function_linear_segment_boundary(self):
-        # 逆変換の線形区間の境界は 4.5β ≒ 0.0812428582986315（|c| < 4.5β なら c/4.5）。順変換側の境界 β=0.018053968510807 ではない。
-        # 境界の前後・線形区間内・負成分で、500 桁の十進演算の値と一致する。
+        # 段6hj: CSS Color 4 §10.8 / §19 に従いガンマ 2.4（|c|^2.4）へ是正したため、暗部でも線形区間を持たない。
         cases = [
-            ("color(rec2020 0.0812 0.0812 0.0812)", "#242424"),
-            ("color(rec2020 0.0813 0.0813 0.0813)", "#242424"),
-            ("color(rec2020 0.08 0.08 0.08)", "#242424"),
-            ("color(rec2020 0.09 0.09 0.09)", "#272727"),
-            ("color(rec2020 0.081 0.5 0.082)", "#009300"),
-            ("color(rec2020 0.05 0.05 0.05)", "#1b1b1b"),
-            ("color(rec2020 0.01 0.02 0.03)", "#020f14"),
+            ("color(rec2020 0.0812 0.0812 0.0812)", "#080808"),
+            ("color(rec2020 0.0813 0.0813 0.0813)", "#080808"),
+            ("color(rec2020 0.08 0.08 0.08)", "#080808"),
+            ("color(rec2020 0.09 0.09 0.09)", "#0a0a0a"),
+            ("color(rec2020 0.081 0.5 0.082)", "#008000"),
+            ("color(rec2020 0.05 0.05 0.05)", "#020202"),
+            ("color(rec2020 0.01 0.02 0.03)", "#000001"),
         ]
         self.assertEqual(colors_of([v for v, _ in cases]), [e for _, e in cases])
 
     def test_in_gamut_chromatic_values_checked_against_spec_matrices(self):
-        # sRGB ガマット内の有彩色の代表値（線形 sRGB の各成分が 0〜1 に収まるもの）。期待値は、仕様（CSS Color 4 §19）の
-        # 線形 rec2020 -> XYZ (D65) 有理数行列（63426534/99577255, 20160776/139408157, 47086771/278816314 / 26158966/99577255,
-        # 472592308/697040785, 8267143/139408157 / 0, 19567812/697040785, 295819943/278816314）と XYZ (D65) -> 線形 sRGB の
-        # 有理数行列、BT.2020 伝達関数の逆変換、sRGB 伝達関数から、500 桁の十進演算で独立に検算した
-        # （仕様の rec2020 -> XYZ 行列は BT.2020 の原色と D65 白色点から導出した行列と有理数として完全に一致）。
+        # sRGB ガマット内の有彩色の代表値（線形 sRGB の各成分が 0〜1 に収まるもの）。期待値は、仕様（CSS Color 4 §10.8・§19）の
+        # 線形 rec2020 -> XYZ (D65) 有理数行列と XYZ (D65) -> 線形 sRGB の有理数行列、ガンマ 2.4 逆変換、sRGB 伝達関数から独立に検算した。
         cases = [
-            ("color(rec2020 0.5 0.25 0.25)", "#a6434d"),
-            ("color(rec2020 0.6 0.5 0.4)", "#b28870"),
-            ("color(rec2020 0.4 0.45 0.9)", "#5a80f1"),
-            ("color(rec2020 0.7 0.2 0.3)", "#e4025a"),
+            ("color(rec2020 0.5 0.25 0.25)", "#932333"),
+            ("color(rec2020 0.6 0.5 0.4)", "#a37559"),
+            ("color(rec2020 0.4 0.45 0.9)", "#396bee"),
+            ("color(rec2020 0.7 0.2 0.3)", "#d80041"),
         ]
         self.assertEqual(colors_of([v for v, _ in cases]), [e for _, e in cases])
         # 同じ成分でも sRGB とは異なる値になる。
@@ -170,7 +165,7 @@ class ColorRec2020SyntaxTests(unittest.TestCase):
                 "color(rec2020 -0 -0.0 +0)",
                 "color(rec2020 +1 +.5 0)",
             ]),
-            ["#ff0000", "#00ff00", "#0000ff", "#ffff00", "#009400", "#efe900", "#fe00f2", "#ff0098", "#ff0086", "#ff00ff", "#ff0000", "#000000", "#ff7200"],
+            ["#ff0000", "#00ff00", "#0000ff", "#ffff00", "#008000", "#ebe500", "#f500ee", "#ff0080", "#ff0067", "#ff00ff", "#ff0000", "#000000", "#ff5500"],
         )
 
     def test_extreme_components_keep_their_ratio(self):
@@ -212,10 +207,10 @@ class ColorRec2020SyntaxTests(unittest.TestCase):
             '<p style="background-color:red;background-color:color(rec2020 0 0.5 0 / 0);'
             'color:color(rec2020 0 0.5 0 / 0);border:1px solid color(rec2020 0 0 1 / 0%)">zero</p>'
             '<p style="background-color:red;background-color:transparent;'
-            'color:rgba(0,130,0,0);border:1px solid rgba(0,0,255,0)">zero_ref</p>'
+            'color:rgba(0,128,0,0);border:1px solid rgba(0,0,255,0)">zero_ref</p>'
             '<p style="background-color:color(rec2020 0.5 0.25 0.25 / 1);'
             'color:color(rec2020 0 0.5 0 / 100%);border:1px solid color(rec2020 0 0 0 / 1)">one</p>'
-            '<p style="background-color:#a6434d;color:#009400;border:1px solid #000000">one_ref</p>'
+            '<p style="background-color:#932333;color:#008000;border:1px solid #000000">one_ref</p>'
             '</div>'
         )
         runs = layout(html.encode(), 320, 100)

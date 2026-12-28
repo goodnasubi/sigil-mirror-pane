@@ -244,7 +244,7 @@ class ColorMixOklchTests(unittest.TestCase):
             ("color-mix(in xyz-d65, red 30%, blue)", "#9500da"),
             ("color-mix(in display-p3, red 30%, blue)", "#4d08bd"),
             ("color-mix(in display-p3-linear, red 30%, blue)", "#9500da"),
-            ("color-mix(in rec2020, red 30%, blue)", "#7711bf"),
+            ("color-mix(in rec2020, red 30%, blue)", "#7610bd"),
             ("transparent", None),
         ]:
             with self.subTest(value=value):

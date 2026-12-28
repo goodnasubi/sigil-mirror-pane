@@ -122,7 +122,7 @@ class ColorMixDisplayP3LinearTests(unittest.TestCase):
             ("color-mix(in lab, red 30%, blue)", "#9c00b7"),
             ("color-mix(in xyz, red 30%, blue)", "#9500da"),
             ("color-mix(in display-p3, red 30%, blue)", "#4d08bd"),
-            ("color-mix(in rec2020, red 30%, blue)", "#7711bf"),
+            ("color-mix(in rec2020, red 30%, blue)", "#7610bd"),
             ("color(display-p3 0.5 0.25 0.25)", "#893b3e"),
         ]:
             with self.subTest(value=value):

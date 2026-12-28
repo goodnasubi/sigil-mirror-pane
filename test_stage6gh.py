@@ -159,7 +159,7 @@ class ColorMixXYZD50Tests(unittest.TestCase):
             ("color-mix(in display-p3, red 30%, blue)", "#4d08bd"),
             ("color-mix(in a98-rgb, red 30%, blue)", "#4b00b4"),
             ("color-mix(in prophoto-rgb, red 30%, blue)", "#9303c6"),
-            ("color-mix(in rec2020, red 30%, blue)", "#7711bf"),
+            ("color-mix(in rec2020, red 30%, blue)", "#7610bd"),
             ("color-mix(in display-p3-linear, red 30%, blue)", "#9500da"),
         ]:
             with self.subTest(value=value):
