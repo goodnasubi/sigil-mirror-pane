@@ -1321,46 +1321,11 @@ def css_color(value, current_color=None):
                 return None
             if head_tokens and head_tokens[0].lower() == "from":
                 return _parse_relative_hwb_css_color(value, sides, head_tokens, current_color=current_color)
-        if "," in body:
+        parsed = _parse_absolute_hwb(sides)
+        if parsed is None:
             return None
-        if "/" in body:
-            sides = body.split("/")
-            if len(sides) != 2:
-                return None
-            hwb_tokens = sides[0].split()
-            alpha_tokens = sides[1].split()
-            if len(hwb_tokens) != 3 or len(alpha_tokens) != 1:
-                return None
-            alpha_token = alpha_tokens[0]
-        else:
-            hwb_tokens = body.split()
-            if len(hwb_tokens) != 3:
-                return None
-            alpha_token = None
-        # 段6fv: 欠落成分 none は直接描画で 0（色相は 0 度）として扱う。
-        hwb_tokens = ["0" if token.lower() == "none" else token for token in hwb_tokens]
-        if alpha_token is not None and alpha_token.lower() == "none":
-            alpha_token = "0"
-        hue = parse_hue_component(hwb_tokens[0])
-        if hue is None:
-            return None
-        wb_values = []
-        for token in hwb_tokens[1:]:
-            match = RGB_COMPONENT.fullmatch(token)
-            if not match:
-                return None
-            raw = float(match[1])
-            if not math.isfinite(raw):
-                return None
-            # 百分率でも数値でも 100 が 100%（§8）。範囲外は切り詰めない。
-            wb_values.append(raw / 100.0)
-        alpha = 1.0
-        if alpha_token is not None:
-            parsed = parse_rgb_component(alpha_token, 1)
-            if parsed is None:
-                return None
-            alpha = parsed[0]
-        r, g, b = hwb_to_rgb(hue, wb_values[0], wb_values[1])
+        hue, white, black, alpha = (0.0 if v is None else v for v in parsed)
+        r, g, b = hwb_to_rgb(hue, white / 100.0, black / 100.0)
         hex_color = f"#{r:02x}{g:02x}{b:02x}"
         return hex_color if alpha == 1.0 else (hex_color, alpha)
     if lower.endswith(")") and lower.startswith("lab("):
@@ -1913,6 +1878,68 @@ def _parse_absolute_hsl(sides, computed=False):
         # 旧文法の彩度・明度は百分率だけ。
         if legacy and index in (1, 2) and not percent:
             return None
+        values.append(value)
+    return values[0], values[1], values[2], values[3] if len(values) == 4 else 1.0
+
+
+def _parse_absolute_hwb(sides):
+    # 段6hd: 絶対 hwb() の4位置で calc() を受け付ける。
+    # CSS Color 4 §8 に旧来のカンマ区切り形式と hwba() は無いので、空白区切り（と / のアルファ）のみ。
+    # 戻り値は (色相, 白み(0〜100規模), 黒み(0〜100規模), アルファ) で、None は欠落。
+    # 白み・黒みは直値と同じく範囲外を切り詰めず保持する。
+    if len(sides) > 2:
+        return None
+    if any("," in side for side in sides):
+        return None
+    tokens = _split_top_level_ws(sides[0])
+    if not tokens or len(tokens) != 3:
+        return None
+    if len(sides) == 2:
+        alpha_tokens = _split_top_level_ws(sides[1])
+        if not alpha_tokens or len(alpha_tokens) != 1:
+            return None
+        tokens.append(alpha_tokens[0])
+
+    values = []
+    for index, token in enumerate(tokens):
+        if token.lower() == "none":
+            values.append(None)
+            continue
+        is_hue = index == 0
+        is_alpha = index == 3
+        if token.lower().startswith("calc(") and token.endswith(")"):
+            result = _eval_color_calc(
+                token[5:-1], {}, (), allow_pct=not is_hue, allow_angle=is_hue, strict_tokens=True
+            )
+            if result is None:
+                return None
+            kind, value = result[0], result[1]
+            if not math.isfinite(value):
+                return None
+            if is_hue:
+                value %= 360.0
+                value = 0.0 if value >= 360.0 else value
+            elif is_alpha:
+                if kind == "p":
+                    value = value / 100.0
+                value = max(0.0, min(1.0, value))
+            # 白み・黒み: 百分率でも数値でも 100 が 100%（§8）。範囲外は切り詰めない。
+        elif is_hue:
+            value = parse_hue_component(token)
+            if value is None:
+                return None
+        elif is_alpha:
+            parsed = parse_rgb_component(token, 1)
+            if parsed is None:
+                return None
+            value = parsed[0]
+        else:
+            match = RGB_COMPONENT.fullmatch(token)
+            if not match:
+                return None
+            value = float(match[1])
+            if not math.isfinite(value):
+                return None
         values.append(value)
     return values[0], values[1], values[2], values[3] if len(values) == 4 else 1.0
 
@@ -3183,49 +3210,16 @@ def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False, current_
                             coords = (coords[0], coords[1], None)
                         return (*coords, alpha)
                     return r, g, b, alpha
-            if "," in body:
+            parsed = _parse_absolute_hwb(sides)
+            if parsed is None:
                 return None
-            if "/" in body:
-                sides = body.split("/")
-                if len(sides) != 2:
-                    return None
-                hwb_tokens = sides[0].split()
-                alpha_tokens = sides[1].split()
-                if len(hwb_tokens) != 3 or len(alpha_tokens) != 1:
-                    return None
-                alpha_token = alpha_tokens[0]
-            else:
-                hwb_tokens = body.split()
-                if len(hwb_tokens) != 3:
-                    return None
-                alpha_token = None
-            missing = [t.lower() == "none" for t in hwb_tokens]
-            all_missing = all(missing)
-            alpha_missing = alpha_token is not None and alpha_token.lower() == "none"
-            hwb_tokens = ["0" if token.lower() == "none" else token for token in hwb_tokens]
-            if alpha_missing:
-                alpha_token = "0"
-            hue = parse_hue_component(hwb_tokens[0])
-            if hue is None:
-                return None
-            wb_values = []
-            for token in hwb_tokens[1:]:
-                match = RGB_COMPONENT.fullmatch(token)
-                if not match:
-                    return None
-                raw = float(match[1])
-                if not math.isfinite(raw):
-                    return None
-                wb_values.append(raw)
-            alpha = 1.0
-            if alpha_token is not None:
-                parsed = parse_rgb_component(alpha_token, 1)
-                if parsed is None:
-                    return None
-                alpha = None if alpha_missing else parsed[0]
-            if all_missing:
+            hue, white, black, alpha = parsed
+            missing = [v is None for v in (hue, white, black)]
+            if all(missing):
                 return None, None, None, alpha
-            white, black = wb_values
+            hue = 0.0 if hue is None else hue
+            white = 0.0 if white is None else white
+            black = 0.0 if black is None else black
             if target == "hwb":
                 # 同一空間では変換しない。無彩色でも明示した色相を保持する。
                 return (None if missing[1] else white / 100.0,
@@ -3242,6 +3236,8 @@ def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False, current_
                     else:
                         black = 100.0 - white
             r, g, b = _hwb_to_srgb_float(hue, white / 100.0, black / 100.0)
+            if not all(math.isfinite(c) for c in (r, g, b)):
+                return None
             if target != "srgb":
                 try:
                     coords = _srgb_to_mix_space(r, g, b, target)
