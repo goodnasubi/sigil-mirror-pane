@@ -83,7 +83,7 @@ class ColorCalcTests(unittest.TestCase):
 
     def test_invalid(self):
         invalid = [
-            "color-mix(in srgb, red calc(50%), blue)", "color(--x 1 0 0)", "color(x 1 0 0)",
+            "color-mix(in srgb, red calc(50% + 10), blue)", "color(--x 1 0 0)", "color(x 1 0 0)",
             "rgb(calc(1px) 0 0)", "rgb(1 2)", "rgb(1 2 3 4)", "light-dark(red, blue)",
             "hsl(calc(1turn + 10%) 100% 50%)", "lch(50 30 calc(1 + 10%))",
             "rgb(calc(50% * 50%) 0 0)", "rgb(calc(1 / 50%) 0 0)", "rgb(calc(infinityx) 0 0)",
