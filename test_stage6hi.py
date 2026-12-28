@@ -182,7 +182,7 @@ class AbsoluteColorCalcTests(unittest.TestCase):
             "color(srgb calc(1px) 0 0)",
             "color(srgb calc(1 0 0)",
             "color(srgb calc(1)) 0 0)", "color(srgb calc() 0 0)", "color(srgb sin(1) 0 0)",
-            "light-dark(color(srgb calc(1) 0 0), red)",
+            "unsupported-color(color(srgb calc(1) 0 0), red)",
         ):
             with self.subTest(bad=bad):
                 self.assertIsNone(css_color(bad))

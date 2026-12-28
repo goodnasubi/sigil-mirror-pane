@@ -336,11 +336,11 @@ class RelativeColorFuncTests(unittest.TestCase):
             "color(from red srgb calc(r g b)",
             # 不正起源色・未対応構文・変換オーバーフロー
             "color(from notacolor srgb r g b)",
-            "color(from light-dark(red, blue) srgb r g b)",
+            "color(from unsupported-color(red, blue) srgb r g b)",
             "color(from color(--custom 1 0 0) srgb r g b)",
             "color(from color(srgb 1e200 0 0) display-p3 r g b)",
             "color(from color(srgb 1e200 0 0) srgb-linear r g b)",
-            "light-dark(red, blue)",
+            "unsupported-color(red, blue)",
         ):
             with self.subTest(bad=bad):
                 self.assertIsNone(css_color(bad))

@@ -206,9 +206,9 @@ class RelativeOklchTests(unittest.TestCase):
             "oklch(from red l c calc(h + 120deg))", "oklch(from red l c 50%)",
             "oklch(from red l 10deg h)",
             "oklch(from red 1e999 c h)", "oklch(from red NaN c h)", "oklch(from red l c 1px)",
-            "oklch(from red calc(l c h)", "oklch(from notacolor l c h)", "oklch(from light-dark(red, blue) l c h)",
+            "oklch(from red calc(l c h)", "oklch(from notacolor l c h)", "oklch(from unsupported-color(red, blue) l c h)",
             "oklch(from color(--custom 1 0 0) l c h)", "oklch(from color(srgb 1e200 0 0) l c h)",
-            "color(from red --custom r g b)", "light-dark(red, blue)",
+            "color(from red --custom r g b)", "unsupported-color(red, blue)",
         ):
             with self.subTest(bad=bad):
                 self.assertIsNone(css_color(bad))

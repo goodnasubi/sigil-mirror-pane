@@ -807,10 +807,10 @@ Rule = namedtuple("Rule", "style identifiers")
 Style = namedtuple("Style", "color size background displayed visible reduced script weight italic align decoration leading family boxes inline lang "
                    "indent letter word transform opacity ink paper container definite enlarged flexc valign table_role "
                    "tlay bcoll bspace cwid cside ecells disp cmin cmax bsizing obg cpaint space owrap wbreak tover ltype lpos row_paint cell_paper "
-                   "obg_ink obg_alpha",
+                   "obg_ink obg_alpha scheme",
                    defaults=(None, None, 0, 0, "none", 1, "#000000", "#ffffff", 0, None, False, False, None, None,
                              None, None, None, None, None, None, None, None, None, "content-box", None, None,
-                             None, None, None, None, None, None, None, False, None, 1))
+                             None, None, None, None, None, None, None, False, None, 1, "normal"))
 DEFAULT_STYLE = Style("#000000", None, None, True, True, False, 0, None, None, "left", None, None, None, (), None)
 
 
@@ -1239,7 +1239,18 @@ def oklab_to_rgb(lightness, a_axis, b_axis):
     return tuple(_srgb_float_to_byte(v) for v in _oklab_to_srgb_float(lightness, a_axis, b_axis))
 
 
-def css_color(value, current_color=None):
+def css_color(value, current_color=None, scheme="light"):
+    if value.lower().startswith("light-dark("):
+        # 両枝と複合関数の深さを一度検証し、選択色は通常の直列化経路へ戻す。
+        if _parse_color_to_srgb(value, depth=0, current_color=current_color, scheme=scheme) is None:
+            return None
+        original = value
+        while value.lower().startswith("light-dark("):
+            value = _split_top_level_comma(value[len("light-dark("):-1])[scheme == "dark"].lower()
+        if value == "currentcolor":
+            return CurrentColorMix(original) if current_color is None else current_color
+        if value == "transparent":
+            return ("#000000", 0.0)
     if value in NAMED_COLORS:
         return NAMED_COLORS[value]
     if re.fullmatch(r"#[0-9a-f]{3}", value):
@@ -1269,7 +1280,7 @@ def css_color(value, current_color=None):
             if head_tokens is None:
                 return None
             if head_tokens and head_tokens[0].lower() == "from":
-                return _parse_relative_rgb_css_color(value, sides, head_tokens, current_color=current_color)
+                return _parse_relative_rgb_css_color(value, sides, head_tokens, current_color=current_color, scheme=scheme)
         parsed = _parse_absolute_rgb(sides)
         if parsed is None:
             return None
@@ -1291,7 +1302,7 @@ def css_color(value, current_color=None):
             if head_tokens is None:
                 return None
             if head_tokens and head_tokens[0].lower() == "from":
-                return _parse_relative_hsl_css_color(value, sides, head_tokens, current_color=current_color)
+                return _parse_relative_hsl_css_color(value, sides, head_tokens, current_color=current_color, scheme=scheme)
         parsed = _parse_absolute_hsl(sides)
         if parsed is None:
             return None
@@ -1312,7 +1323,7 @@ def css_color(value, current_color=None):
             if head_tokens is None:
                 return None
             if head_tokens and head_tokens[0].lower() == "from":
-                return _parse_relative_hwb_css_color(value, sides, head_tokens, current_color=current_color)
+                return _parse_relative_hwb_css_color(value, sides, head_tokens, current_color=current_color, scheme=scheme)
         parsed = _parse_absolute_hwb(sides)
         if parsed is None:
             return None
@@ -1334,7 +1345,7 @@ def css_color(value, current_color=None):
             if head_tokens is None:
                 return None
             if head_tokens and head_tokens[0].lower() == "from":
-                return _parse_relative_lab_css_color(value, sides, head_tokens, current_color=current_color)
+                return _parse_relative_lab_css_color(value, sides, head_tokens, current_color=current_color, scheme=scheme)
         parsed = _parse_absolute_lab(sides)
         if parsed is None:
             return None
@@ -1356,7 +1367,7 @@ def css_color(value, current_color=None):
             if head_tokens is None:
                 return None
             if head_tokens and head_tokens[0].lower() == "from":
-                return _parse_relative_lch_css_color(value, sides, head_tokens, current_color=current_color)
+                return _parse_relative_lch_css_color(value, sides, head_tokens, current_color=current_color, scheme=scheme)
         parsed = _parse_absolute_lch(sides)
         if parsed is None:
             return None
@@ -1379,7 +1390,7 @@ def css_color(value, current_color=None):
             if head_tokens is None:
                 return None
             if head_tokens and head_tokens[0].lower() == "from":
-                return _parse_relative_oklab_css_color(value, sides, head_tokens, current_color=current_color)
+                return _parse_relative_oklab_css_color(value, sides, head_tokens, current_color=current_color, scheme=scheme)
         parsed = _parse_absolute_oklab(sides)
         if parsed is None:
             return None
@@ -1401,7 +1412,7 @@ def css_color(value, current_color=None):
             if head_tokens is None:
                 return None
             if head_tokens and head_tokens[0].lower() == "from":
-                return _parse_relative_oklch_css_color(value, sides, head_tokens, current_color=current_color)
+                return _parse_relative_oklch_css_color(value, sides, head_tokens, current_color=current_color, scheme=scheme)
         parsed = _parse_absolute_lch(sides, oklch=True)
         if parsed is None:
             return None
@@ -1435,7 +1446,7 @@ def css_color(value, current_color=None):
             if head_tokens is None:
                 return None
             if head_tokens and head_tokens[0].lower() == "from":
-                return _parse_relative_color_css_color(value, sides, head_tokens, current_color=current_color)
+                return _parse_relative_color_css_color(value, sides, head_tokens, current_color=current_color, scheme=scheme)
         parsed = _parse_absolute_color(sides)
         if parsed is None:
             return None
@@ -1470,7 +1481,7 @@ def css_color(value, current_color=None):
         hex_color = f"#{r:02x}{g:02x}{b:02x}"
         return hex_color if alpha == 1.0 else (hex_color, alpha)
     if lower.endswith(")") and lower.startswith("color-mix("):
-        return _parse_color_mix(value, current_color)
+        return _parse_color_mix(value, current_color, scheme)
 
 
 def _split_top_level_comma(text):
@@ -2267,7 +2278,7 @@ def _parse_relative_rgb_channel(token, keywords, max_value):
     return True, val
 
 
-def _parse_relative_rgb(sides, head_tokens, depth=1, current_color=None, used_current=None):
+def _parse_relative_rgb(sides, head_tokens, depth=1, current_color=None, used_current=None, scheme="light"):
     if depth > MAX_COLOR_MIX_DEPTH or len(head_tokens) != 5:
         return None
     alpha_token = None
@@ -2278,7 +2289,7 @@ def _parse_relative_rgb(sides, head_tokens, depth=1, current_color=None, used_cu
         alpha_token = alpha_tokens[0]
     origin_used_current = [False]
     origin = _parse_color_to_srgb(
-        head_tokens[1], target="srgb", depth=depth, current_color=current_color, used_current=origin_used_current
+        head_tokens[1], target="srgb", depth=depth, current_color=current_color, scheme=scheme, used_current=origin_used_current
     )
     if origin is None:
         return None
@@ -2307,9 +2318,9 @@ def _parse_relative_rgb(sides, head_tokens, depth=1, current_color=None, used_cu
     return channels[0], channels[1], channels[2], alpha
 
 
-def _parse_relative_rgb_css_color(value, sides, head_tokens, current_color=None):
+def _parse_relative_rgb_css_color(value, sides, head_tokens, current_color=None, scheme="light"):
     used_current = [False]
-    parsed = _parse_relative_rgb(sides, head_tokens, depth=1, current_color=current_color, used_current=used_current)
+    parsed = _parse_relative_rgb(sides, head_tokens, depth=1, current_color=current_color, scheme=scheme, used_current=used_current)
     if parsed is None:
         return None
     if current_color is None and used_current[0]:
@@ -2360,7 +2371,7 @@ def _parse_relative_polar_channel(
     return True, val
 
 
-def _parse_relative_hsl(sides, head_tokens, depth=1, current_color=None, used_current=None):
+def _parse_relative_hsl(sides, head_tokens, depth=1, current_color=None, used_current=None, scheme="light"):
     if depth > MAX_COLOR_MIX_DEPTH or len(head_tokens) != 5:
         return None
     alpha_token = None
@@ -2371,7 +2382,7 @@ def _parse_relative_hsl(sides, head_tokens, depth=1, current_color=None, used_cu
         alpha_token = alpha_tokens[0]
     origin_used_current = [False]
     origin = _parse_color_to_srgb(
-        head_tokens[1], target="hsl", depth=depth, current_color=current_color, used_current=origin_used_current
+        head_tokens[1], target="hsl", depth=depth, current_color=current_color, scheme=scheme, used_current=origin_used_current
     )
     if origin is None:
         return None
@@ -2409,9 +2420,9 @@ def _parse_relative_hsl(sides, head_tokens, depth=1, current_color=None, used_cu
     return h_val, s_val, l_val, alpha
 
 
-def _parse_relative_hsl_css_color(value, sides, head_tokens, current_color=None):
+def _parse_relative_hsl_css_color(value, sides, head_tokens, current_color=None, scheme="light"):
     used_current = [False]
-    parsed = _parse_relative_hsl(sides, head_tokens, depth=1, current_color=current_color, used_current=used_current)
+    parsed = _parse_relative_hsl(sides, head_tokens, depth=1, current_color=current_color, scheme=scheme, used_current=used_current)
     if parsed is None:
         return None
     if current_color is None and used_current[0]:
@@ -2428,7 +2439,7 @@ def _parse_relative_hsl_css_color(value, sides, head_tokens, current_color=None)
     return hex_color if a_out == 1.0 else (hex_color, a_out)
 
 
-def _parse_relative_hwb(sides, head_tokens, depth=1, current_color=None, used_current=None):
+def _parse_relative_hwb(sides, head_tokens, depth=1, current_color=None, used_current=None, scheme="light"):
     if depth > MAX_COLOR_MIX_DEPTH or len(head_tokens) != 5:
         return None
     alpha_token = None
@@ -2439,7 +2450,7 @@ def _parse_relative_hwb(sides, head_tokens, depth=1, current_color=None, used_cu
         alpha_token = alpha_tokens[0]
     origin_used_current = [False]
     origin = _parse_color_to_srgb(
-        head_tokens[1], target="hwb", depth=depth, current_color=current_color, used_current=origin_used_current
+        head_tokens[1], target="hwb", depth=depth, current_color=current_color, scheme=scheme, used_current=origin_used_current
     )
     if origin is None:
         return None
@@ -2482,9 +2493,9 @@ def _parse_relative_hwb(sides, head_tokens, depth=1, current_color=None, used_cu
     return h_val, w_val, b_val, alpha
 
 
-def _parse_relative_hwb_css_color(value, sides, head_tokens, current_color=None):
+def _parse_relative_hwb_css_color(value, sides, head_tokens, current_color=None, scheme="light"):
     used_current = [False]
-    parsed = _parse_relative_hwb(sides, head_tokens, depth=1, current_color=current_color, used_current=used_current)
+    parsed = _parse_relative_hwb(sides, head_tokens, depth=1, current_color=current_color, scheme=scheme, used_current=used_current)
     if parsed is None:
         return None
     if current_color is None and used_current[0]:
@@ -2503,7 +2514,7 @@ def _parse_relative_hwb_css_color(value, sides, head_tokens, current_color=None)
     return hex_color if a_out == 1.0 else (hex_color, a_out)
 
 
-def _parse_relative_lab(sides, head_tokens, depth=1, current_color=None, used_current=None):
+def _parse_relative_lab(sides, head_tokens, depth=1, current_color=None, used_current=None, scheme="light"):
     if depth > MAX_COLOR_MIX_DEPTH or len(head_tokens) != 5:
         return None
     alpha_token = None
@@ -2514,7 +2525,7 @@ def _parse_relative_lab(sides, head_tokens, depth=1, current_color=None, used_cu
         alpha_token = alpha_tokens[0]
     origin_used_current = [False]
     origin = _parse_color_to_srgb(
-        head_tokens[1], target="lab", depth=depth, current_color=current_color, used_current=origin_used_current
+        head_tokens[1], target="lab", depth=depth, current_color=current_color, scheme=scheme, used_current=origin_used_current
     )
     if origin is None:
         return None
@@ -2552,9 +2563,9 @@ def _parse_relative_lab(sides, head_tokens, depth=1, current_color=None, used_cu
     return l_val, a_val, b_val, alpha
 
 
-def _parse_relative_lab_css_color(value, sides, head_tokens, current_color=None):
+def _parse_relative_lab_css_color(value, sides, head_tokens, current_color=None, scheme="light"):
     used_current = [False]
-    parsed = _parse_relative_lab(sides, head_tokens, depth=1, current_color=current_color, used_current=used_current)
+    parsed = _parse_relative_lab(sides, head_tokens, depth=1, current_color=current_color, scheme=scheme, used_current=used_current)
     if parsed is None:
         return None
     if current_color is None and used_current[0]:
@@ -2574,7 +2585,7 @@ def _parse_relative_lab_css_color(value, sides, head_tokens, current_color=None)
     return hex_color if a_out == 1.0 else (hex_color, a_out)
 
 
-def _parse_relative_oklab(sides, head_tokens, depth=1, current_color=None, used_current=None):
+def _parse_relative_oklab(sides, head_tokens, depth=1, current_color=None, used_current=None, scheme="light"):
     if depth > MAX_COLOR_MIX_DEPTH or len(head_tokens) != 5:
         return None
     alpha_token = None
@@ -2585,7 +2596,7 @@ def _parse_relative_oklab(sides, head_tokens, depth=1, current_color=None, used_
         alpha_token = alpha_tokens[0]
     origin_used_current = [False]
     origin = _parse_color_to_srgb(
-        head_tokens[1], target="oklab", depth=depth, current_color=current_color, used_current=origin_used_current
+        head_tokens[1], target="oklab", depth=depth, current_color=current_color, scheme=scheme, used_current=origin_used_current
     )
     if origin is None:
         return None
@@ -2617,9 +2628,9 @@ def _parse_relative_oklab(sides, head_tokens, depth=1, current_color=None, used_
     return channels[0], channels[1], channels[2], alpha
 
 
-def _parse_relative_oklab_css_color(value, sides, head_tokens, current_color=None):
+def _parse_relative_oklab_css_color(value, sides, head_tokens, current_color=None, scheme="light"):
     used_current = [False]
-    parsed = _parse_relative_oklab(sides, head_tokens, depth=1, current_color=current_color, used_current=used_current)
+    parsed = _parse_relative_oklab(sides, head_tokens, depth=1, current_color=current_color, scheme=scheme, used_current=used_current)
     if parsed is None:
         return None
     if current_color is None and used_current[0]:
@@ -2642,7 +2653,7 @@ def _parse_relative_oklab_css_color(value, sides, head_tokens, current_color=Non
     return hex_color if a_out == 1.0 else (hex_color, a_out)
 
 
-def _parse_relative_oklch(sides, head_tokens, depth=1, current_color=None, used_current=None):
+def _parse_relative_oklch(sides, head_tokens, depth=1, current_color=None, used_current=None, scheme="light"):
     if depth > MAX_COLOR_MIX_DEPTH or len(head_tokens) != 5:
         return None
     alpha_token = None
@@ -2653,7 +2664,7 @@ def _parse_relative_oklch(sides, head_tokens, depth=1, current_color=None, used_
         alpha_token = alpha_tokens[0]
     origin_used_current = [False]
     origin = _parse_color_to_srgb(
-        head_tokens[1], target="oklch", depth=depth, current_color=current_color, used_current=origin_used_current
+        head_tokens[1], target="oklch", depth=depth, current_color=current_color, scheme=scheme, used_current=origin_used_current
     )
     if origin is None:
         return None
@@ -2695,9 +2706,9 @@ def _parse_relative_oklch(sides, head_tokens, depth=1, current_color=None, used_
     return l_val, c_val, h_val, alpha
 
 
-def _parse_relative_oklch_css_color(value, sides, head_tokens, current_color=None):
+def _parse_relative_oklch_css_color(value, sides, head_tokens, current_color=None, scheme="light"):
     used_current = [False]
-    parsed = _parse_relative_oklch(sides, head_tokens, depth=1, current_color=current_color, used_current=used_current)
+    parsed = _parse_relative_oklch(sides, head_tokens, depth=1, current_color=current_color, scheme=scheme, used_current=used_current)
     if parsed is None:
         return None
     if current_color is None and used_current[0]:
@@ -2722,7 +2733,7 @@ def _parse_relative_oklch_css_color(value, sides, head_tokens, current_color=Non
     return hex_color if a_out == 1.0 else (hex_color, a_out)
 
 
-def _parse_relative_lch(sides, head_tokens, depth=1, current_color=None, used_current=None):
+def _parse_relative_lch(sides, head_tokens, depth=1, current_color=None, used_current=None, scheme="light"):
     if depth > MAX_COLOR_MIX_DEPTH or len(head_tokens) != 5:
         return None
     alpha_token = None
@@ -2733,7 +2744,7 @@ def _parse_relative_lch(sides, head_tokens, depth=1, current_color=None, used_cu
         alpha_token = alpha_tokens[0]
     origin_used_current = [False]
     origin = _parse_color_to_srgb(
-        head_tokens[1], target="lch", depth=depth, current_color=current_color, used_current=origin_used_current
+        head_tokens[1], target="lch", depth=depth, current_color=current_color, scheme=scheme, used_current=origin_used_current
     )
     if origin is None:
         return None
@@ -2774,9 +2785,9 @@ def _parse_relative_lch(sides, head_tokens, depth=1, current_color=None, used_cu
     return l_val, c_val, h_val, alpha
 
 
-def _parse_relative_lch_css_color(value, sides, head_tokens, current_color=None):
+def _parse_relative_lch_css_color(value, sides, head_tokens, current_color=None, scheme="light"):
     used_current = [False]
-    parsed = _parse_relative_lch(sides, head_tokens, depth=1, current_color=current_color, used_current=used_current)
+    parsed = _parse_relative_lch(sides, head_tokens, depth=1, current_color=current_color, scheme=scheme, used_current=used_current)
     if parsed is None:
         return None
     if current_color is None and used_current[0]:
@@ -2807,7 +2818,7 @@ _PREDEFINED_RGB_SPACES = ("srgb", "srgb-linear", "display-p3", "display-p3-linea
 _PREDEFINED_XYZ_SPACES = ("xyz", "xyz-d50")
 
 
-def _parse_relative_color(sides, head_tokens, depth=1, current_color=None, used_current=None):
+def _parse_relative_color(sides, head_tokens, depth=1, current_color=None, used_current=None, scheme="light"):
     if depth > MAX_COLOR_MIX_DEPTH or len(head_tokens) != 6:
         return None
     alpha_token = None
@@ -2826,7 +2837,7 @@ def _parse_relative_color(sides, head_tokens, depth=1, current_color=None, used_
         return None
     origin_used_current = [False]
     origin = _parse_color_to_srgb(
-        head_tokens[1], target=space, depth=depth, current_color=current_color, used_current=origin_used_current
+        head_tokens[1], target=space, depth=depth, current_color=current_color, scheme=scheme, used_current=origin_used_current
     )
     if origin is None:
         return None
@@ -2863,9 +2874,9 @@ def _parse_relative_color(sides, head_tokens, depth=1, current_color=None, used_
     return space, channels[0], channels[1], channels[2], alpha
 
 
-def _parse_relative_color_css_color(value, sides, head_tokens, current_color=None):
+def _parse_relative_color_css_color(value, sides, head_tokens, current_color=None, scheme="light"):
     used_current = [False]
-    parsed = _parse_relative_color(sides, head_tokens, depth=1, current_color=current_color, used_current=used_current)
+    parsed = _parse_relative_color(sides, head_tokens, depth=1, current_color=current_color, scheme=scheme, used_current=used_current)
     if parsed is None:
         return None
     if current_color is None and used_current[0]:
@@ -2928,7 +2939,7 @@ MAX_COLOR_MIX_DEPTH = 8   # 段6gp: color-mix() の入れ子の上限（最も�
 
 
 class CurrentColorMix:
-    # 段6gq: currentcolor を入力色に含む color-mix() の遅延表現（要素の color 計算値で解決する）。
+    # 段6gq・6hn: currentcolor や light-dark() を使う色を、要素の文脈が決まるまで保留する。
     __slots__ = ("value",)
 
     def __init__(self, value):
@@ -2944,9 +2955,19 @@ class CurrentColorMix:
         return f"CurrentColorMix({self.value!r})"
 
 
-def resolve_color(value, current_color):
+def declared_color(value):
+    # 宣言の順序に依存せず、カスケード後に要素の配色で再評価する。
+    parsed = css_color(value)
+    if parsed is not None and "light-dark(" in value.lower():
+        return CurrentColorMix(value)
+    return parsed
+
+
+def resolve_color(value, current_color, scheme="light"):
     if isinstance(value, CurrentColorMix):
-        return css_color(value.value, current_color)
+        # 選好なし。normal はページ既定の light、リストは先頭を使う。
+        used = "dark" if scheme.partition(" ")[0] == "dark" else "light"
+        return css_color(value.value, current_color, used)
     return value
 
 
@@ -3071,13 +3092,25 @@ def _xyz65_to_mix_space(xyz, target):
     return _xyz65_to_lab(*xyz) if target == "lab" else _xyz65_to_oklab(*xyz)
 
 
-def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False, current_color=None, used_current=None):
+def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False, current_color=None, used_current=None, scheme="light"):
     # color-mix() の引数色を (c0, c1, c2, alpha) に変換する（target="srgb" は sRGB、target="oklab" は Oklab、target="oklch" は Oklch、target="lch" は CIE LCH、target="hwb" は HWB（内部順 W, B, H）、target="hsl" は HSL（内部順 L, S, H）、target="lab" は CIE Lab（D50）、target="xyz" は XYZ（D65）、target="xyz-d50" は XYZ（D50）、target="display-p3" は Display P3、target="display-p3-linear" は線形 Display P3、target="a98-rgb" は A98 RGB、target="prophoto-rgb" は ProPhoto RGB、target="rec2020" は Rec.2020）。
-    # 各成分は float または None（欠落成分 none）。light-dark()・相対色構文は無効（None）。
+    # 各成分は float または None（欠落成分 none）。
     # depth は呼び出し元の color-mix() の入れ子の深さ。computed=True は内側の color-mix() の結果の読み直しで、指定値の範囲への切り詰めをしない。
     lower = value.lower()
+    if lower.startswith("light-dark(") and lower.endswith(")"):
+        if depth >= MAX_COLOR_MIX_DEPTH:
+            return None
+        parts = _split_top_level_comma(value[len("light-dark("):-1])
+        if not parts or len(parts) != 2 or not all(parts):
+            return None
+        # 選択しない側も <color> であること。補間前の欠落成分と精度を保つ。
+        index = int(scheme == "dark")
+        if _parse_color_to_srgb(parts[1 - index], target, depth + 1, scheme=scheme) is None:
+            return None
+        return _parse_color_to_srgb(parts[index], target, depth + 1, current_color=current_color,
+                                    used_current=used_current, scheme=scheme)
     if lower.startswith("color-mix(") and lower.endswith(")"):
-        mixed = _mix_colors(value, depth + 1, current_color=current_color, used_current=used_current)
+        mixed = _mix_colors(value, depth + 1, current_color=current_color, scheme=scheme, used_current=used_current)
         if mixed is None:
             return None
         try:
@@ -3133,7 +3166,7 @@ def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False, current_
                     return None
                 if head_tokens and head_tokens[0].lower() == "from":
                     parsed_rel = _parse_relative_rgb(
-                        sides, head_tokens, depth=depth + 1, current_color=current_color, used_current=used_current
+                        sides, head_tokens, depth=depth + 1, current_color=current_color, scheme=scheme, used_current=used_current
                     )
                     if parsed_rel is None:
                         return None
@@ -3185,7 +3218,7 @@ def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False, current_
                     return None
                 if head_tokens and head_tokens[0].lower() == "from":
                     parsed_rel = _parse_relative_hsl(
-                        sides, head_tokens, depth=depth + 1, current_color=current_color, used_current=used_current
+                        sides, head_tokens, depth=depth + 1, current_color=current_color, scheme=scheme, used_current=used_current
                     )
                     if parsed_rel is None:
                         return None
@@ -3282,7 +3315,7 @@ def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False, current_
                     return None
                 if head_tokens and head_tokens[0].lower() == "from":
                     parsed_rel = _parse_relative_hwb(
-                        sides, head_tokens, depth=depth + 1, current_color=current_color, used_current=used_current
+                        sides, head_tokens, depth=depth + 1, current_color=current_color, scheme=scheme, used_current=used_current
                     )
                     if parsed_rel is None:
                         return None
@@ -3380,7 +3413,7 @@ def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False, current_
                     return None
                 if head_tokens and head_tokens[0].lower() == "from":
                     parsed_rel = _parse_relative_lab(
-                        sides, head_tokens, depth=depth + 1, current_color=current_color, used_current=used_current
+                        sides, head_tokens, depth=depth + 1, current_color=current_color, scheme=scheme, used_current=used_current
                     )
                     if parsed_rel is None:
                         return None
@@ -3476,7 +3509,7 @@ def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False, current_
                     return None
                 if head_tokens and head_tokens[0].lower() == "from":
                     parsed_rel = _parse_relative_lch(
-                        sides, head_tokens, depth=depth + 1, current_color=current_color, used_current=used_current
+                        sides, head_tokens, depth=depth + 1, current_color=current_color, scheme=scheme, used_current=used_current
                     )
                     if parsed_rel is None:
                         return None
@@ -3599,7 +3632,7 @@ def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False, current_
             head_tokens = _split_top_level_ws(sides[0]) if len(sides) <= 2 else None
             if head_tokens and head_tokens[0].lower() == "from":
                 parsed_rel = _parse_relative_oklab(
-                    sides, head_tokens, depth=depth + 1, current_color=current_color, used_current=used_current
+                    sides, head_tokens, depth=depth + 1, current_color=current_color, scheme=scheme, used_current=used_current
                 )
                 if parsed_rel is None:
                     return None
@@ -3654,7 +3687,7 @@ def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False, current_
             head_tokens = _split_top_level_ws(sides[0]) if len(sides) <= 2 else None
             if head_tokens and head_tokens[0].lower() == "from":
                 parsed = _parse_relative_oklch(
-                    sides, head_tokens, depth=depth + 1, current_color=current_color, used_current=used_current
+                    sides, head_tokens, depth=depth + 1, current_color=current_color, scheme=scheme, used_current=used_current
                 )
                 # 相対色の結果は計算値なので、L の指定値の切り詰めをしない。
                 computed = True
@@ -3719,7 +3752,7 @@ def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False, current_
             head_tokens = _split_top_level_ws(sides[0]) if len(sides) <= 2 else None
             if head_tokens and head_tokens[0].lower() == "from":
                 parsed_rel = _parse_relative_color(
-                    sides, head_tokens, depth=depth + 1, current_color=current_color, used_current=used_current
+                    sides, head_tokens, depth=depth + 1, current_color=current_color, scheme=scheme, used_current=used_current
                 )
                 if parsed_rel is None:
                     return None
@@ -3913,7 +3946,7 @@ def _interpolate_mix_pair(c1, c2, w1, w2, space, hue_method):
     return out[0], out[1], out[2], a_interp
 
 
-def _mix_colors(value, depth, current_color=None, used_current=None):
+def _mix_colors(value, depth, current_color=None, used_current=None, scheme="light"):
     # 段6fx〜6gs: CSS Color 5 の color-mix()（1色以上）を補間色空間の値まで計算する（省略時は既定 oklab）。
     # 戻り値は (補間色空間, 3成分, アルファ（欠落は None）, 成分ごとの欠落, 描画用アルファ)。無効は None。
     if depth > MAX_COLOR_MIX_DEPTH:
@@ -3964,7 +3997,7 @@ def _mix_colors(value, depth, current_color=None, used_current=None):
             return None
         if len(tokens) == 1:
             color = _parse_color_to_srgb(
-                tokens[0], target=target, depth=depth, current_color=current_color, used_current=used_current
+                tokens[0], target=target, depth=depth, current_color=current_color, scheme=scheme, used_current=used_current
             )
             if color is None:
                 return None
@@ -3976,12 +4009,12 @@ def _mix_colors(value, depth, current_color=None, used_current=None):
                 return None
             if p0 is not None:
                 color = _parse_color_to_srgb(
-                    tokens[1], target=target, depth=depth, current_color=current_color, used_current=used_current
+                    tokens[1], target=target, depth=depth, current_color=current_color, scheme=scheme, used_current=used_current
                 )
                 pct = p0
             else:
                 color = _parse_color_to_srgb(
-                    tokens[0], target=target, depth=depth, current_color=current_color, used_current=used_current
+                    tokens[0], target=target, depth=depth, current_color=current_color, scheme=scheme, used_current=used_current
                 )
                 pct = p1
             if color is None:
@@ -4035,9 +4068,9 @@ def _mix_colors(value, depth, current_color=None, used_current=None):
     return space, out_rgb, alpha, missing, a_out
 
 
-def _parse_color_mix(value, current_color=None):
+def _parse_color_mix(value, current_color=None, scheme="light"):
     used_current = [False]
-    mixed = _mix_colors(value, 1, current_color=current_color, used_current=used_current)
+    mixed = _mix_colors(value, 1, current_color=current_color, scheme=scheme, used_current=used_current)
     if mixed is None:
         return None
     if current_color is None and used_current[0]:
@@ -4249,7 +4282,7 @@ def box_words(value):
 
 def box_value(kind, word):
     if kind == "color":
-        return word if word in ("currentcolor", "transparent") else css_color(word)
+        return word if word in ("currentcolor", "transparent") else declared_color(word)
     if kind == "style":
         return word if word in ("none", "hidden", "solid", "dashed", "dotted") else None
     if kind == "width" and word in ("thin", "medium", "thick"):
@@ -4322,6 +4355,11 @@ def box_declaration(result, match, words):
 Edge = namedtuple("Edge", "margin padding width style color auto", defaults=(False,))
 
 
+def computed_scheme(props, parent):
+    scheme = props.get("color-scheme", "inherit")
+    return parent.scheme if scheme == "inherit" else scheme
+
+
 def box_edges(props, color, parent, opacity, cq=None, block_auto=False, keep_hidden=False, current_ink=None):
     if not any(isinstance(key, tuple) for key in props):
         return None
@@ -4336,7 +4374,7 @@ def box_edges(props, color, parent, opacity, cq=None, block_auto=False, keep_hid
         if ink == "currentcolor":
             ink = color
         else:
-            ink = resolve_color(ink, parent.ink if current_ink is None else current_ink)
+            ink = resolve_color(ink, parent.ink if current_ink is None else current_ink, computed_scheme(props, parent))
             if ink is None:
                 ink = color
             elif ink != "transparent":
@@ -6661,10 +6699,25 @@ def parse_value(name, value):
         elif match := re.fullmatch(r"([0-9]*\.[0-9]+|[0-9]+)(cq(?:min|max|[whib]))", value):
             if math.isfinite(float(match[1])):
                 result[name] = Relative(f"calc({value})")
+    elif name == "color-scheme":
+        words = value.split()
+        if value in ("normal", "initial"):
+            result[name] = "normal"
+        elif value in ("inherit", "unset"):
+            result[name] = "inherit"
+        else:
+            only = "only" in words
+            if words and words[0] == "only":
+                words.pop(0)
+            elif words and words[-1] == "only":
+                words.pop()
+            if words and all(word in ("light", "dark") for word in words):
+                # style() の比較にはリストと only も残す。
+                result[name] = " ".join(words) + (" only" if only else "")
     elif name in ("color", "background-color"):
         if name == "background-color" and value == "transparent":
             result[name] = None
-        elif color := css_color(value):
+        elif color := declared_color(value):
             if name == "background-color" and isinstance(color, tuple) and color[1] == 0:
                 result[name] = None
             else:
@@ -7124,7 +7177,7 @@ text-overflow list-style-type list-style-position list-style opacity text-indent
 letter-spacing word-spacing text-align text-decoration line-height font-size vertical-align
 table-layout border-collapse border-spacing caption-side empty-cells box-sizing
 aspect-ratio object-fit object-position
-color background-color font-family container-type container-name container
+color background-color color-scheme font-family container-type container-name container
 float clear position z-index
 flex-direction flex-wrap justify-content align-items align-self order flex-grow flex-shrink gap flex
 grid grid-template grid-template-columns grid-template-rows grid-template-areas grid-auto-flow grid-auto-columns grid-auto-rows
@@ -7424,8 +7477,10 @@ def container_prop_value(key, tag, props, style, attributes):
         val = props.get(key, "currentcolor")
         if val == "currentcolor":
             return style.ink
-        resolved = resolve_color(val, style.ink)
+        resolved = resolve_color(val, style.ink, style.scheme)
         return style.ink if resolved is None else resolved
+    if key == "color-scheme":
+        return style.scheme
     if key == "color":
         return style.ink
     if key == "font-size":
@@ -7467,7 +7522,7 @@ def container_prop_value(key, tag, props, style, attributes):
     if key == "opacity":
         return props.get("opacity", 1)
     if key == "background-color":
-        val = resolve_color(props.get("background-color", None), style.ink)
+        val = resolve_color(props.get("background-color", None), style.ink, style.scheme)
         return None if isinstance(val, tuple) and val[1] == 0 else val
     if key == "display":
         return props.get("display", "none" if "hidden" in attributes else "block" if tag in BLOCKS else "inline")
@@ -7515,6 +7570,7 @@ def collect_style_queries(node, queried_vars, queried_props):
         queried_vars.add(node[1])
         return node[3]
     if kind == "style_prop":
+        queried_props.add("color-scheme")
         if node[3]:
             for key in container_prop_keys(node[1]):
                 queried_props.add(key)
@@ -7731,16 +7787,17 @@ def evaluate_condition(node, sizes, style_state=None):
             expected_items = parsed.items()
         else:
             expected_items = expected
+        scheme = style_state.style_props["color-scheme"]
         for key, val in expected_items:
             if isinstance(key, tuple) and key[0] == "color":
                 if val == "currentcolor":
                     val = style_state.style_props["color"]
                 elif isinstance(val, CurrentColorMix):
-                    val = resolve_color(val, style_state.style_props["color"])
+                    val = resolve_color(val, style_state.style_props["color"], scheme)
             elif key == "color" and isinstance(val, CurrentColorMix):
-                val = resolve_color(val, style_state.style_props["color"])
+                val = resolve_color(val, style_state.style_props["color"], scheme)
             elif key == "background-color" and isinstance(val, CurrentColorMix):
-                val = resolve_color(val, style_state.style_props.get("color", "#000000"))
+                val = resolve_color(val, style_state.style_props.get("color", "#000000"), scheme)
                 if isinstance(val, tuple) and val[1] == 0:
                     val = None
             if style_state.style_props.get(key) != val:
@@ -8369,7 +8426,8 @@ class Stylesheet:
         script = 0 if va is not None else (-1 if tag == "sup" else 1 if tag == "sub" else parent.script)
         display = props.get("display", "none" if "hidden" in attributes else "inline")
         # 透明なセルには親の背景が透ける。背景自体は継承しない。
-        ink = resolve_color(props.get("color", parent.ink), parent.ink)
+        scheme = computed_scheme(props, parent)
+        ink = resolve_color(props.get("color", parent.ink), parent.ink, scheme)
         if ink is None:
             ink = parent.ink
         opacity = parent.opacity * props.get("opacity", 1)
@@ -8377,7 +8435,7 @@ class Stylesheet:
         color = composite(ink_rgb, parent.paper, parent.background, opacity * ink_alpha)
         boxes, inline = parent.boxes, parent.inline
         visible = props.get("visibility", parent.visible)
-        raw_bg = resolve_color(props.get("background-color"), ink) if visible else None
+        raw_bg = resolve_color(props.get("background-color"), ink, scheme) if visible else None
         if isinstance(raw_bg, tuple) and raw_bg[1] == 0:
             raw_bg = None
         if raw_bg:
@@ -8708,7 +8766,7 @@ class Stylesheet:
                      (props.get("text-overflow") if props.get("overflow") in ("hidden", "clip") else None)
                      if display != "inline" or "text-overflow" in props else parent.tover,
                      props.get("list-style-type", parent.ltype), props.get("list-style-position", parent.lpos),
-                     row_paint, parent.cell_paper and not background, obg_ink, obg_alpha)
+                     row_paint, parent.cell_paper and not background, obg_ink, obg_alpha, scheme)
 
 
 class Disclosure:
@@ -9478,12 +9536,13 @@ class Document(PageParser):
         parent_style = self.stack[-1][1]
         shown = props.get("visibility", parent_style.visible)
         opacity = parent_style.opacity * props.get("opacity", 1)
-        col_ink = resolve_color(props.get("color", parent_style.ink), parent_style.ink)
+        scheme = computed_scheme(props, parent_style)
+        col_ink = resolve_color(props.get("color", parent_style.ink), parent_style.ink, scheme)
         if col_ink is None:
             col_ink = parent_style.ink
         ink_rgb, ink_alpha = color_parts(col_ink)
         ink = composite(ink_rgb, parent_style.paper, parent_style.background, opacity * ink_alpha)
-        raw_bg = resolve_color(props.get("background-color"), col_ink) if shown else None
+        raw_bg = resolve_color(props.get("background-color"), col_ink, scheme) if shown else None
         if isinstance(raw_bg, tuple) and raw_bg[1] == 0:
             raw_bg = None
         if raw_bg:

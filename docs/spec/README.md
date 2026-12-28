@@ -261,3 +261,4 @@
 | 段6hk　色成分の `calc()` での数値と百分率の加減算・非有限値 | [16-color-2.md](16-color-2.md) |
 | 段6hl　`color-mix()` の割合に `calc()` を追加 | [16-color-2.md](16-color-2.md) |
 | 段6hm　色成分・アルファ・`color-mix()` 割合に `min()`・`max()`・`clamp()` を追加 | [16-color-2.md](16-color-2.md) |
+| 段6hn　`light-dark()` と `color-scheme` | [16-color-2.md](16-color-2.md) |
