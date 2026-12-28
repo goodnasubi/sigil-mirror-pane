@@ -130,7 +130,7 @@ class NestedColorMixTests(unittest.TestCase):
             "color-mix(in srgb, oklch(from red l c h), blue)",
             "color-mix(in srgb, color(display-p3-unknown 1 0 0), blue)",
             "color-mix(in srgb, color(srgb 1e999 0 0), blue)", "color-mix(in srgb, red, blue",
-            "color-mix(in srgb, red, blue))", "light-dark(red, blue)", "lch(from red l c h)",
+            "color-mix(in srgb, red, blue))", "light-dark(red, blue)", "oklch(from red l c h)",
         ):
             value = mix("srgb", "red", inner)
             with self.subTest(value=value):

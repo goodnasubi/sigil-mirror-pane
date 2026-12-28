@@ -224,7 +224,7 @@ class LchColorSyntaxTests(unittest.TestCase):
             "lch(50% 30, 120)",
             "lch(50% 30 120 / 0.5, 1)",
             "lcha(50% 30 120)",
-            "lch(from red l c h)",
+            "oklch(from red l c h)",
             "lch(50% 30 120 /)",
             "lch(50% 30 120 / 0.5 1)",
             "lch(50% 30 120 / 0.5 / 1)",
