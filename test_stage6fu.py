@@ -91,7 +91,7 @@ class HslNoneTests(unittest.TestCase):
         invalid = [
             "hsl(none, 100%, 50%)", "hsl(120, none, 50%)", "hsl(120, 100%, none)",
             "hsla(120, 100%, 50%, none)", "hsl(none none none, 0.5)",
-            "color(from red srgb none g b)", "hsl(none none)", "hsl(none none none none)",
+            "color(from red --custom none g b)", "hsl(none none)", "hsl(none none none none)",
             "hsl(none none none /)", "hsl(none none none / none 1)", "hsl(none none none / none / 1)",
             "hsl(none% 100% 50%)", "hsl(-none 100% 50%)", "hsl(nonedeg 100% 50%)",
             "hsl(none 100px 50%)", "hsl(none 1e999 50%)", "hsl(none 100% 50% / inf)",

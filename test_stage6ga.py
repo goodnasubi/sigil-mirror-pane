@@ -116,7 +116,7 @@ class ColorMixLabTests(unittest.TestCase):
             "color-mix(in lab, )", "color-mix(in lab, color(--foo 1 0 0), blue)", "color-mix(in lab, red 10% 20%, blue)",
             "color-mix(in lab, red -1%, blue)", "color-mix(in lab, red 101%, blue)", "color-mix(in lab, red 1px, blue)",
             "color-mix(in lab, color-mix(in lab), blue)", "color-mix(in lab, light-dark(red, blue), blue)",
-            "color-mix(in lab, color(from red srgb r g b), blue)", "color-mix(in lab, color(display-p3-unknown 1 0 0), blue)",
+            "color-mix(in lab, color(from red --custom r g b), blue)", "color-mix(in lab, color(display-p3-unknown 1 0 0), blue)",
             "color-mix(in lab, lab(1e999 0 0), blue)", "color-mix(in lab, red, blue",
         ]
         for bad in invalid:

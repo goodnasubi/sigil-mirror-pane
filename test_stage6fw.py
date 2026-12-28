@@ -131,7 +131,7 @@ class ColorFuncNoneTests(unittest.TestCase):
 
     def test_invalid_declarations_ignored(self):
         invalid = [
-            "color(from red srgb none g b)",
+            "color(from red --custom none g b)",
             "color(--custom none 0 0)",
             "color(--my-space 1 none 0 / 0.5)",
             "color(none 0 0 0)",
@@ -157,7 +157,7 @@ class ColorFuncNoneTests(unittest.TestCase):
         for bad in invalid:
             with self.subTest(bad=bad):
                 self.assertIsNone(css_color(bad))
-        html = '<p style="color:#112233;color:color(from red srgb none g b);background-color:red">A</p>'
+        html = '<p style="color:#112233;color:color(from red --custom none g b);background-color:red">A</p>'
         self.assertEqual(
             layout(html.encode(), 320, 100),
             layout(b'<p style="color:#112233;background-color:red">A</p>', 320, 100),

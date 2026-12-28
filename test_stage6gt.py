@@ -186,9 +186,9 @@ class RelativeRgbTests(unittest.TestCase):
             "rgb(from red calc(r+10) g b)",
             "rgb(from red calc(1e400) g b)",
             "rgb(from red calc(r g b)",
-            "color(from red srgb r g b)",
-            "color(from red srgb r g b)",
-            "color(from red srgb r g b)",
+            "color(from red --custom r g b)",
+            "color(from red --custom r g b)",
+            "color(from red --custom r g b)",
             "light-dark(red, blue)",
             "color(--custom 1 0 0)",
         ]
