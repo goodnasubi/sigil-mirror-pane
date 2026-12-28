@@ -1300,53 +1300,11 @@ def css_color(value, current_color=None):
                 return None
             if head_tokens and head_tokens[0].lower() == "from":
                 return _parse_relative_hsl_css_color(value, sides, head_tokens, current_color=current_color)
-        if "," in body:
-            if "/" in body:
-                return None
-            parts = [part.strip() for part in body.split(",")]
-            if len(parts) not in (3, 4) or any(not part for part in parts):
-                return None
-            hsl_tokens, alpha_token = parts[:3], parts[3] if len(parts) == 4 else None
-            legacy = True
-        else:
-            if "/" in body:
-                sides = body.split("/")
-                if len(sides) != 2:
-                    return None
-                hsl_tokens = sides[0].split()
-                alpha_tokens = sides[1].split()
-                if len(hsl_tokens) != 3 or len(alpha_tokens) != 1:
-                    return None
-                alpha_token = alpha_tokens[0]
-            else:
-                hsl_tokens = body.split()
-                if len(hsl_tokens) != 3:
-                    return None
-                alpha_token = None
-            legacy = False
-            # 段6fu: 空白区切り＋/ 形式では欠落成分 none を直接描画で 0（色相は 0 度）として扱う。
-            hsl_tokens = ["0" if token.lower() == "none" else token for token in hsl_tokens]
-            if alpha_token is not None and alpha_token.lower() == "none":
-                alpha_token = "0"
-        hue = parse_hue_component(hsl_tokens[0])
-        if hue is None:
+        parsed = _parse_absolute_hsl(sides)
+        if parsed is None:
             return None
-        sl_values = []
-        for token in hsl_tokens[1:]:
-            parsed = parse_rgb_component(token, 100)
-            if parsed is None:
-                return None
-            val, percent = parsed
-            if legacy and not percent:
-                return None
-            sl_values.append(val)
-        alpha = 1.0
-        if alpha_token is not None:
-            parsed = parse_rgb_component(alpha_token, 1)
-            if parsed is None:
-                return None
-            alpha = parsed[0]
-        r, g, b = hsl_to_rgb(hue, sl_values[0], sl_values[1])
+        hue, sat, light, alpha = (0.0 if v is None else v for v in parsed)
+        r, g, b = hsl_to_rgb(hue, sat, light)
         hex_color = f"#{r:02x}{g:02x}{b:02x}"
         return hex_color if alpha == 1.0 else (hex_color, alpha)
     if lower.endswith(")") and lower.startswith("hwb("):
@@ -1895,6 +1853,68 @@ def _parse_absolute_rgb(sides):
     if legacy and len(kinds) > 1:
         return None
     return values[:3], values[3] if len(values) == 4 else 1.0
+
+
+def _parse_absolute_hsl(sides, computed=False):
+    # 段6hc: 絶対 hsl()/hsla() の4位置で calc() を受け付ける。評価後は直値と同じ範囲へそろえる。
+    # 戻り値は (色相, 彩度, 明度, アルファ) で、None は欠落。computed=True は混合結果の読み直し。
+    if len(sides) > 2:
+        return None
+    legacy = "," in sides[0]
+    if legacy:
+        if len(sides) != 1:
+            return None
+        tokens = _split_top_level_comma(sides[0])
+        if not tokens or len(tokens) not in (3, 4):
+            return None
+    else:
+        tokens = _split_top_level_ws(sides[0])
+        if not tokens or len(tokens) != 3:
+            return None
+        if len(sides) == 2:
+            tokens.append(sides[1].strip())
+
+    values = []
+    for index, token in enumerate(tokens):
+        is_hue = index == 0
+        limit = 1 if index == 3 else 100
+        if not legacy and token.lower() == "none":
+            values.append(None)
+            continue
+        if token.lower().startswith("calc(") and token.endswith(")"):
+            result = _eval_color_calc(
+                token[5:-1], {}, (), allow_pct=not is_hue, allow_angle=is_hue, strict_tokens=True
+            )
+            if result is None:
+                return None
+            kind, value = result[0], result[1]
+            if not math.isfinite(value):
+                return None
+            percent = kind == "p"
+            if is_hue:
+                value %= 360.0
+                value = 0.0 if value >= 360.0 else value
+            else:
+                if percent:
+                    value = min(100.0, max(0.0, value)) * limit / 100
+                value = max(0.0, min(float(limit), value))
+        elif is_hue:
+            value = parse_hue_component(token)
+            if value is None:
+                return None
+            percent = False
+        else:
+            parsed = parse_rgb_component(token, limit)
+            if parsed is None:
+                return None
+            value, percent = parsed
+            if computed and index in (1, 2):
+                value = float(token)
+        # 旧文法の彩度・明度は百分率だけ。
+        if legacy and index in (1, 2) and not percent:
+            return None
+        values.append(value)
+    return values[0], values[1], values[2], values[3] if len(values) == 4 else 1.0
 
 
 def _eval_relative_color_calc(
@@ -3062,55 +3082,14 @@ def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False, current_
                             oka = okb = None
                         return okl, oka, okb, alpha
                     return r, g, b, alpha
-            if "," in body:
-                if "/" in body:
-                    return None
-                parts = [part.strip() for part in body.split(",")]
-                if len(parts) not in (3, 4) or any(not part for part in parts):
-                    return None
-                hsl_tokens, alpha_token = parts[:3], parts[3] if len(parts) == 4 else None
-                legacy = True
-            else:
-                if "/" in body:
-                    sides = body.split("/")
-                    if len(sides) != 2:
-                        return None
-                    hsl_tokens = sides[0].split()
-                    alpha_tokens = sides[1].split()
-                    if len(hsl_tokens) != 3 or len(alpha_tokens) != 1:
-                        return None
-                    alpha_token = alpha_tokens[0]
-                else:
-                    hsl_tokens = body.split()
-                    if len(hsl_tokens) != 3:
-                        return None
-                    alpha_token = None
-                legacy = False
-            missing = [not legacy and t.lower() == "none" for t in hsl_tokens]
-            all_missing = all(missing)
-            alpha_missing = not legacy and alpha_token is not None and alpha_token.lower() == "none"
-            if not legacy:
-                hsl_tokens = ["0" if token.lower() == "none" else token for token in hsl_tokens]
-                if alpha_missing:
-                    alpha_token = "0"
-            hue = parse_hue_component(hsl_tokens[0])
-            if hue is None:
+            parsed = _parse_absolute_hsl(sides, computed=computed)
+            if parsed is None:
                 return None
-            sl_values = []
-            for token in hsl_tokens[1:]:
-                parsed = parse_rgb_component(token, 100)
-                if parsed is None:
-                    return None
-                val, percent = parsed
-                if legacy and not percent:
-                    return None
-                sl_values.append(float(token) if computed else val)
-            alpha = 1.0
-            if alpha_token is not None:
-                parsed = parse_rgb_component(alpha_token, 1)
-                if parsed is None:
-                    return None
-                alpha = None if alpha_missing else parsed[0]
+            hue, sat, light, alpha = parsed
+            missing = [v is None for v in (hue, sat, light)]
+            all_missing = all(missing)
+            hue = 0.0 if hue is None else hue
+            sl_values = [0.0 if v is None else v for v in (sat, light)]
             if all_missing:
                 return None, None, None, alpha
             if target == "hsl":
