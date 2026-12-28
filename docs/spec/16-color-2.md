@@ -593,3 +593,11 @@
 - [CSS Values 4 §10.9](https://drafts.csswg.org/css-values-4/#calc-type-checking) の型検査に従い、L・C の角度、色相の百分率、数値と角度の加減算は無効。数値と百分率の加減算は既存の `calc()` 評価器の制限で無効。非有限値も同じく無効。`lcha()`、カンマ区切り、成分キーワードは無効。
 - `MAX_CALC_DEPTH = 8`・`MAX_CALC_TOKENS = 64`・`MAX_COLOR_MIX_DEPTH = 8` を維持。回帰試験は `test_stage6hf.py`。
 - 未対応は `oklab()`・`oklch()`・`color()` の絶対形の `calc()`、`light-dark()`、カスタム色空間、厳密なガマットマッピング、背景画像、複数の半透明祖先の厳密なグループ合成。
+
+## 段6hg　絶対 `oklab()` の明度・a・b・アルファに `calc()` を追加
+
+- [CSS Color 4 §9.2](https://drafts.csswg.org/css-color-4/#specifying-oklab-oklch)・§4.2・§4.4 に従い、空白区切りの3成分と任意の `/` 後のアルファに数値・百分率・`none`・`calc()` を混在できる。例は `oklab(calc(100% / 2) calc(0.1 + 0.1) calc(-0.1) / calc(1 / 2))`。欠落は描画時に 0、補間時には欠落として扱う。
+- 外側の式を評価してから、L（100% = 1.0）は 0〜1、アルファ（100% = 1.0）は 0〜1 に収め、混合・相対色にもこの値を渡す。a・b は ±100% = ±0.4 で、範囲外の大きな値・負値も切り詰めず保持し、最終 sRGB 出力時のみ `[0, 1]` に切り詰める。内側の混合結果を読み直すときは従来どおり L を再度制限しない。
+- [CSS Values 4 §10.9](https://drafts.csswg.org/css-values-4/#calc-type-checking) の型検査に従い、角度・未知の単位は無効。数値と百分率の加減算、非有限値は既存の `calc()` 評価器の制限で無効。`oklaba()`、カンマ区切り、成分キーワードは無効。
+- `MAX_CALC_DEPTH = 8`・`MAX_CALC_TOKENS = 64`・`MAX_COLOR_MIX_DEPTH = 8` を維持。回帰試験は `test_stage6hg.py`（未対応代表例を差し替えた `test_stage6hc.py`・`test_stage6hd.py`・`test_stage6he.py`・`test_stage6hf.py` も更新）。
+- 未対応は `oklch()`・`color()` の絶対形の `calc()`、`light-dark()`、カスタム色空間、厳密なガマットマッピング、背景画像、複数の半透明祖先の厳密なグループ合成。
