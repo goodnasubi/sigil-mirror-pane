@@ -62,11 +62,7 @@ def expected(space, c0, c1, c2, alpha=1.0):
                 lin = [v / 16 if abs(v) <= 16 / 512 else _signed(v, lambda a: a ** 1.8) for v in c]
                 xyz = _mul(_D50_TO_D65, _mul(_PROPHOTO, lin))
             elif space == "rec2020":
-                # 段6fl 以来の実装は BT.2020 の区分関数（現行版の仕様はガンマ 2.4。段6hi では変えない）。
-                alpha_, beta = 1.09929682680944, 0.018053968510807
-                xyz = _mul(_REC2020, [
-                    v / 4.5 if abs(v) < 4.5 * beta else _signed(v, lambda a: ((a + alpha_ - 1) / alpha_) ** (1 / 0.45))
-                    for v in c])
+                xyz = _mul(_REC2020, [_signed(v, lambda a: a ** 2.4) for v in c])
             elif space == "xyz-d50":
                 xyz = _mul(_D50_TO_D65, c)
             else:
