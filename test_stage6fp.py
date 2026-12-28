@@ -103,7 +103,7 @@ class LabNoneTests(unittest.TestCase):
             "lab(none none none none)",
             "lab(50%, none, none)",
             "lab(none, none, none, 0.5)",
-            "color(from red srgb none g b)",
+            "color(from red --custom none g b)",
             "lab(50% none none /)",
             "lab(50% none none / none 1)",
             "lab(50% none none / 0.5 / 1)",

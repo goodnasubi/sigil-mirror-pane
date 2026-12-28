@@ -1727,10 +1727,21 @@ def css_color(value, current_color=None):
         # 段6fn: xyz-d50 を追加。
         # 段6fo: xyz-d65 を追加。
         # 段6fw: 定義済み色空間すべてで各成分・アルファの欠落成分 none を受け付け、
-        # 直接描画では 0 として扱う。空白区切り（と / のアルファ）だけを受け付け、
-        # カンマ区切り・相対色構文・他の色空間名・カスタム色空間（--*）は無効。
+        # 直接描画では 0 として扱う。
+        # 段6ha: 相対色構文 color(from <origin> <space> c0 c1 c2 [ / alpha ]) を追加。
         body = value[value.index("(") + 1:-1].strip()
-        if not body or "," in body:
+        if not body:
+            return None
+        sides = _split_top_level_slash(body)
+        if sides is None:
+            return None
+        if len(sides) <= 2:
+            head_tokens = _split_top_level_ws(sides[0])
+            if head_tokens is None:
+                return None
+            if head_tokens and head_tokens[0].lower() == "from":
+                return _parse_relative_color_css_color(value, sides, head_tokens, current_color=current_color)
+        if "," in body:
             return None
         if "/" in body:
             sides = body.split("/")
@@ -2617,6 +2628,102 @@ def _parse_relative_lch_css_color(value, sides, head_tokens, current_color=None)
     return hex_color if a_out == 1.0 else (hex_color, a_out)
 
 
+_PREDEFINED_RGB_SPACES = ("srgb", "srgb-linear", "display-p3", "display-p3-linear", "a98-rgb", "prophoto-rgb", "rec2020")
+_PREDEFINED_XYZ_SPACES = ("xyz", "xyz-d50")
+
+
+def _parse_relative_color(sides, head_tokens, depth=1, current_color=None, used_current=None):
+    if depth > MAX_COLOR_MIX_DEPTH or len(head_tokens) != 6:
+        return None
+    alpha_token = None
+    if len(sides) == 2:
+        alpha_tokens = _split_top_level_ws(sides[1])
+        if alpha_tokens is None or len(alpha_tokens) != 1:
+            return None
+        alpha_token = alpha_tokens[0]
+    raw_space = head_tokens[2].lower()
+    space = "xyz" if raw_space == "xyz-d65" else raw_space
+    if space in _PREDEFINED_RGB_SPACES:
+        channel_names = ("r", "g", "b")
+    elif space in _PREDEFINED_XYZ_SPACES:
+        channel_names = ("x", "y", "z")
+    else:
+        return None
+    origin_used_current = [False]
+    origin = _parse_color_to_srgb(
+        head_tokens[1], target=space, depth=depth, current_color=current_color, used_current=origin_used_current
+    )
+    if origin is None:
+        return None
+    if origin_used_current[0] and used_current is not None:
+        used_current[0] = True
+    deferred = current_color is None and origin_used_current[0]
+    orig_c0, orig_c1, orig_c2, orig_alpha = origin
+    if any(c is not None and not math.isfinite(c) for c in (orig_c0, orig_c1, orig_c2)):
+        return None
+    allowed = (*channel_names, "alpha")
+    keywords = {
+        channel_names[0]: orig_c0,
+        channel_names[1]: orig_c1,
+        channel_names[2]: orig_c2,
+        "alpha": orig_alpha,
+    }
+    channels = []
+    for token in head_tokens[3:6]:
+        ok, val = _parse_relative_polar_channel(
+            token, keywords, allowed, is_hue=False, max_value=1.0, deferred=deferred
+        )
+        if not ok:
+            return None
+        channels.append(val)
+    if alpha_token is None:
+        alpha = orig_alpha
+    else:
+        ok_alpha, alpha_val = _parse_relative_polar_channel(
+            alpha_token, keywords, allowed, is_hue=False, max_value=1.0, deferred=deferred
+        )
+        if not ok_alpha:
+            return None
+        alpha = None if alpha_val is None else max(0.0, min(1.0, alpha_val))
+    return space, channels[0], channels[1], channels[2], alpha
+
+
+def _parse_relative_color_css_color(value, sides, head_tokens, current_color=None):
+    used_current = [False]
+    parsed = _parse_relative_color(sides, head_tokens, depth=1, current_color=current_color, used_current=used_current)
+    if parsed is None:
+        return None
+    if current_color is None and used_current[0]:
+        return CurrentColorMix(value)
+    space, c0, c1, c2, alpha = parsed
+    raw_channels = [0.0 if c is None else c for c in (c0, c1, c2)]
+    if space == "srgb-linear":
+        r, g, b = _linear_srgb_to_rgb(*raw_channels, snap=True)
+    elif space == "display-p3-linear":
+        r, g, b = _predefined_rgb_to_rgb(raw_channels, _P3_TO_SRGB_ROWS, _xyz_identity, 1.0)
+    elif space == "display-p3":
+        r, g, b = _display_p3_to_rgb(*raw_channels)
+    elif space == "a98-rgb":
+        r, g, b = _a98_rgb_to_rgb(*raw_channels)
+    elif space == "prophoto-rgb":
+        r, g, b = _predefined_rgb_to_rgb(
+            raw_channels, _PROPHOTO_TO_SRGB_ROWS, _prophoto_to_linear, _PROPHOTO_GAMMA
+        )
+    elif space == "rec2020":
+        r, g, b = _predefined_rgb_to_rgb(
+            raw_channels, _REC2020_TO_SRGB_ROWS, _rec2020_to_linear, _REC2020_EXPONENT
+        )
+    elif space == "xyz":
+        r, g, b = _predefined_rgb_to_rgb(raw_channels, _XYZ65_TO_SRGB_ROWS, _xyz_identity, 1.0)
+    elif space == "xyz-d50":
+        r, g, b = _predefined_rgb_to_rgb(raw_channels, _XYZ50_TO_SRGB_ROWS, _xyz_identity, 1.0)
+    else:
+        r, g, b = (_srgb_float_to_byte(c, snap=True) for c in raw_channels)
+    a_out = 0.0 if alpha is None else alpha
+    hex_color = f"#{r:02x}{g:02x}{b:02x}"
+    return hex_color if a_out == 1.0 else (hex_color, a_out)
+
+
 def _parse_mix_percentage(token):
     match = RGB_COMPONENT.fullmatch(token)
     if not match or not match[2]:
@@ -2627,7 +2734,7 @@ def _parse_mix_percentage(token):
     return val
 
 
-_RGB_LIKE_TARGETS = ("xyz", "xyz-d50", "display-p3", "display-p3-linear", "a98-rgb", "prophoto-rgb", "rec2020")
+_RGB_LIKE_TARGETS = ("srgb-linear", "xyz", "xyz-d50", "display-p3", "display-p3-linear", "a98-rgb", "prophoto-rgb", "rec2020")
 _OKLCH_EPSILON = 0.000004
 _LCH_EPSILON = 0.0015
 _HSL_EPSILON = 1e-5
@@ -2736,7 +2843,9 @@ def _oklab_to_oklch(l_val, a_val, b_val):
 
 
 def _srgb_to_mix_space(r, g, b, target):
-    # target は "oklab"・"oklch"・"lch"・"hsl"・"hwb"・"lab"・"xyz"・"xyz-d50"・"display-p3"・"display-p3-linear"・"a98-rgb"・"prophoto-rgb"・"rec2020" のいずれか。
+    # target は "srgb-linear"・"oklab"・"oklch"・"lch"・"hsl"・"hwb"・"lab"・"xyz"・"xyz-d50"・"display-p3"・"display-p3-linear"・"a98-rgb"・"prophoto-rgb"・"rec2020" のいずれか。
+    if target == "srgb-linear":
+        return _srgb_to_linear(r), _srgb_to_linear(g), _srgb_to_linear(b)
     if target == "hsl":
         return _srgb_to_hsl(r, g, b)
     if target == "hwb":
@@ -2748,6 +2857,8 @@ def _srgb_to_mix_space(r, g, b, target):
 def _xyz65_to_mix_space(xyz, target):
     if target == "xyz":
         return xyz
+    if target == "srgb-linear":
+        return tuple(sum(k * v for k, v in zip(row, xyz)) for row in _XYZ65_TO_SRGB_ROWS)
     if target == "xyz-d50":
         return _xyz65_to_xyz50(*xyz)
     if target == "a98-rgb":
@@ -3718,56 +3829,73 @@ def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False, current_
 
         if lower.startswith("color("):
             body = value[value.index("(") + 1:-1].strip()
-            if not body or "," in body:
+            if not body:
                 return None
-            if "/" in body:
-                sides = body.split("/")
-                if len(sides) != 2:
+            sides = _split_top_level_slash(body)
+            if sides is None:
+                return None
+            head_tokens = _split_top_level_ws(sides[0]) if len(sides) <= 2 else None
+            if head_tokens and head_tokens[0].lower() == "from":
+                parsed_rel = _parse_relative_color(
+                    sides, head_tokens, depth=depth + 1, current_color=current_color, used_current=used_current
+                )
+                if parsed_rel is None:
                     return None
-                color_tokens = sides[0].split()
-                alpha_tokens = sides[1].split()
-                if len(color_tokens) != 4 or len(alpha_tokens) != 1:
-                    return None
-                alpha_token = alpha_tokens[0]
+                space, *components, alpha = parsed_rel
+                missing_flags = [c is None for c in components]
+                raw_channels = [0.0 if c is None else c for c in components]
+                computed = True
+            elif "," in body:
+                return None
             else:
-                color_tokens = body.split()
-                if len(color_tokens) != 4:
-                    return None
-                alpha_token = None
-            space = color_tokens[0].lower()
-            if space == "xyz-d65":
-                space = "xyz"
-            if space not in ("srgb", "srgb-linear", "display-p3", "display-p3-linear", "a98-rgb", "prophoto-rgb", "rec2020", "xyz", "xyz-d50"):
-                return None
-            missing_flags = [t.lower() == "none" for t in color_tokens[1:]]
-            raw_channels = []
-            for token, is_missing in zip(color_tokens[1:], missing_flags):
-                if is_missing:
-                    raw_channels.append(0.0)
-                    continue
-                match = RGB_COMPONENT.fullmatch(token)
-                if not match:
-                    return None
-                raw = float(match[1])
-                if not math.isfinite(raw):
-                    return None
-                channel = raw / 100.0 if match[2] else raw
-                if not math.isfinite(channel):
-                    return None
-                raw_channels.append(channel)
-            alpha = 1.0
-            if alpha_token is not None:
-                if alpha_token.lower() == "none":
-                    alpha = None
+                if "/" in body:
+                    sides = body.split("/")
+                    if len(sides) != 2:
+                        return None
+                    color_tokens = sides[0].split()
+                    alpha_tokens = sides[1].split()
+                    if len(color_tokens) != 4 or len(alpha_tokens) != 1:
+                        return None
+                    alpha_token = alpha_tokens[0]
                 else:
-                    a_match = RGB_COMPONENT.fullmatch(alpha_token)
-                    if not a_match:
+                    color_tokens = body.split()
+                    if len(color_tokens) != 4:
                         return None
-                    a_raw = float(a_match[1])
-                    if not math.isfinite(a_raw):
+                    alpha_token = None
+                space = color_tokens[0].lower()
+                if space == "xyz-d65":
+                    space = "xyz"
+                if space not in ("srgb", "srgb-linear", "display-p3", "display-p3-linear", "a98-rgb", "prophoto-rgb", "rec2020", "xyz", "xyz-d50"):
+                    return None
+                missing_flags = [t.lower() == "none" for t in color_tokens[1:]]
+                raw_channels = []
+                for token, is_missing in zip(color_tokens[1:], missing_flags):
+                    if is_missing:
+                        raw_channels.append(0.0)
+                        continue
+                    match = RGB_COMPONENT.fullmatch(token)
+                    if not match:
                         return None
-                    a_val = a_raw / 100.0 if a_match[2] else a_raw
-                    alpha = max(0.0, min(1.0, a_val))
+                    raw = float(match[1])
+                    if not math.isfinite(raw):
+                        return None
+                    channel = raw / 100.0 if match[2] else raw
+                    if not math.isfinite(channel):
+                        return None
+                    raw_channels.append(channel)
+                alpha = 1.0
+                if alpha_token is not None:
+                    if alpha_token.lower() == "none":
+                        alpha = None
+                    else:
+                        a_match = RGB_COMPONENT.fullmatch(alpha_token)
+                        if not a_match:
+                            return None
+                        a_raw = float(a_match[1])
+                        if not math.isfinite(a_raw):
+                            return None
+                        a_val = a_raw / 100.0 if a_match[2] else a_raw
+                        alpha = max(0.0, min(1.0, a_val))
             if target != "srgb":
                 if all(missing_flags):
                     return None, None, None, alpha
@@ -3777,7 +3905,7 @@ def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False, current_
                         coords = tuple(_srgb_to_linear(c) for c in raw_channels)
                     elif space == "display-p3-linear" and target == "display-p3":
                         coords = _linear_srgb_to_srgb_float(*raw_channels, saturate=not computed)
-                    elif space == target and target in ("display-p3", "display-p3-linear", "a98-rgb", "prophoto-rgb", "rec2020", "xyz-d50"):
+                    elif space == target and target in ("srgb-linear", "display-p3", "display-p3-linear", "a98-rgb", "prophoto-rgb", "rec2020", "xyz-d50"):
                         coords = raw_channels  # 補間先と同じ空間は往復変換しない。
                     elif space == "xyz":
                         coords = _xyz65_to_mix_space(raw_channels, target)
@@ -3800,11 +3928,15 @@ def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False, current_
                         }[space]
                         lin = [to_linear(c) for c in raw_channels]
                         lin_srgb = tuple(sum(k * v for k, v in zip(row, lin)) for row in rows)
-                        if target in ("hsl", "hwb"):
+                        if target == "srgb-linear":
+                            coords = lin_srgb
+                        elif target in ("hsl", "hwb"):
                             coords = _srgb_to_mix_space(*_linear_srgb_to_srgb_float(*lin_srgb, saturate=not computed), target)
                         else:
                             coords = _xyz65_to_mix_space(_linear_srgb_to_xyz65(*lin_srgb), target)
                 except OverflowError:
+                    return None
+                if not all(c is None or math.isfinite(c) for c in coords):
                     return None
                 if target in _RGB_LIKE_TARGETS:
                     coords = [None if missing else v for missing, v in zip(missing_flags, coords)]
@@ -3837,6 +3969,8 @@ def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False, current_
                 else:
                     srgb = tuple(raw_channels)
             except OverflowError:
+                return None
+            if not all(math.isfinite(c) for c in srgb):
                 return None
             # CSS Color 4 §12.2・§13.4: 定義済み RGB/XYZ 系色空間（R/X・G/Y・B/Z）は sRGB の R/G/B と類似成分として欠落を引き継ぐ。
             r, g, b = (None if is_missing else c for c, is_missing in zip(srgb, missing_flags))

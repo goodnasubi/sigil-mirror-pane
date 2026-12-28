@@ -99,7 +99,7 @@ class ColorMixDisplayP3Tests(unittest.TestCase):
             "color-mix(in display-p3, red 101%, blue)", "color-mix(in display-p3, red 1px, blue)",
             "color-mix(in display-p3, color-mix(in display-p3), blue)",
             "color-mix(in display-p3, light-dark(red, blue), blue)",
-            "color-mix(in display-p3, color(from red srgb r g b), blue)", "color-mix(in display-p3, color(display-p3-unknown 1 0 0), blue)",
+            "color-mix(in display-p3, color(from red --custom r g b), blue)", "color-mix(in display-p3, color(display-p3-unknown 1 0 0), blue)",
             "color-mix(in display-p3, color(display-p3 1e999 0 0), blue)",
             "color-mix(in display-p3, hwb(0 -1e200% 0%), blue)", "color-mix(in display-p3, red, blue",
         ]

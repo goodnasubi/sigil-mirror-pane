@@ -224,7 +224,7 @@ class LchColorSyntaxTests(unittest.TestCase):
             "lch(50% 30, 120)",
             "lch(50% 30 120 / 0.5, 1)",
             "lcha(50% 30 120)",
-            "color(from red srgb r g b)",
+            "color(from red --custom r g b)",
             "lch(50% 30 120 /)",
             "lch(50% 30 120 / 0.5 1)",
             "lch(50% 30 120 / 0.5 / 1)",

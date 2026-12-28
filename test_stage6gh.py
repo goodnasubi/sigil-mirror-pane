@@ -125,7 +125,7 @@ class ColorMixXYZD50Tests(unittest.TestCase):
             f"color-mix(in {space}, red 1px, blue)", f"color-mix(in {space}, red 1e999%, blue)",
             f"color-mix(in {space}, color-mix(in {space}), blue)",
             f"color-mix(in {space}, light-dark(red, blue), blue)",
-            f"color-mix(in {space}, color(from red srgb r g b), blue)",
+            f"color-mix(in {space}, color(from red --custom r g b), blue)",
             f"color-mix(in {space}, red, blue,)",
             f"color-mix(in {space}, color(display-p3-unknown 1 0 0), blue)",
             "color(display-p3-unknown 1 0 0)",
