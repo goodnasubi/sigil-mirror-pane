@@ -150,7 +150,7 @@ class AbsoluteOklabCalcTests(unittest.TestCase):
             # 括弧不整合・空・未対応関数。
             "oklab(calc(0.5 0 0)", "oklab(calc(0.5)) 0 0)", "oklab(calc() 0 0)", "oklab(min(0.5, 1) 0 0)",
             # 他色関数の未対応絶対形 calc()・light-dark()・カスタム色空間。
-            "oklch(calc(l) 0 0)", "color(srgb calc(1) 0 0)",
+            "oklch(calc(l) 0 0)", "color(srgb calc(r) 0 0)",
             "light-dark(oklab(calc(0.5) 0 0), red)", "color(--custom calc(1) 0 0)",
         ):
             with self.subTest(bad=bad):

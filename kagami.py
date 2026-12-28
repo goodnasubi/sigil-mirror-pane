@@ -1444,43 +1444,14 @@ def css_color(value, current_color=None):
                 return None
             if head_tokens and head_tokens[0].lower() == "from":
                 return _parse_relative_color_css_color(value, sides, head_tokens, current_color=current_color)
-        if "," in body:
+        parsed = _parse_absolute_color(sides)
+        if parsed is None:
             return None
-        if "/" in body:
-            sides = body.split("/")
-            if len(sides) != 2:
-                return None
-            color_tokens = sides[0].split()
-            alpha_tokens = sides[1].split()
-            if len(color_tokens) != 4 or len(alpha_tokens) != 1:
-                return None
-            alpha_token = alpha_tokens[0]
-        else:
-            color_tokens = body.split()
-            if len(color_tokens) != 4:
-                return None
-            alpha_token = None
-        space = color_tokens[0].lower()
-        if space == "xyz-d65":
-            space = "xyz"
-        if space not in ("srgb", "srgb-linear", "display-p3", "display-p3-linear", "a98-rgb", "prophoto-rgb", "rec2020", "xyz", "xyz-d50"):
-            return None
-        raw_channels = []
-        for token in color_tokens[1:]:
-            if token.lower() == "none":
-                raw_channels.append(0.0)
-                continue
-            match = RGB_COMPONENT.fullmatch(token)
-            if not match:
-                return None
-            raw = float(match[1])
-            if not math.isfinite(raw):
-                return None
-            # 100% = 1.0。変換前の成分は切り詰めない。
-            channel = raw / 100.0 if match[2] else raw
-            if not math.isfinite(channel):
-                return None
-            raw_channels.append(channel)
+        space, channels, alpha = parsed
+        # 段6fw: 直接描画では欠落成分を 0 にする。
+        raw_channels = [0.0 if c is None else c for c in channels]
+        if alpha is None:
+            alpha = 0.0
         if space == "srgb-linear":
             r, g, b = _linear_srgb_to_rgb(*raw_channels)
         elif space == "display-p3-linear":
@@ -1504,19 +1475,6 @@ def css_color(value, current_color=None):
         else:
             # 最終 RGB 成分は 0〜1 に切り詰めて 0〜255 に丸める（ガマット外の既存方針と同じ）。
             r, g, b = (max(0, min(255, round(max(0.0, min(1.0, c)) * 255))) for c in raw_channels)
-        alpha = 1.0
-        if alpha_token is not None:
-            if alpha_token.lower() == "none":
-                alpha = 0.0
-            else:
-                a_match = RGB_COMPONENT.fullmatch(alpha_token)
-                if not a_match:
-                    return None
-                a_raw = float(a_match[1])
-                if not math.isfinite(a_raw):
-                    return None
-                a_val = a_raw / 100.0 if a_match[2] else a_raw
-                alpha = max(0.0, min(1.0, a_val))
         hex_color = f"#{r:02x}{g:02x}{b:02x}"
         return hex_color if alpha == 1.0 else (hex_color, alpha)
     if lower.endswith(")") and lower.startswith("color-mix("):
@@ -1587,6 +1545,56 @@ _REL_RGB_CALC_IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*")
 
 
 _ANGLE_UNITS = ("deg", "grad", "rad", "turn")
+
+
+_ABSOLUTE_COLOR_SPACES = (
+    "srgb", "srgb-linear", "display-p3", "display-p3-linear", "a98-rgb", "prophoto-rgb", "rec2020", "xyz", "xyz-d50",
+)
+
+
+def _parse_absolute_color(sides):
+    # 段6hi: 絶対 color() の3成分とアルファで calc() を受け付ける。
+    # 戻り値は (色空間, [c0, c1, c2], アルファ) で、None は欠落。xyz-d65 は xyz にそろえる。
+    if len(sides) > 2 or any("," in side for side in sides):
+        return None
+    tokens = _split_top_level_ws(sides[0])
+    if not tokens or len(tokens) != 4:
+        return None
+    space = tokens.pop(0).lower()
+    if space == "xyz-d65":
+        space = "xyz"
+    if space not in _ABSOLUTE_COLOR_SPACES:
+        return None
+    if len(sides) == 2:
+        alpha = _split_top_level_ws(sides[1])
+        if not alpha or len(alpha) != 1:
+            return None
+        tokens.append(alpha[0])
+
+    values = []
+    for index, token in enumerate(tokens):
+        if token.lower() == "none":
+            values.append(None)
+            continue
+        if token.lower().startswith("calc(") and token.endswith(")"):
+            result = _eval_color_calc(token[5:-1], {}, (), strict_tokens=True)
+            if result is None:
+                return None
+            value, percent = result[1], result[0] == "p"
+        else:
+            match = RGB_COMPONENT.fullmatch(token)
+            if not match:
+                return None
+            value, percent = float(match[1]), match[2]
+        # 100% = 1.0。色成分は範囲外も保持し、アルファだけ [0, 1] に収める。
+        if percent:
+            value /= 100.0
+        if not math.isfinite(value):
+            return None
+        if index == 3:
+            value = max(0.0, min(1.0, value))
+        values.append(value)
+    return space, values[:3], values[3] if len(values) == 4 else 1.0
 
 
 def _parse_absolute_rgb(sides):
@@ -3577,57 +3585,13 @@ def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False, current_
                 missing_flags = [c is None for c in components]
                 raw_channels = [0.0 if c is None else c for c in components]
                 computed = True
-            elif "," in body:
-                return None
             else:
-                if "/" in body:
-                    sides = body.split("/")
-                    if len(sides) != 2:
-                        return None
-                    color_tokens = sides[0].split()
-                    alpha_tokens = sides[1].split()
-                    if len(color_tokens) != 4 or len(alpha_tokens) != 1:
-                        return None
-                    alpha_token = alpha_tokens[0]
-                else:
-                    color_tokens = body.split()
-                    if len(color_tokens) != 4:
-                        return None
-                    alpha_token = None
-                space = color_tokens[0].lower()
-                if space == "xyz-d65":
-                    space = "xyz"
-                if space not in ("srgb", "srgb-linear", "display-p3", "display-p3-linear", "a98-rgb", "prophoto-rgb", "rec2020", "xyz", "xyz-d50"):
+                parsed = _parse_absolute_color(sides)
+                if parsed is None:
                     return None
-                missing_flags = [t.lower() == "none" for t in color_tokens[1:]]
-                raw_channels = []
-                for token, is_missing in zip(color_tokens[1:], missing_flags):
-                    if is_missing:
-                        raw_channels.append(0.0)
-                        continue
-                    match = RGB_COMPONENT.fullmatch(token)
-                    if not match:
-                        return None
-                    raw = float(match[1])
-                    if not math.isfinite(raw):
-                        return None
-                    channel = raw / 100.0 if match[2] else raw
-                    if not math.isfinite(channel):
-                        return None
-                    raw_channels.append(channel)
-                alpha = 1.0
-                if alpha_token is not None:
-                    if alpha_token.lower() == "none":
-                        alpha = None
-                    else:
-                        a_match = RGB_COMPONENT.fullmatch(alpha_token)
-                        if not a_match:
-                            return None
-                        a_raw = float(a_match[1])
-                        if not math.isfinite(a_raw):
-                            return None
-                        a_val = a_raw / 100.0 if a_match[2] else a_raw
-                        alpha = max(0.0, min(1.0, a_val))
+                space, channels, alpha = parsed
+                missing_flags = [c is None for c in channels]
+                raw_channels = [0.0 if c is None else c for c in channels]
             if target != "srgb":
                 if all(missing_flags):
                     return None, None, None, alpha
