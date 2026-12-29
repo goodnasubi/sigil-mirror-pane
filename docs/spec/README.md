@@ -23,7 +23,7 @@
 | [13-aspect-and-tables.md](13-aspect-and-tables.md) | 段6dp〜段6ei。grid列の内在寸法、表セルの指定幅、自動レイアウトの表の寸法、セル・行・列の余白と枠。 |
 | [14-tables-3.md](14-tables-3.md) | 段6ej〜段6ex。inline-tableの罫線競合、表の幅・高さ、セルの背景色、vertical-alignとセル枠。 |
 | [15-color-1.md](15-color-1.md) | 段6ey〜段6fb。rgb()/rgba()、16進アルファ、hsl()/hsla()、hwb()。 |
-| [16-color-2.md](16-color-2.md) | 段6fc〜段6ho。prefers-color-schemeのメディアクエリ、light-dark()とcolor-scheme、min()・max()・clamp()、color-mix()の割合のcalc()、色成分の数値と百分率の加減算・非有限値、絶対rgb()・rgba()・hsl()・hsla()・hwb()・lab()・lch()・oklab()・oklch()・color()のcalc()、lch()、oklab()、oklch()、color()各色空間、rec2020ガンマ2.4是正、none成分、color-mix()、相対色rgb()・hsl()・hwb()・lab()・lch()・oklab()・oklch()・color()。 |
+| [16-color-2.md](16-color-2.md) | 段6fc〜段6hp。forced-colors・prefers-color-schemeのメディアクエリ、light-dark()とcolor-scheme、min()・max()・clamp()、color-mix()の割合のcalc()、色成分の数値と百分率の加減算・非有限値、絶対rgb()・rgba()・hsl()・hsla()・hwb()・lab()・lch()・oklab()・oklch()・color()のcalc()、lch()、oklab()、oklch()、color()各色空間、rec2020ガンマ2.4是正、none成分、color-mix()、相対色rgb()・hsl()・hwb()・lab()・lch()・oklab()・oklch()・color()。 |
 
 ## 段番号からの索引
 
@@ -263,3 +263,4 @@
 | 段6hm　色成分・アルファ・`color-mix()` 割合に `min()`・`max()`・`clamp()` を追加 | [16-color-2.md](16-color-2.md) |
 | 段6hn　`light-dark()` と `color-scheme` | [16-color-2.md](16-color-2.md) |
 | 段6ho　`prefers-color-scheme` を `@media` へ接続 | [16-color-2.md](16-color-2.md) |
+| 段6hp　`forced-colors` を `@media` へ接続 | [16-color-2.md](16-color-2.md) |

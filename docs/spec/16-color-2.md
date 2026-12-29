@@ -691,3 +691,13 @@
 - 仕様の現行草案（[CSS Color Adjust 1 §2.1](https://drafts.csswg.org/css-color-adjust-1/#color-scheme-page)）では、`prefers-color-scheme` はページの color scheme（`<meta name="color-scheme">` などの対応指定と選好から決まる）を反映する。Kagami はこの meta を扱わないため、常に選好の値を返す。
 - `MEDIA_DEPTH = 8`・`MEDIA_QUERIES = 128`・`MEDIA_CONDITIONS = 32` は変えない。回帰試験は `test_stage6ho.py`。`test_stage6ar.py` の未対応条件の例は `not (prefers-color-scheme:sepia)` に変更した。
 - 未対応は OS 設定との連動・利用者設定、`<meta name="color-scheme">`、`ua-color-scheme`、強制上書き（`forced-colors` 等）、任意の配色識別子、カスタム色空間、厳密なガマットマッピング。
+
+## 段6hp　`forced-colors` を `@media` へ接続
+
+- [Media Queries 5 §12.4](https://drafts.csswg.org/mediaqueries-5/#forced-colors) の値は `none` / `active`（離散型）。OS や利用者の設定は読まず、色の強制上書きも行わないため、強制上書きは常に無効（`none`）とする。
+- `(forced-colors: none)` は一致、`(forced-colors: active)` は不一致。値を省いた真偽文脈 `(forced-colors)` は、実値が `none` のため [Media Queries 5 §2.4.2](https://drafts.csswg.org/mediaqueries-5/#mq-boolean-context) に従い不一致（`not (forced-colors)` は一致）。
+- `not`・`only`・`and`（幅条件・`prefers-color-scheme` との併用）・カンマ区切り・メディアタイプ・入れ子（`@media` / `@supports` / `@layer` / `@container`）は既存の `@media` の経路と同じ。
+- 未知の値や離散型への `min-` / `max-` 接頭辞は [Media Queries 5 §3.2](https://drafts.csswg.org/mediaqueries-5/#error-handling) に従い、`not` を付けてもそのクエリだけを不一致にする。
+- [CSS Color Adjust 1 §3](https://drafts.csswg.org/css-color-adjust-1/#forced-colors-mode) の強制カラーモード（限定パレットの適用・プロパティ上書き・`forced-color-adjust`・システムカラー解決）は行わず、OS 設定との連動もしない。
+- `MEDIA_DEPTH = 8`・`MEDIA_QUERIES = 128`・`MEDIA_CONDITIONS = 32` は変えない。回帰試験は `test_stage6hp.py`（既存試験に未対応代表例としての `forced-colors` は無いため差し替えなし）。
+- 未対応は OS 設定との連動・利用者設定、色の強制上書き・`forced-color-adjust`、システムカラー（`Canvas` / `CanvasText` 等）の解決、`prefers-contrast` 等の他メディアクエリ、カスタム色空間（`--*`／`@color-profile`）、厳密なガマットマッピング、8ビット直列化の丸め是正、背景画像、複数の半透明祖先を含む厳密なグループ合成。
