@@ -226,8 +226,8 @@ class ColorTrigMathTests(unittest.TestCase):
             "hsl(atan2(none, 1) 100% 50%)",
             "rgb(sin (90deg) 0 0)",
             # 対象外のその他数学関数は引き続き無効
-            "rgb(sqrt(1) 0 0)",
-            "rgb(pow(2, 2) 0 0)",
+            "rgb(exp(1) 0 0)",
+            "rgb(hypot(3, 4) 0 0)",
             "rgb(round(1.5, 1) 0 0)",
         ):
             with self.subTest(bad=bad):

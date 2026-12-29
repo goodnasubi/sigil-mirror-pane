@@ -805,3 +805,18 @@
 - 未知の値や `min-`・`max-` 付きの条件は unknown で、`not` を付けてもそのクエリだけを不一致にする（§3.2）。
 - `@media`・`@supports`・`@container`・`@layer` の入れ子は既存の経路を使う。上限（深さ 8、クエリ 128、条件 32）と信頼境界は変えない。回帰試験は `test_stage6ia.py`。
 - JS の許可状態の CSS 評価への反映、一般のページスクリプトの実行範囲の拡張、`pow()`・`sqrt()`・`hypot()`・`log()`・`exp()`・`round()`・`mod()`・`rem()`、カスタム色空間等は未対応。
+
+## 段6ib　色成分・アルファ・`color-mix()` 割合への `pow()`・`sqrt()` の接続
+
+- [CSS Values 4 §10.5](https://www.w3.org/TR/css-values-4/#exponent-funcs)・[§10.5.1](https://www.w3.org/TR/css-values-4/#exponent-funcs)・[§10.8](https://www.w3.org/TR/css-values-4/#calc-syntax)・[§10.9](https://www.w3.org/TR/css-values-4/#calc-type-checking)・[§10.9.1](https://www.w3.org/TR/css-values-4/#calc-ieee)・[§10.12](https://www.w3.org/TR/css-values-4/#calc-range) に従い、絶対色・相対色の成分とアルファ、および `color-mix()` 割合の既存 `calc()` 評価器へ `pow()`・`sqrt()` を接続した（関数名は ASCII 大文字小文字を区別しない）。`calc()`・`min()`/`max()`/`clamp()`・三角関数（段6hv）・百分率どうしの除算（段6hw）・`abs()`/`sign()`（段6hy）・定数 `pi`/`e`（段6hz）との入れ子も同じ評価器で処理する。
+- 型・単位規則:
+  - `pow()` は 2 引数、`sqrt()` は 1 引数で、いずれも数値型のみを受け付け数値型を返す。百分率や角度を直接渡した式は不適合とする。
+  - `allow_pct=True` の位置では百分率どうしの除算（数値化、percent hint 付き）を引数に渡せるが、百分率を許さない色相位置では percent hint が残るため不適合とする（段6hw・6hy と整合）。
+  - 最外層の結果型が位置の許容型と合う場合だけ有効とする（`color-mix()` 割合の単独指定や旧カンマ構文 `hsl()` の彩度・明度には不可。`calc(50% * pow(2, -1))` のように百分率型にすれば有効）。
+- 定義域・非有限値・符号付きゼロ:
+  - §10.9.1 に従い、いずれかの引数が `NaN` の場合は常に `NaN` を返す（`pow(NaN, 0)`・`pow(1, NaN)` を含む）。
+  - 負数の平方根（`-∞` を含む）と負底の有限非整数冪は `NaN` を返す。
+  - `0` の負冪は `+0` なら `+∞`、`-0` の負の奇整数冪なら `-∞`、それ以外の負冪なら `+∞`。オーバーフローは負底の奇整数冪のみ `-∞`、他は `+∞`。`sqrt(-0)` は `-0`、`sqrt(+∞)` は `+∞`、`pow(±0, ±0)` は `1` を返す。
+  - 非有限値と符号付きゼロは式内部で伝播し、最外層でのみ既存規則（`NaN`・`-0`・色相の `±∞` は `0`、有界軸の `±∞` は上下限、無界軸の `±∞` は単精度最大値）で解決する。
+- 上限（`MAX_CALC_DEPTH = 8`・`MAX_CALC_TOKENS = 64`・`MAX_COLOR_MIX_DEPTH = 8` 等）と信頼境界は変更しない。回帰試験は `test_stage6ib.py` を追加し、既存試験（`test_stage6hc.py`・`6hd`・`6hf`・`6hg`・`6hh`・`6hi`・`6hm`・`6hv`・`6hy`）で未対応代表例に使われていた `sqrt()`・`pow()` を引き続き未対応の `exp()`・`hypot()` へ差し替えた。
+- 未対応は `hypot()`・`log()`・`exp()`・`round()`・`mod()`・`rem()`、カスタム色空間（`--*`／`@color-profile`）、厳密なガマットマッピング、背景画像、複数の半透明祖先を含む厳密なグループ合成、JS の許可状態の CSS 評価への反映。
