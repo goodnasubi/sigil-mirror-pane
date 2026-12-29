@@ -1,5 +1,6 @@
 """Kagami 段2a。閲覧器からは layout を呼び、文書は隔離後にだけ解釈する。"""
 
+import base64
 from bisect import bisect_left
 import codecs
 from collections import Counter, namedtuple
@@ -15,6 +16,7 @@ from html import unescape
 from html.parser import HTMLParser
 from itertools import islice
 from pathlib import Path
+import struct
 import subprocess
 import sys
 
@@ -1244,7 +1246,121 @@ def oklab_to_rgb(lightness, a_axis, b_axis):
     return tuple(_srgb_float_to_byte(v) for v in _oklab_to_srgb_float(lightness, a_axis, b_axis))
 
 
-def css_color(value, current_color=None, scheme="light"):
+# 段6if。文書上限とは独立に、復号・タグ検査に使う作業量を制限する。
+ICC_URL_LIMIT = 32768
+ICC_BYTE_LIMIT = 24576
+ICC_RULE_LIMIT = 16
+ICC_TAG_LIMIT = 128
+
+
+def _icc_curve(tag):
+    # ICC curveType。共有タグの表は展開せず、必要な隣接 2 点だけ読む。
+    if len(tag) < 12 or any(tag[4:8]):
+        raise ValueError
+    if tag[:4] == b"curv":
+        count, = struct.unpack_from(">I", tag, 8)
+        if len(tag) != 12 + count * 2:
+            raise ValueError
+        if not count:
+            return lambda x: x
+        if count == 1:
+            gamma = struct.unpack_from(">H", tag, 12)[0] / 256
+            if not gamma:
+                raise ValueError
+            return lambda x: x ** gamma
+
+        def sample(x):
+            pos = x * (count - 1)
+            i = min(int(pos), count - 2)
+            a, b = struct.unpack_from(">HH", tag, 12 + 2 * i)
+            return (a + (pos - i) * (b - a)) / 65535
+
+        return sample
+    if tag[:4] != b"para":
+        raise ValueError
+    kind, reserved = struct.unpack_from(">HH", tag, 8)
+    if reserved or kind > 4:
+        raise ValueError
+    n = (1, 3, 4, 5, 7)[kind]
+    params = [v / 65536 for v in struct.unpack(">" + "i" * n, tag[12:])]
+    gamma, a, b, c, d, e, f = params + [0] * (7 - n)
+    if gamma <= 0 or (kind and a <= 0):
+        raise ValueError
+    if kind == 0:
+        return lambda x: x ** gamma
+    if kind <= 2:
+        return lambda x: math.pow(max(0, a * x + b), gamma) + c
+
+    def piecewise(x):
+        return math.pow(a * x + b, gamma) + e if x >= d else c * x + f
+
+    return piecewise
+
+
+def _icc_matrix(data):
+    if not 132 <= len(data) <= ICC_BYTE_LIMIT or struct.unpack_from(">I", data)[0] != len(data):
+        raise ValueError
+    if (data[36:40] != b"acsp" or data[16:24] != b"RGB XYZ "
+            or data[12:16] not in (b"scnr", b"mntr", b"prtr", b"spac")):
+        raise ValueError
+    count, = struct.unpack_from(">I", data, 128)
+    end = 132 + 12 * count
+    if count > ICC_TAG_LIMIT or end > len(data):
+        raise ValueError
+    tags = {}
+    spans = set()
+    for name, start, size in struct.iter_unpack(">4sII", data[132:end]):
+        if (name in tags or name[:3] in (b"A2B", b"B2A", b"D2B", b"B2D")
+                or start < end or start % 4 or size < 8 or start + size > len(data)):
+            raise ValueError
+        spans.add((start, start + size))
+        tags[name] = memoryview(data)[start:start + size]
+    # 完全に同じ範囲の共有だけを認める。
+    for start, stop in sorted(spans):
+        if start < end:
+            raise ValueError
+        end = stop
+    columns = []
+    curves = []
+    for channel in (b"r", b"g", b"b"):
+        xyz = tags[channel + b"XYZ"]
+        if xyz[:8] != b"XYZ " + bytes(4):
+            raise ValueError
+        columns.append(tuple(v / 65536 for v in struct.unpack(">iii", xyz[8:])))
+        curves.append(_icc_curve(tags[channel + b"TRC"]))
+
+    def convert(values):
+        linear = [curve(min(1, max(0, x))) for curve, x in zip(curves, values)]
+        # para の固定小数点係数を丸めた結果、端点がわずかに範囲外になることがある。
+        if not all(math.isfinite(x) and -0.0001 <= x <= 1.0001 for x in linear):
+            raise ValueError
+        return [sum(x * v for x, v in zip(linear, row)) for row in zip(*columns)]
+
+    # 参照色が端点を使わなくても壊れた曲線は登録しない。
+    convert([0] * 3)
+    convert([1] * 3)
+    return convert
+
+
+def _embedded_profile(block):
+    url = None
+    for part, nested in css_parts(block):
+        name, _, value = part.partition(":")
+        if nested is None and name.strip().lower() == "src":
+            match = re.fullmatch(r"""url\(\s*(?:"([^"\n\r]*)"|'([^'\n\r]*)'|([^\s"'()]+))\s*\)""",
+                                 value.strip(), re.I)
+            if match:
+                url = next(v for v in match.groups() if v is not None)
+    if not url or len(url) > ICC_URL_LIMIT or url[:5].lower() != "data:":
+        raise ValueError
+    header, _, payload = url.partition(",")
+    raw = re.sub(rb"%([0-9a-fA-F]{2})", lambda m: bytes([int(m[1], 16)]), payload.encode("ascii"))
+    if header.lower().endswith(";base64"):
+        raw = base64.b64decode(raw, validate=True)
+    return _icc_matrix(raw)
+
+
+def css_color(value, current_color=None, scheme="light", profiles=None):
     if value.lower().startswith("light-dark("):
         # 両枝と複合関数の深さを一度検証し、選択色は通常の直列化経路へ戻す。
         if _parse_color_to_srgb(value, depth=0, current_color=current_color, scheme=scheme) is None:
@@ -1452,7 +1568,7 @@ def css_color(value, current_color=None, scheme="light"):
                 return None
             if head_tokens and head_tokens[0].lower() == "from":
                 return _parse_relative_color_css_color(value, sides, head_tokens, current_color=current_color, scheme=scheme)
-        parsed = _parse_absolute_color(sides)
+        parsed = _parse_absolute_color(sides, profiles)
         if parsed is None:
             return None
         space, channels, alpha = parsed
@@ -1596,7 +1712,7 @@ def _split_color_math_token(token):
     return None
 
 
-def _parse_absolute_color(sides):
+def _parse_absolute_color(sides, profiles=None):
     # 段6hi・6hm: 絶対 color() の3成分とアルファで calc()・min()・max()・clamp() を受け付ける。
     # 戻り値は (色空間, [c0, c1, c2], アルファ) で、None は欠落。xyz-d65 は xyz にそろえる。
     if len(sides) > 2 or any(_has_top_level_comma(side) for side in sides):
@@ -1604,7 +1720,15 @@ def _parse_absolute_color(sides):
     tokens = _split_top_level_ws(sides[0])
     if not tokens or len(tokens) != 4:
         return None
-    space = tokens.pop(0).lower()
+    name = tokens.pop(0)
+    space = name.lower()
+    convert = None
+    if profiles and name.startswith("--"):
+        try:
+            convert = profiles[custom_name(name)][1]
+        except (KeyError, ValueError):
+            return None
+        space = "xyz-d50"
     if space == "xyz-d65":
         space = "xyz"
     if space not in _ABSOLUTE_COLOR_SPACES:
@@ -1641,6 +1765,11 @@ def _parse_absolute_color(sides):
         if index == 3:
             value = max(0.0, min(1.0, value))
         values.append(value)
+    if convert:
+        try:
+            values[:3] = convert([v or 0 for v in values[:3]])
+        except (ValueError, OverflowError):
+            return None
     return space, values[:3], values[3] if len(values) == 4 else 1.0
 
 
@@ -3273,9 +3402,11 @@ class CurrentColorMix:
         return f"CurrentColorMix({self.value!r})"
 
 
-def declared_color(value):
+def declared_color(value, profiles=None):
     # 宣言の順序に依存せず、カスケード後に要素の配色で再評価する。
-    parsed = css_color(value)
+    if not (profiles and re.match(r"color\(\s*--", value, re.I)):
+        value = value.lower()
+    parsed = css_color(value, profiles=profiles)
     if parsed is not None and "light-dark(" in value.lower():
         return CurrentColorMix(value)
     return parsed
@@ -4598,9 +4729,9 @@ def box_words(value):
         yield value[start:]
 
 
-def box_value(kind, word):
+def box_value(kind, word, profiles=None):
     if kind == "color":
-        return word if word in ("currentcolor", "transparent") else declared_color(word)
+        return word if word in ("currentcolor", "transparent") else declared_color(word, profiles)
     if kind == "style":
         return word if word in ("none", "hidden", "solid", "dashed", "dotted") else None
     if kind == "width" and word in ("thin", "medium", "thick"):
@@ -4633,7 +4764,7 @@ def box_px(value, basis):
     return value
 
 
-def box_declaration(result, match, words):
+def box_declaration(result, match, words, profiles=None):
     # カスケードの前に辺・成分に展開する。不正な省略形は全体を無視する。
     name, side, component = match.groups()
     sides = (side,) if side else SIDES
@@ -4644,7 +4775,7 @@ def box_declaration(result, match, words):
         seen = set()
         for word in words:
             for kind in values:
-                value = box_value(kind, word)
+                value = box_value(kind, word, profiles)
                 if kind not in seen and value is not None:
                     values[kind] = value
                     seen.add(kind)
@@ -4656,7 +4787,7 @@ def box_declaration(result, match, words):
                 result[kind, edge] = value
     elif len(words) <= len(sides) and (name == "border" or not component):
         kind = component or name
-        values = [box_value(kind, word) for word in words]
+        values = [box_value(kind, word, profiles) for word in words]
         if None not in values:
             if len(values) < 3:
                 values *= 4
@@ -5084,7 +5215,7 @@ def compute_variables(local, inherited):
     return values
 
 
-def computed_properties(props, inherited):
+def computed_properties(props, inherited, profiles=None):
     local = {key: props.pop(key) for key in list(props)
              if isinstance(key, str) and key.startswith("--")}
     variables = compute_variables(local, inherited) if local else inherited
@@ -5095,7 +5226,7 @@ def computed_properties(props, inherited):
         # 省略形は一度だけ解釈し、勝った辺・成分に限って反映する。
         if pending.name not in resolved:
             result = expand(pending.parts, variables)
-            resolved[pending.name] = (parse_value(pending.name, result[0].strip())
+            resolved[pending.name] = (parse_value(pending.name, result[0].strip(), profiles)
                                       if result else {})
         parsed = resolved[pending.name]
         if key in parsed:
@@ -5135,7 +5266,7 @@ class Declarations(dict):
         self.important = set()
 
 
-def declarations(source):
+def declarations(source, profiles=None):
     normal = Declarations()
     important = {}
     for part, block in css_parts(source):
@@ -5172,7 +5303,7 @@ def declarations(source):
                 else:
                     result[name] = pending
             else:
-                parsed = parse_value(name, value)
+                parsed = parse_value(name, value, profiles)
                 spec = parsed.get(name)
                 # 段6da: 配置時に負になる式に備えて直前の指定を残す。
                 if isinstance(spec, (IntrinsicWidth, IntrinsicLimit)) and isinstance(spec.limit, Relative):
@@ -6691,7 +6822,7 @@ def list_style(value):
     return {"list-style-type": kind or "disc", "list-style-position": position or "initial"}
 
 
-def parse_value(name, value):
+def parse_value(name, value, profiles=None):
     if name == "content":
         return parse_content(value)
     if name in CONTAINER_PROPERTIES:
@@ -6716,6 +6847,8 @@ def parse_value(name, value):
         return {name: edge} if edge is not False else {}
     if name in ("grid-column", "grid-row"):
         return grid_line_shorthand(name, value)
+    # dashed-ident は大文字・小文字を区別する。
+    original = value
     value = value.lower()
     result = {}
     if name == "aspect-ratio":
@@ -7035,7 +7168,7 @@ def parse_value(name, value):
     elif name in ("color", "background-color"):
         if name == "background-color" and value == "transparent":
             result[name] = None
-        elif color := declared_color(value):
+        elif color := declared_color(original, profiles):
             if name == "background-color" and isinstance(color, tuple) and color[1] == 0:
                 result[name] = None
             else:
@@ -7046,7 +7179,9 @@ def parse_value(name, value):
                 result[name] = family.strip()
                 break
     elif match := BOX_PROPERTY.fullmatch(name):
-        box_declaration(result, match, list(box_words(value)))
+        words = [w if profiles and re.match(r"color\(\s*--", w, re.I) else w.lower()
+                 for w in box_words(original)]
+        box_declaration(result, match, words, profiles)
     return result
 
 
@@ -7054,6 +7189,7 @@ CSS_WORD = re.compile(r"[^ \t\r\n\f]+")
 ESCAPE = r"\\(?>[0-9a-fA-F]{1,6}(?:\r\n|[ \t\n\r\f])?|[^\r\n\f])"
 ESCAPED = re.compile(ESCAPE)
 IDENT = rf"(?:--|-?(?:[^\W\d]|{ESCAPE}))(?:[\w-]|{ESCAPE})*+"
+PROFILE_RULE = re.compile(rf"@color-profile\s+({IDENT})", re.I)
 TYPE_SELECTOR = re.compile(rf"\*|{IDENT}")
 QUALIFIER = re.compile(
     rf'([.#])({IDENT})|\[\s*({IDENT})\s*'
@@ -8237,6 +8373,8 @@ class Stylesheet:
         self.available = round(width * self.scale)
         self.last_computed = [None, None]
         self.rules = []
+        self.profiles = {}
+        self.profile_count = 0
         self.ready = False
         self.queried = 0
         # 段6az: 宣言された名前、コンテナの共有番号、判定結果（いずれも上限付きで再利用）。
@@ -8307,6 +8445,20 @@ class Stylesheet:
             if block is None:
                 continue
             if selector.startswith("@"):
+                # 要素ごとに真偽が異なる @container 内は文書共通の定義に含めない。
+                if not queries and (profile := PROFILE_RULE.fullmatch(selector.strip())):
+                    if self.profile_count < ICC_RULE_LIMIT:
+                        self.profile_count += 1
+                        try:
+                            name = custom_name(profile[1])
+                            convert = _embedded_profile(block)
+                        except (KeyError, ValueError, OverflowError, struct.error):
+                            continue
+                        order = layer + (LAYER_TOP,)
+                        if name not in self.profiles or order >= self.profiles[name][0]:
+                            self.profiles[name] = order, convert
+                            self.ready = False
+                    continue
                 if depth >= MEDIA_DEPTH:
                     continue
                 if ((media := MEDIA_RULE.match(selector))
@@ -8319,7 +8471,8 @@ class Stylesheet:
                     # 条件は要素ごとに判定する。入れ子の @container はすべて満たす必要がある。
                     self.add(block, depth + 1, conditional, queries + (query,), layer)
                 continue
-            if values := declarations(block):
+            # 後続の style にも定義があり得るので参照候補は compile まで保留する。
+            if values := (block if "--" in block and "color(" in block.lower() else declarations(block)):
                 for specificity, chain, pseudo in selectors(selector):
                     self.rules.append((specificity, chain, values, conditional, pseudo, queries, layer + (LAYER_TOP,)))
                     self.ready = False
@@ -8345,8 +8498,15 @@ class Stylesheet:
         self.pseudos = {"before": 0, "after": 0, "marker": 0}
         self.important_key = {}
         # 段6bq: 通常の宣言はレイヤー外が最優先で、レイヤーは後に宣言されたものほど優先。
+        deferred = {}
         for specificity, chain, values, conditional, pseudo, queries, layer in sorted(
                 self.rules, key=lambda rule: (rule[6], rule[0])):
+            if isinstance(values, str):
+                if values not in deferred:
+                    deferred[values] = declarations(values, self.profiles)
+                values = deferred[values]
+                if not values:
+                    continue
             for relation, parts in chain:
                 bit = 1 << pos
                 if relation is None:
@@ -8619,7 +8779,7 @@ class Stylesheet:
         return QueryContainer(names, kind, sizes, parent, signature, variables, style_props)
 
     def compute(self, matched, attributes, parent, state):
-        inline = declarations(attributes["style"]) if attributes.get("style") else {}
+        inline = declarations(attributes["style"], self.profiles) if attributes.get("style") else {}
         props, state.variables = self.cascade(matched, inline, parent.variables)
         # 条件付き規則が変数経由で非表示指定を覆う場合も、元の非表示を守る。
         ordinary = matched & ~self.conditional if matched else 0
@@ -8662,7 +8822,7 @@ class Stylesheet:
                     pos = (matched & mask).bit_length()
                 if pos:
                     props[name] = self.values[pos][name]
-        computed = computed_properties(props, variables)
+        computed = computed_properties(props, variables, self.profiles)
         if not inline:
             self.last_computed[baseline] = matched, variables, computed, props.copy()
         return props, computed
