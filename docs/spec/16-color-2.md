@@ -709,3 +709,12 @@
 - §2.4.4・[§3.1〜3.2](https://drafts.csswg.org/mediaqueries-5/#evaluating) により未知の値や `min-`・`max-` 付きの条件は unknown。単独で否定しても一致せず、他のカンマ区切りの枝には影響しない。
 - `@media`・`@supports`・`@container`・`@layer` の入れ子は既存経路を使う。`test_stage6hq.py` で描画色と既存上限（深さ 8、クエリ 128、条件 32）の境界を確認する。
 - OS 連動・利用者設定、`prefers-reduced-motion` 等の他の選好、カスタム色空間（`--*`／`@color-profile`）、厳密なガマットマッピング、8ビット丸め是正、三角関数等の追加数学関数、百分率どうしの除算、背景画像、半透明祖先の厳密なグループ合成は未対応。
+
+## 段6hr　`prefers-reduced-motion` を `@media` へ接続
+
+- [Media Queries 5 §12.1](https://drafts.csswg.org/mediaqueries-5/#prefers-reduced-motion) の離散型で、値は `no-preference` / `reduce`。OS や利用者の設定は読まず、選好なし（`no-preference`）とする。
+- `(prefers-reduced-motion: no-preference)` は一致し、`(prefers-reduced-motion: reduce)` は不一致。`no-preference` は真偽文脈で偽のため、`(prefers-reduced-motion)` は不一致で、`not` を付けると一致する。
+- `not`・`only`・`and`（幅条件・`prefers-color-scheme`・`forced-colors`・`prefers-contrast` との併用）・カンマ区切り・メディアタイプは段6hq と同じ扱い。`only` にはタイプが必要で、タイプなしの `not` は括弧一組を否定する。
+- 未知の値や `min-`・`max-` 付きの条件は unknown で、`not` を付けてもそのクエリだけを不一致にする（[§3.2](https://drafts.csswg.org/mediaqueries-5/#error-handling)）。
+- `@media`・`@supports`・`@container`・`@layer` の入れ子は既存の経路を使う。上限（深さ 8、クエリ 128、条件 32）は変えない。回帰試験は `test_stage6hr.py`。
+- 本段はメディアクエリの評価だけで、アニメーションの低減・停止は実装しない。OS 連動・利用者設定、`prefers-reduced-transparency`・`prefers-reduced-data` 等の他の選好も未対応。
