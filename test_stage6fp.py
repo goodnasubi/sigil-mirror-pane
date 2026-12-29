@@ -58,10 +58,10 @@ class LabNoneTests(unittest.TestCase):
         self.assertEqual(len(fills), 1)
         self.assertEqual(fills[0][4], "#bbbbbb")
         text_a = next(r for r in runs_none if r.get("text") == "A")
-        self.assertEqual(text_a["color"], "#888097")
+        self.assertEqual(text_a["color"], "#898097")
         borders = [b for r in runs_none for b in r.get("borders", ())]
         self.assertEqual(len(borders), 1)
-        self.assertEqual([line[3] for line in borders[0][4]], ["#ece2bc"] * 4)
+        self.assertEqual([line[3] for line in borders[0][4]], ["#ece2bd"] * 4)
 
     def test_alpha_zero_one_none_opacity_and_table_column_background(self):
         table = '<col style="background-color:blue">'

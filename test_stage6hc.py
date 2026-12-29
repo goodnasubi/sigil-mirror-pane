@@ -111,7 +111,7 @@ class AbsoluteHslCalcTests(unittest.TestCase):
         repro = table.format(
             "hsl(calc(360 / 3) 100% 50%)", "hsl(120 calc(100% - 20%) calc(25% * 2) / calc(1 / 2))",
             "hsl(calc(120), 100%, 50%)", "hsla(240, 100%, 50%, calc(50%))", "hsl(calc(0.5turn) 100% 50%)")
-        ref = table.format("#00ff00", "rgba(25,230,25,0.5)", "#00ff00", "rgba(0,0,255,0.5)", "#00ffff")
+        ref = table.format("#00ff00", "rgba(26,230,26,0.5)", "#00ff00", "rgba(0,0,255,0.5)", "#00ffff")
         self.assertEqual(layout(repro.encode(), 320, 100), layout(ref.encode(), 320, 100))
         composite = (
             '<table style="background-color:yellow"><col style="background-color:{}">'

@@ -26,7 +26,7 @@ def _mat_mul(mat, vec):
 
 
 def _rgb_to_hex(rgb):
-    return "#" + "".join(f"{max(0, min(255, round(round(max(0.0, min(1.0, c)) * 255, 9)))):02x}" for c in rgb)
+    return "#" + "".join(f"{max(0, min(255, int(round(max(0.0, min(1.0, c)) * 255, 9) + 0.5))):02x}" for c in rgb)
 
 
 # CSS Color 4 §19 の有理数行列（独立検算用）

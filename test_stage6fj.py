@@ -68,13 +68,13 @@ class ColorA98RgbSyntaxTests(unittest.TestCase):
             ("m4", "COLOR(A98-RGB 0.5 0.25 0.25)", "#923e3e"),
             ("m5", "Color(A98-RGB 0.5 0.25 0.25)", "#923e3e"),
             ("m6", "color(  a98-rgb   0.5   0.25   0.25  )", "#923e3e"),
-            ("m7", "color(a98-rgb 0.5 0.25 0.25 / 0.5)", "#c89e9e"),
-            ("m8", "color(a98-rgb 0.5 0.25 0.25/50%)", "#c89e9e"),
+            ("m7", "color(a98-rgb 0.5 0.25 0.25 / 0.5)", "#c99f9f"),
+            ("m8", "color(a98-rgb 0.5 0.25 0.25/50%)", "#c99f9f"),
             ("m9", "color(a98-rgb .5 .25 .25)", "#923e3e"),
             ("m10", "color(a98-rgb 5e-1 2.5e-1 2.5e-1)", "#923e3e"),
             ("hex_ref", "#923e3e", "#923e3e"),
             ("named_ref", "red", "#ff0000"),
-            ("rgba_ref", "rgba(146, 62, 62, 0.5)", "#c89e9e"),
+            ("rgba_ref", "rgba(146, 62, 62, 0.5)", "#c99f9f"),
         ]
         html = "".join(
             f'<p style="color:{val};background-color:{val};border:1px solid {val}">{label}</p>'

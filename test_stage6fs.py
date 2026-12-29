@@ -32,7 +32,7 @@ class OklchNoneTests(unittest.TestCase):
         self.assertEqual([f[4] for r in runs for f in r.get("fills", ())], ["#b1b1b1"])
         a = next(r for r in runs if r.get("text") == "A")
         self.assertEqual(a["color"], "#808080")
-        self.assertEqual([line[3] for line in a["borders"][0][4]], ["#dedede"] * 4)
+        self.assertEqual([line[3] for line in a["borders"][0][4]], ["#dfdfdf"] * 4)
 
     def test_alpha_and_column_background(self):
         table = '<col style="background-color:blue">'

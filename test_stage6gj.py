@@ -121,8 +121,8 @@ class ColorMixOmittedSpaceTests(unittest.TestCase):
         runs, ref_runs = layout(html.encode(), 320, 100), layout(ref.encode(), 320, 100)
         self.assertEqual(runs, ref_runs)
         self.assertEqual(fills(runs), [[0, 0, 32, 22, "#5d4bc8"]])
-        self.assertEqual(text_run(runs, "A")["color"], "#c6a9d0")
-        self.assertEqual([side[3] for side in borders(runs)[0][4]], ["#c6a9d0"] * 4)
+        self.assertEqual(text_run(runs, "A")["color"], "#c6a9d1")
+        self.assertEqual([side[3] for side in borders(runs)[0][4]], ["#c6a9d1"] * 4)
         self.assertEqual(text_run(runs, "B")["color"], "#000000")
 
     def test_opacity_and_column_background(self):
@@ -199,7 +199,7 @@ class ColorMixOmittedSpaceTests(unittest.TestCase):
             ("oklch(50% none none)", "#636363"),
             ("color(srgb 0.5 0.5 0.5)", "#808080"),
             ("color(xyz-d65 0 0.5 0)", "#00f800"),
-            ("color-mix(in srgb, red 30%, blue)", "#4c00b2"),
+            ("color-mix(in srgb, red 30%, blue)", "#4d00b3"),
             ("color-mix(in srgb-linear, red 30%, blue)", "#9500da"),
             ("color-mix(in oklab, red 30%, blue)", "#5d4bc8"),
             ("color-mix(in lab, red 30%, blue)", "#9c00b7"),

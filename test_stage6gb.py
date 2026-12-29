@@ -111,7 +111,7 @@ class ColorMixXYZTests(unittest.TestCase):
     def test_existing_syntaxes_unchanged(self):
         self.check([
             ("color-mix(in lab, red 30%, blue)", "#9c00b7"),
-            ("color-mix(in srgb, red 30%, blue)", "#4c00b2"),
+            ("color-mix(in srgb, red 30%, blue)", "#4d00b3"),
             ("color-mix(in srgb-linear, red 30%, blue)", "#9500da"),
             ("color-mix(in oklab, red 30%, blue)", "#5d4bc8"),
             ("oklab(50% none none)", "#636363"),

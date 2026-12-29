@@ -72,13 +72,13 @@ class ColorXyzD50SyntaxTests(unittest.TestCase):
             ("m4", "COLOR(XYZ-D50 0.482 0.385 0.105)", "#ec8e56"),
             ("m5", "Color(Xyz-D50 0.482 0.385 0.105)", "#ec8e56"),
             ("m6", "color(  xyz-d50   0.482   0.385   0.105  )", "#ec8e56"),
-            ("m7", "color(xyz-d50 0.482 0.385 0.105 / 0.5)", "#f6c6aa"),
-            ("m8", "color(xyz-d50 0.482 0.385 0.105/50%)", "#f6c6aa"),
+            ("m7", "color(xyz-d50 0.482 0.385 0.105 / 0.5)", "#f6c7ab"),
+            ("m8", "color(xyz-d50 0.482 0.385 0.105/50%)", "#f6c7ab"),
             ("m9", "color(xyz-d50 .482 .385 .105)", "#ec8e56"),
             ("m10", "color(xyz-d50 4.82e-1 3.85e-1 1.05e-1)", "#ec8e56"),
             ("hex_ref", "#ec8e56", "#ec8e56"),
             ("named_ref", "red", "#ff0000"),
-            ("rgba_ref", "rgba(236, 142, 86, 0.5)", "#f6c6aa"),
+            ("rgba_ref", "rgba(236, 142, 86, 0.5)", "#f6c7ab"),
         ]
         html = "".join(
             f'<p style="color:{val};background-color:{val};border:1px solid {val}">{label}</p>'

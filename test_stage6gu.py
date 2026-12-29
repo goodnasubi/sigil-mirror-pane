@@ -74,13 +74,13 @@ class RelativeHslTests(unittest.TestCase):
             ("hsl(from red 3.141592653589793rad s l)", "#00ffff"),
             ("hsl(from red calc(120deg + 0.5turn) s l)", "#ff00ff"),
             # 対応しない位置での成分キーワード使用
-            ("hsl(from hsl(120 50% 50%) s 100% 50%)", "#ffd400"),
+            ("hsl(from hsl(120 50% 50%) s 100% 50%)", "#ffd500"),
             ("hsl(from hsl(0 100% 50% / 0.5) 0 100% 50% / alpha)", ("#ff0000", 0.5)),
             ("hsl(from hsl(0.5 100% 50%) 0 100% 50% / h)", ("#ff0000", 0.5)),
             ("hsl(from hsl(120 100% 50%) 0 s calc(s / 2))", "#ff0000"),
             # 百分率と数値の単項符号・入れ子 calc()
             ("hsl(from red h calc(50% + 25%) calc(50% * 1))", "#df2020"),
-            ("hsl(from red h calc(calc(s - 20) * 0.5) calc(+25 + 25))", "#b24c4c"),
+            ("hsl(from red h calc(calc(s - 20) * 0.5) calc(+25 + 25))", "#b34d4d"),
             # アルファの [0, 1] 切り詰め
             ("hsl(from red h s l / 1.5)", "#ff0000"),
             ("hsl(from red h s l / -0.5)", ("#ff0000", 0.0)),

@@ -765,3 +765,12 @@
 - §10.2〜10.4・§10.8 の入れ子も同じ評価器を通す。§10.9.1・§10.12 に従い、式内では符号付きゼロ・±∞・NaN を保持し、最外層で段6hk と同様に解決する。
 - 段6hv の色相の扱いを訂正する。§10.4・§10.9 と [CSS Typed OM の型照合](https://drafts.css-houdini.org/css-typed-om-1/#cssnumericvalue-match) により、百分率の指数が消えても percent hint は残る。`atan2(50%, 50%)` は引数の型が一致し 45deg を返すが、百分率を許さない色相では商もこの角度も使えない。不適合な宣言は無効になる。
 - 試験は `test_stage6hw.py` と `test_stage6hv.py`。深さ・トークン数の上限と信頼境界は維持した。一般の複合単位演算、角度どうし・長さどうしの除算、その他の数学関数（`pow()`・`sqrt()`・`round()` 等）、数学定数 `pi`・`e`、8ビット丸めの是正は未対応。
+
+## 段6hx　8ビット直列化の .5 丸めを +∞ 方向へ統一
+
+- [CSS Color 4 §5.1](https://drafts.csswg.org/css-color-4/#rgb-functions) と [§16.2](https://drafts.csswg.org/css-color-4/#serializing-sRGB-values) に従い、8 ビット整数への丸めで .5 は +∞ 方向へ丸める。`rgb(126.5 0 0)` は `#7f0000`。これより前の段に記した「偶数丸め」の値は本段で置き換わる。
+- 整数化は `_round_byte` の 1 箇所にまとめた。`rgb()`・`hsl()`・`hwb()`・`lab()`・`lch()`・`oklab()`・`oklch()`・`color()`・相対色・`color-mix()`・`light-dark()` と、アルファ・`opacity` の背景合成がここを通る。
+- 浮動小数点の誤差で .5 の境界が割れないよう、全経路で先に 9 桁へ揃える（以前は一部の経路だけ）。
+- 範囲外の値は従来どおり 0〜255 へ寄せる。`calc()` の ±∞・NaN の解決は変えない。
+- アルファと `opacity` は 8 ビット化せず、合成後の色成分だけを丸める。16 進表記の入力と色以外の寸法の丸めは変えない。上限（`MAX_CALC_DEPTH = 8`・`MAX_CALC_TOKENS = 64`・`MAX_COLOR_MIX_DEPTH = 8` 等）も変えない。回帰試験は `test_stage6hx.py`。
+- `scripting` メディアクエリ、その他の数学関数・数学定数、カスタム色空間（`--*`／`@color-profile`）、厳密なガマットマッピング等は未対応。

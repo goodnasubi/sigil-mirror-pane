@@ -860,12 +860,14 @@ def parse_hue_component(token):
     return 0.0 if hue >= 360.0 else hue
 
 
-def _srgb_float_to_byte(val, snap=False):
-    scaled = max(0.0, min(1.0, val)) * 255
-    if snap:
-        # 行列や補間の丸め誤差（約 1e-13）で 127.5 のような丸め境界が割れないよう、9 桁に揃えてから丸める。
-        scaled = round(scaled, 9)
-    return max(0, min(255, round(scaled)))
+def _round_byte(scaled):
+    # 段6hx: 0〜255 の値を 8 ビット整数にする唯一の箇所。CSS Color 4 §5.1・§16.2 に従い .5 は +∞ 方向へ丸める
+    # （Python の round() は偶数丸め）。行列や補間の誤差（約 1e-13）で .5 の境界が割れないよう、先に 9 桁へ揃える。
+    return max(0, min(255, math.floor(round(scaled, 9) + 0.5)))
+
+
+def _srgb_float_to_byte(val):
+    return _round_byte(max(0.0, min(1.0, val)) * 255)
 
 
 def _hsl_to_srgb_float(hue, sat, light):
@@ -882,7 +884,7 @@ def _hsl_to_srgb_float(hue, sat, light):
 
 
 def hsl_to_rgb(hue, sat, light):
-    return tuple(max(0, min(255, round(v * 255))) for v in _hsl_to_srgb_float(hue, sat, light))
+    return tuple(_srgb_float_to_byte(v) for v in _hsl_to_srgb_float(hue, sat, light))
 
 
 def _hwb_to_srgb_float(hue, white, black):
@@ -925,7 +927,7 @@ def _linear_srgb_to_srgb_float(lr, lg, lb, saturate=True):
     return tuple(out)
 
 
-def _linear_srgb_to_rgb(lr, lg, lb, snap=False):
+def _linear_srgb_to_rgb(lr, lg, lb):
     # 線形 sRGB -> sRGB 伝達関数（CSS Color 4 §10.2 / §19）。
     # 拡張定義では負値も符号を保って負側へ写すが、最終 RGB 成分を 0〜1 に切り詰めて 0〜255 に丸める方針では
     # 0 以下は 0.0、1 以上は 1.0 と一致し、極端な有限値でのべき乗オーバーフローも防げる。
@@ -939,7 +941,7 @@ def _linear_srgb_to_rgb(lr, lg, lb, snap=False):
             srgb = 1.055 * (val ** (1.0 / 2.4)) - 0.055
         else:
             srgb = 12.92 * val
-        out.append(_srgb_float_to_byte(srgb, snap=snap))
+        out.append(_srgb_float_to_byte(srgb))
     return tuple(out)
 
 
@@ -1059,7 +1061,7 @@ def _predefined_rgb_to_rgb(comps, rows, to_linear, exponent):
     # 線形化した成分に線形 -> 線形 sRGB の行列 rows を掛けてから既存のガンマ補正へ渡す。XYZ を経由すると、極端な値で
     # 大きな項どうしの桁落ちが符号を壊すため、積を先に取った行列を使う。sRGB ガマット外は最終 RGB 成分を 0〜1 に
     # 切り詰める（厳密なガマットマッピングは対象外）。
-    return tuple(_srgb_float_to_byte(v, snap=True) for v in _predefined_rgb_to_srgb_float(comps, rows, to_linear, exponent))
+    return tuple(_srgb_float_to_byte(v) for v in _predefined_rgb_to_srgb_float(comps, rows, to_linear, exponent))
 
 
 def _display_p3_to_rgb(pr, pg, pb):
@@ -1285,7 +1287,7 @@ def css_color(value, current_color=None, scheme="light"):
         if parsed is None:
             return None
         channels, alpha = parsed
-        channels = [round(v) if v is not None else 0 for v in channels]
+        channels = [_round_byte(v) if v is not None else 0 for v in channels]
         if alpha is None:
             alpha = 0.0
         hex_color = f"#{channels[0]:02x}{channels[1]:02x}{channels[2]:02x}"
@@ -1477,7 +1479,7 @@ def css_color(value, current_color=None, scheme="light"):
             r, g, b = _predefined_rgb_to_rgb(raw_channels, _XYZ50_TO_SRGB_ROWS, _xyz_identity, 1.0)
         else:
             # 最終 RGB 成分は 0〜1 に切り詰めて 0〜255 に丸める（ガマット外の既存方針と同じ）。
-            r, g, b = (max(0, min(255, round(max(0.0, min(1.0, c)) * 255))) for c in raw_channels)
+            r, g, b = (_srgb_float_to_byte(c) for c in raw_channels)
         hex_color = f"#{r:02x}{g:02x}{b:02x}"
         return hex_color if alpha == 1.0 else (hex_color, alpha)
     if lower.endswith(")") and lower.startswith("color-mix("):
@@ -2442,7 +2444,7 @@ def _parse_relative_rgb_css_color(value, sides, head_tokens, current_color=None,
     if current_color is None and used_current[0]:
         return CurrentColorMix(value)
     r_val, g_val, b_val, alpha = parsed
-    r, g, b = (_srgb_float_to_byte(0.0 if c is None else c / 255.0, snap=True) for c in (r_val, g_val, b_val))
+    r, g, b = (_srgb_float_to_byte(0.0 if c is None else c / 255.0) for c in (r_val, g_val, b_val))
     a_out = 0.0 if alpha is None else alpha
     hex_color = f"#{r:02x}{g:02x}{b:02x}"
     return hex_color if a_out == 1.0 else (hex_color, a_out)
@@ -2549,7 +2551,7 @@ def _parse_relative_hsl_css_color(value, sides, head_tokens, current_color=None,
         0.0 if s_val is None else s_val,
         0.0 if l_val is None else l_val,
     )
-    r, g, b = (_srgb_float_to_byte(c, snap=True) for c in (r_f, g_f, b_f))
+    r, g, b = (_srgb_float_to_byte(c) for c in (r_f, g_f, b_f))
     a_out = 0.0 if alpha is None else alpha
     hex_color = f"#{r:02x}{g:02x}{b:02x}"
     return hex_color if a_out == 1.0 else (hex_color, a_out)
@@ -2624,7 +2626,7 @@ def _parse_relative_hwb_css_color(value, sides, head_tokens, current_color=None,
     )
     if not all(math.isfinite(c) for c in (r_f, g_f, b_f)):
         return None
-    r, g, b = (_srgb_float_to_byte(c, snap=True) for c in (r_f, g_f, b_f))
+    r, g, b = (_srgb_float_to_byte(c) for c in (r_f, g_f, b_f))
     a_out = 0.0 if alpha is None else alpha
     hex_color = f"#{r:02x}{g:02x}{b:02x}"
     return hex_color if a_out == 1.0 else (hex_color, a_out)
@@ -2695,7 +2697,7 @@ def _parse_relative_lab_css_color(value, sides, head_tokens, current_color=None,
     )
     if not all(math.isfinite(c) for c in (r_f, g_f, b_f)):
         return None
-    r, g, b = (_srgb_float_to_byte(c, snap=True) for c in (r_f, g_f, b_f))
+    r, g, b = (_srgb_float_to_byte(c) for c in (r_f, g_f, b_f))
     a_out = 0.0 if alpha is None else alpha
     hex_color = f"#{r:02x}{g:02x}{b:02x}"
     return hex_color if a_out == 1.0 else (hex_color, a_out)
@@ -2763,7 +2765,7 @@ def _parse_relative_oklab_css_color(value, sides, head_tokens, current_color=Non
         return None
     if not all(math.isfinite(c) for c in (r_f, g_f, b_f)):
         return None
-    r, g, b = (_srgb_float_to_byte(c, snap=True) for c in (r_f, g_f, b_f))
+    r, g, b = (_srgb_float_to_byte(c) for c in (r_f, g_f, b_f))
     a_out = 0.0 if alpha is None else alpha
     hex_color = f"#{r:02x}{g:02x}{b:02x}"
     return hex_color if a_out == 1.0 else (hex_color, a_out)
@@ -2843,7 +2845,7 @@ def _parse_relative_oklch_css_color(value, sides, head_tokens, current_color=Non
         return None
     if not all(math.isfinite(c) for c in (r_f, g_f, b_f)):
         return None
-    r, g, b = (_srgb_float_to_byte(c, snap=True) for c in (r_f, g_f, b_f))
+    r, g, b = (_srgb_float_to_byte(c) for c in (r_f, g_f, b_f))
     a_out = 0.0 if alpha is None else alpha
     hex_color = f"#{r:02x}{g:02x}{b:02x}"
     return hex_color if a_out == 1.0 else (hex_color, a_out)
@@ -2924,7 +2926,7 @@ def _parse_relative_lch_css_color(value, sides, head_tokens, current_color=None,
         return None
     if not all(math.isfinite(c) for c in (r_f, g_f, b_f)):
         return None
-    r, g, b = (_srgb_float_to_byte(c, snap=True) for c in (r_f, g_f, b_f))
+    r, g, b = (_srgb_float_to_byte(c) for c in (r_f, g_f, b_f))
     a_out = 0.0 if alpha is None else alpha
     hex_color = f"#{r:02x}{g:02x}{b:02x}"
     return hex_color if a_out == 1.0 else (hex_color, a_out)
@@ -3000,7 +3002,7 @@ def _parse_relative_color_css_color(value, sides, head_tokens, current_color=Non
     space, c0, c1, c2, alpha = parsed
     raw_channels = [0.0 if c is None else c for c in (c0, c1, c2)]
     if space == "srgb-linear":
-        r, g, b = _linear_srgb_to_rgb(*raw_channels, snap=True)
+        r, g, b = _linear_srgb_to_rgb(*raw_channels)
     elif space == "display-p3-linear":
         r, g, b = _predefined_rgb_to_rgb(raw_channels, _P3_TO_SRGB_ROWS, _xyz_identity, 1.0)
     elif space == "display-p3":
@@ -3020,7 +3022,7 @@ def _parse_relative_color_css_color(value, sides, head_tokens, current_color=Non
     elif space == "xyz-d50":
         r, g, b = _predefined_rgb_to_rgb(raw_channels, _XYZ50_TO_SRGB_ROWS, _xyz_identity, 1.0)
     else:
-        r, g, b = (_srgb_float_to_byte(c, snap=True) for c in raw_channels)
+        r, g, b = (_srgb_float_to_byte(c) for c in raw_channels)
     a_out = 0.0 if alpha is None else alpha
     hex_color = f"#{r:02x}{g:02x}{b:02x}"
     return hex_color if a_out == 1.0 else (hex_color, a_out)
@@ -4235,7 +4237,7 @@ def _parse_color_mix(value, current_color=None, scheme="light"):
     elif space == "hsl":
         light, sat, hue = out_rgb
         out_rgb = _hsl_to_srgb_float(hue, sat, light)
-    r, g, b = (_srgb_float_to_byte(c, snap=True) for c in out_rgb)
+    r, g, b = (_srgb_float_to_byte(c) for c in out_rgb)
     hex_color = f"#{r:02x}{g:02x}{b:02x}"
     return hex_color if a_out == 1.0 else (hex_color, a_out)
 
@@ -6334,7 +6336,7 @@ def composite(ink, paper, background, alpha):
     result = "#"
     for i in (1, 3, 5):
         base, old, new = (int(rgb[i:i+2], 16) for rgb in (background or "#ffffff", paper, ink))
-        result += f"{max(0, min(255, round(base + alpha * (new - old)))):02x}"
+        result += f"{_round_byte(base + alpha * (new - old)):02x}"
     return result
 
 

@@ -90,8 +90,8 @@ class ColorMixHslTests(unittest.TestCase):
             ("lab(50 none none), hsl(60 80% 50%)", "#dede19"),
             ("oklab(0.5 none none), hsl(60 80% 50%)", "#cccc17"),
             ("hwb(120 none none), hsl(60 80% 50%)", "#80e61a"),
-            ("oklch(none 0 none), hsl(60 80% 50%)", "#b2b24c"),
-            ("lch(none 0 none), hsl(60 80% 50%)", "#b2b24c"),
+            ("oklch(none 0 none), hsl(60 80% 50%)", "#b3b34d"),
+            ("lch(none 0 none), hsl(60 80% 50%)", "#b3b34d"),
             ("color(display-p3 none none none), hsl(60 80% 50%)", "#e6e61a"),
         ])
 
@@ -180,7 +180,7 @@ class ColorMixHslTests(unittest.TestCase):
         self.assertEqual(css_color("color(display-p3 0.5 0.25 0.25)"), "#893b3e")
         self.assertIsNone(css_color("transparent"))
         self.assertIsNone(css_color("currentcolor"))
-        self.assertEqual(css_color("color-mix(in srgb, red 30%, blue)"), "#4c00b2")
+        self.assertEqual(css_color("color-mix(in srgb, red 30%, blue)"), "#4d00b3")
         self.assertEqual(css_color("color-mix(in srgb-linear, red 30%, blue)"), "#9500da")
         self.assertEqual(css_color("color-mix(red 30%, blue)"), "#5d4bc8")
         self.assertEqual(css_color("color-mix(in oklab, red 30%, blue)"), "#5d4bc8")

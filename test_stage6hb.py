@@ -22,7 +22,7 @@ class AbsoluteRgbCalc(unittest.TestCase):
     def test_components(self):
         for color, expected in (
             ("RgBa(CaLc(255 / 2) 50% none / calc(1 / 2))", ("#808000", .5)),
-            ("rgb(calc(2 * calc(30% - 5%)) calc(2.5) 0 / calc(25% * 2))", ("#800200", .5)),
+            ("rgb(calc(2 * calc(30% - 5%)) calc(2.5) 0 / calc(25% * 2))", ("#800300", .5)),
             ("rgb(calc(300) calc(-1) calc(120%) / calc(2))", "#ff00ff"),
             ("rgb(0 0 0 / calc(-10%))", ("#000000", 0)),
             ("rgb(calc(255), 0, 0)", "#ff0000"),

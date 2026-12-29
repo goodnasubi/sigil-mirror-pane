@@ -233,7 +233,7 @@ class Rec2020Gamma24Tests(unittest.TestCase):
             ("color(xyz-d50 0.482 0.385 0.105)", "#ec8e56"),
             ("color(xyz-d65 0 0.5 0)", "#00f800"),
             ("rgb(255 none 0)", "#ff0000"),
-            ("color-mix(in srgb, red 30%, blue)", "#4c00b2"),
+            ("color-mix(in srgb, red 30%, blue)", "#4d00b3"),
             ("color-mix(in display-p3, red 30%, blue)", "#4d08bd"),
             ("color-mix(in a98-rgb, red 30%, blue)", "#4b00b4"),
             ("color-mix(in prophoto-rgb, red 30%, blue)", "#9303c6"),

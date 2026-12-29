@@ -73,15 +73,15 @@ class ColorMixMultiTests(unittest.TestCase):
             ("color-mix(in srgb, red, lime, blue)", "#555555"),
             ("color-mix(in srgb, red, lime, blue, white)", "#808080"),
             # 一部省略・指定合計 < 100%: 40%, 30%, 30%
-            ("color-mix(in srgb, red 40%, lime, blue)", "#664c4c"),
-            ("color-mix(in srgb, 40% red, lime, blue)", "#664c4c"),
+            ("color-mix(in srgb, red 40%, lime, blue)", "#664d4d"),
+            ("color-mix(in srgb, 40% red, lime, blue)", "#664d4d"),
             # 一部省略・指定合計 == 100%: 60%, 40%, 0%
             ("color-mix(in srgb, red 60%, lime 40%, blue)", "#996600"),
             # 一部省略・指定合計 > 100%: specified_sum は 100% で頭打ちのため省略は 0%、60/110 と 50/110 に正規化
             ("color-mix(in srgb, red 60%, lime, blue 50%)", "#8b0074"),
             ("color-mix(in srgb, red 60%, lime, white, blue 50%)", "#8b0074"),
             # 合計 100% 超: 80%, 60%, 60% -> 40%, 30%, 30%
-            ("color-mix(in srgb, red 80%, lime 60%, blue 60%)", "#664c4c"),
+            ("color-mix(in srgb, red 80%, lime 60%, blue 60%)", "#664d4d"),
             # 合計 100% 未満: 20%, 20%, 20% -> 各 1/3、alpha_mult = 0.6
             ("color-mix(in srgb, red 20%, 20% lime, blue 20%)", ("#555555", 0.6)),
             # 合計 0%: 逐次 0.5 補間 -> ((0.5, 0.5, 0) と (0, 0, 1) の中点 = (0.25, 0.25, 0.5)) / 0

@@ -55,7 +55,7 @@ class LchColorSyntaxTests(unittest.TestCase):
         runs = layout(html.encode(), 320, 100)
         ref_runs = layout(ref.encode(), 320, 100)
         self.assertEqual(fills(runs), fills(ref_runs))
-        self.assertEqual(fills(runs), [[0, 0, 32, 22, "#b4bea4"]])
+        self.assertEqual(fills(runs), [[0, 0, 32, 22, "#b4bfa4"]])
         a = text_run(runs, "A")
         self.assertEqual(a["color"], text_run(ref_runs, "A")["color"])
         self.assertNotEqual(a["color"], "#000000")
@@ -77,11 +77,11 @@ class LchColorSyntaxTests(unittest.TestCase):
             ("m8", "lch(50% 36.0555 303.6901DEG)", "#856caa"),
             ("m9", "LCH(50% 36.0555 303.6901)", "#856caa"),
             ("m10", "Lch(  50   36.0555   303.6901  )", "#856caa"),
-            ("m11", "lch(50% 36.0555 303.6901 / 0.5)", "#c2b6d4"),
-            ("m12", "lch(50% 36.0555 303.6901/50%)", "#c2b6d4"),
+            ("m11", "lch(50% 36.0555 303.6901 / 0.5)", "#c2b6d5"),
+            ("m12", "lch(50% 36.0555 303.6901/50%)", "#c2b6d5"),
             ("hex_ref", "#856caa", "#856caa"),
             ("named_ref", "purple", "#800080"),
-            ("rgba_ref", "rgba(133, 108, 170, 0.5)", "#c2b6d4"),
+            ("rgba_ref", "rgba(133, 108, 170, 0.5)", "#c2b6d5"),
         ]
         html = "".join(
             f'<p style="color:{val};background-color:{val};border:1px solid {val}">{label}</p>'
