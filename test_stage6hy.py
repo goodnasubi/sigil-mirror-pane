@@ -198,7 +198,7 @@ class ColorAbsSignMathTests(unittest.TestCase):
             "rgb(sign (-1) 0 0)",
             "rgb(calc(sign(1, 2)) 0 0)",
             # 対象外のその他数学関数は引き続き無効
-            "rgb(round(1.5, 1) 0 0)",
+            "rgb(progress(1, 0, 1) 0 0)",
         ):
             with self.subTest(bad=bad):
                 self.assertIsNone(css_color(bad))
