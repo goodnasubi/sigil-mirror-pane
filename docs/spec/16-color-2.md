@@ -727,3 +727,11 @@
 - 未知の値や `min-`・`max-` 付きの条件は unknown で、`not` を付けてもそのクエリだけを不一致にする（[§3.2](https://www.w3.org/TR/mediaqueries-5/#error-handling)）。
 - `@media`・`@supports`・`@container`・`@layer` の入れ子は既存の経路を使う。上限（`MEDIA_DEPTH = 8`・`MEDIA_QUERIES = 128`・`MEDIA_CONDITIONS = 32`）と信頼境界は変えない。回帰試験は `test_stage6hs.py`。
 - 本段はメディアクエリの評価だけで、透明度の低減・不透明化は実装しない。OS 連動・利用者設定、`prefers-reduced-data` 等の他メディアクエリ、カスタム色空間（`--*`／`@color-profile`）、厳密なガマットマッピング、8ビット丸め是正、三角関数等の追加数学関数、百分率どうしの除算、背景画像、半透明祖先の厳密なグループ合成は未対応。
+
+## 段6ht　`prefers-reduced-data` を `@media` へ接続
+
+- [Media Queries 5 編集草案 §12.7](https://drafts.csswg.org/mediaqueries-5/#prefers-reduced-data) の離散型。OS 設定は読まず、選好なしとする。`(prefers-reduced-data: no-preference)` は一致、`(prefers-reduced-data: reduce)` は不一致。真偽文脈（§2.4.2）では選好なしは偽なので、`(prefers-reduced-data)` は不一致、`not (prefers-reduced-data)` は一致する。
+- §2.1〜2.5・§3 に従い、既存の幅・選好条件と `and` で併用できる。`screen` と `all` は一致し、`print` は不一致。`only` にはタイプが必要で、タイプ付きの `not` はクエリ全体を否定する。タイプなしの `not` は既存の括弧一組の範囲で扱う。
+- 未知の値や離散型への `min-`・`max-` は unknown で、単独でも否定しても一致しない。文法違反はそのクエリだけを不一致とし、カンマ区切りの他の候補は評価する（§2.4.4・§3.1〜3.2）。
+- `@media` の入れ子と `@supports`・`@container`・`@layer` との併用は既存経路を使う。信頼境界と深さ 8・クエリ数 128・条件数 32 の上限は変更しない（`test_stage6ht.py`）。
+- 本段は条件の評価のみ。OS 連動、利用者設定、サブリソース取得の抑制等の通信量低減、`inverted-colors`、カスタム色空間（`--*`／`@color-profile`）等は未対応。
