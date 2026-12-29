@@ -701,3 +701,11 @@
 - [CSS Color Adjust 1 §3](https://drafts.csswg.org/css-color-adjust-1/#forced-colors-mode) の強制カラーモード（限定パレットの適用・プロパティ上書き・`forced-color-adjust`・システムカラー解決）は行わず、OS 設定との連動もしない。
 - `MEDIA_DEPTH = 8`・`MEDIA_QUERIES = 128`・`MEDIA_CONDITIONS = 32` は変えない。回帰試験は `test_stage6hp.py`（既存試験に未対応代表例としての `forced-colors` は無いため差し替えなし）。
 - 未対応は OS 設定との連動・利用者設定、色の強制上書き・`forced-color-adjust`、システムカラー（`Canvas` / `CanvasText` 等）の解決、`prefers-contrast` 等の他メディアクエリ、カスタム色空間（`--*`／`@color-profile`）、厳密なガマットマッピング、8ビット直列化の丸め是正、背景画像、複数の半透明祖先を含む厳密なグループ合成。
+
+## 段6hq　`prefers-contrast` を `@media` へ接続
+
+- [Media Queries 5 §12.3](https://drafts.csswg.org/mediaqueries-5/#prefers-contrast) の離散型。OS 設定は読まず、選好なし（`no-preference`）とする。`(prefers-contrast: no-preference)` だけが一致し、`less`・`more`・`custom` と真偽文脈 `(prefers-contrast)` は偽で、`not` を付けると一致する。
+- §2.1〜2.3・§2.5・§3 に従い、既存の画面向け評価で `screen`・`all` は一致、`print` は不一致。`only` にはタイプが必要で、タイプなしの `not` は括弧一組を否定する。幅・`prefers-color-scheme`・`forced-colors` と `and` で併用でき、カンマ区切りは一つでも一致すればよい。
+- §2.4.4・[§3.1〜3.2](https://drafts.csswg.org/mediaqueries-5/#evaluating) により未知の値や `min-`・`max-` 付きの条件は unknown。単独で否定しても一致せず、他のカンマ区切りの枝には影響しない。
+- `@media`・`@supports`・`@container`・`@layer` の入れ子は既存経路を使う。`test_stage6hq.py` で描画色と既存上限（深さ 8、クエリ 128、条件 32）の境界を確認する。
+- OS 連動・利用者設定、`prefers-reduced-motion` 等の他の選好、カスタム色空間（`--*`／`@color-profile`）、厳密なガマットマッピング、8ビット丸め是正、三角関数等の追加数学関数、百分率どうしの除算、背景画像、半透明祖先の厳密なグループ合成は未対応。
