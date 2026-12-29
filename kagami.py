@@ -1574,6 +1574,7 @@ _ABSOLUTE_COLOR_SPACES = (
 _COLOR_MATH_FUNCTIONS = (
     "calc", "min", "max", "clamp",
     "sin", "cos", "tan", "asin", "acos", "atan", "atan2",
+    "abs", "sign",
 )
 
 
@@ -2064,10 +2065,11 @@ def _eval_color_calc(
     expr_body, keywords, allowed_keywords, allow_pct=True, allow_angle=False, *, basis, unbounded=False,
     strict_tokens=False, mixed_percent=True, fn="calc",
 ):
-    # CSS Color 5 §4.1〜§4.2 / CSS Values 4 §10.2〜§10.4, §10.9: 成分キーワードはすべて数値型。
+    # CSS Color 5 §4.1〜§4.2 / CSS Values 4 §10.2〜§10.4, §10.6, §10.9: 成分キーワードはすべて数値型。
     # 段6hk: 数値と百分率の加減算のみ、出力成分の基準による拡張を行う。
     # 段6hm: min()・max()・clamp() を同じ評価器で処理する。
     # 段6hv: sin()・cos()・tan()・asin()・acos()・atan()・atan2() を同じ評価器へ接続する。
+    # 段6hy: abs()・sign() を同じ評価器へ接続する。
     tokens, i, n = [], 0, len(expr_body)
     while i < n:
         ch = expr_body[i]
@@ -2168,6 +2170,24 @@ def _eval_color_calc(
         nonlocal pos
         if depth > MAX_CALC_DEPTH:
             return None
+        if name in ("abs", "sign"):
+            arg = expr(depth)
+            if arg is None:
+                return None
+            if require_close:
+                if peek() != ")":
+                    return None
+                pos += 1
+            elif pos != len(tokens):
+                return None
+            kind, val = arg
+            if name == "abs":
+                return kind, abs(val)
+            if math.isnan(val):
+                return "n", math.nan
+            if val == 0.0:
+                return "n", val
+            return "n", 1.0 if val > 0.0 else -1.0
         if name in ("sin", "cos", "tan"):
             arg = expr(depth)
             if arg is None or arg[0] not in ("n", "a"):
