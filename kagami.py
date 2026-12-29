@@ -1569,7 +1569,10 @@ _ABSOLUTE_COLOR_SPACES = (
 )
 
 
-_COLOR_MATH_FUNCTIONS = ("calc", "min", "max", "clamp")
+_COLOR_MATH_FUNCTIONS = (
+    "calc", "min", "max", "clamp",
+    "sin", "cos", "tan", "asin", "acos", "atan", "atan2",
+)
 
 
 def _split_color_math_token(token):
@@ -1999,13 +2002,70 @@ def _eval_relative_color_calc(
     return result[1] * (max_value / 100.0) if result[0] == "p" else result[1]
 
 
+def _eval_trig_angle_deg(name, deg):
+    # CSS Values 4 §10.4・§10.4.1: 度単位の特殊角・漸近線と非有限値を扱う。
+    if not math.isfinite(deg):
+        return math.nan
+    rem = deg % 360.0
+    if name == "sin":
+        if deg == 0.0:
+            return deg
+        if rem == 0.0 or rem == 180.0:
+            return 0.0
+        if rem == 90.0:
+            return 1.0
+        if rem == 270.0:
+            return -1.0
+        if rem == 30.0 or rem == 150.0:
+            return 0.5
+        if rem == 210.0 or rem == 330.0:
+            return -0.5
+        return math.sin(math.radians(rem))
+    if name == "cos":
+        if rem == 0.0:
+            return 1.0
+        if rem == 90.0 or rem == 270.0:
+            return 0.0
+        if rem == 180.0:
+            return -1.0
+        if rem == 60.0 or rem == 300.0:
+            return 0.5
+        if rem == 120.0 or rem == 240.0:
+            return -0.5
+        return math.cos(math.radians(rem))
+    if deg == 0.0:
+        return deg
+    if rem == 0.0 or rem == 180.0:
+        return 0.0
+    if rem == 90.0:
+        return math.inf
+    if rem == 270.0:
+        return -math.inf
+    if rem == 45.0 or rem == 225.0:
+        return 1.0
+    if rem == 135.0 or rem == 315.0:
+        return -1.0
+    return math.tan(math.radians(rem))
+
+
+def _eval_trig_rad(name, rad):
+    if not math.isfinite(rad):
+        return math.nan
+    if name == "sin":
+        return math.sin(rad)
+    if name == "cos":
+        return math.cos(rad)
+    return math.tan(rad)
+
+
 def _eval_color_calc(
     expr_body, keywords, allowed_keywords, allow_pct=True, allow_angle=False, *, basis, unbounded=False,
     strict_tokens=False, mixed_percent=True, fn="calc",
 ):
-    # CSS Color 5 §4.1〜§4.2 / CSS Values 4 §10.2〜§10.3, §10.9: 成分キーワードはすべて数値型。
+    # CSS Color 5 §4.1〜§4.2 / CSS Values 4 §10.2〜§10.4, §10.9: 成分キーワードはすべて数値型。
     # 段6hk: 数値と百分率の加減算のみ、出力成分の基準による拡張を行う。
     # 段6hm: min()・max()・clamp() を同じ評価器で処理する。
+    # 段6hv: sin()・cos()・tan()・asin()・acos()・atan()・atan2() を同じ評価器へ接続する。
     tokens, i, n = [], 0, len(expr_body)
     while i < n:
         ch = expr_body[i]
@@ -2018,16 +2078,18 @@ def _eval_color_calc(
         if lower_rest.startswith("calc("):
             tokens.append(("(",))
             i += 5
-        elif lower_rest.startswith("min("):
-            tokens.append(("fn", "min"))
-            i += 4
-        elif lower_rest.startswith("max("):
-            tokens.append(("fn", "max"))
-            i += 4
-        elif lower_rest == "clamp(":
-            tokens.append(("fn", "clamp"))
-            i += 6
-        elif ch in "(),*/":
+            continue
+        fn_matched = None
+        for fn_name in _COLOR_MATH_FUNCTIONS[1:]:
+            prefix = fn_name + "("
+            if lower_rest.startswith(prefix):
+                fn_matched = fn_name
+                i += len(prefix)
+                break
+        if fn_matched is not None:
+            tokens.append(("fn", fn_matched))
+            continue
+        if ch in "(),*/":
             tokens.append((ch,))
             i += 1
         elif ch in "+-" and tokens and tokens[-1][0] not in ("(", ",", "fn", "+", "-", "*", "/"):
@@ -2046,9 +2108,9 @@ def _eval_color_calc(
             value = float(match[1]) or 0.0  # リテラルの -0 は正のゼロ。
             if unit is None:
                 kind = "n"
-            elif unit == "%" and allow_pct:
+            elif unit == "%":
                 kind = "p"
-            elif unit in _ANGLE_UNITS and allow_angle:
+            elif unit in _ANGLE_UNITS:
                 if unit == "grad":
                     value *= 0.9
                 elif unit == "rad":
@@ -2082,6 +2144,7 @@ def _eval_color_calc(
     if not tokens:
         return None
     pos = 0
+    can_mix_pct = allow_pct and mixed_percent and basis is not None
 
     def peek():
         return tokens[pos][0] if pos < len(tokens) else None
@@ -2091,7 +2154,7 @@ def _eval_color_calc(
         if len(kinds) == 1:
             kind = next(iter(kinds))
             return kind, [v for _, v in args]
-        if not mixed_percent or kinds != {"n", "p"}:
+        if not can_mix_pct or kinds != {"n", "p"}:
             return None
         return "n", [v / 100.0 * basis if k == "p" else v for k, v in args]
 
@@ -2099,6 +2162,49 @@ def _eval_color_calc(
         nonlocal pos
         if depth > MAX_CALC_DEPTH:
             return None
+        if name in ("sin", "cos", "tan"):
+            arg = expr(depth)
+            if arg is None or arg[0] not in ("n", "a"):
+                return None
+            if require_close:
+                if peek() != ")":
+                    return None
+                pos += 1
+            elif pos != len(tokens):
+                return None
+            val = _eval_trig_angle_deg(name, arg[1]) if arg[0] == "a" else _eval_trig_rad(name, arg[1])
+            return "n", val
+        if name in ("asin", "acos", "atan"):
+            arg = expr(depth)
+            if arg is None or arg[0] != "n":
+                return None
+            if require_close:
+                if peek() != ")":
+                    return None
+                pos += 1
+            elif pos != len(tokens):
+                return None
+            val = arg[1]
+            if name == "atan":
+                return "a", math.nan if math.isnan(val) else math.degrees(math.atan(val))
+            if math.isnan(val) or val < -1.0 or val > 1.0:
+                return "a", math.nan
+            return "a", math.degrees(math.asin(val) if name == "asin" else math.acos(val))
+        if name == "atan2":
+            arg0 = expr(depth)
+            if arg0 is None or peek() != ",":
+                return None
+            pos += 1
+            arg1 = expr(depth)
+            if arg1 is None or arg0[0] != arg1[0]:
+                return None
+            if require_close:
+                if peek() != ")":
+                    return None
+                pos += 1
+            elif pos != len(tokens):
+                return None
+            return "a", math.degrees(math.atan2(arg0[1], arg1[1]))
         if name == "clamp":
             if peek() == "none":
                 pos += 1
@@ -2181,7 +2287,7 @@ def _eval_color_calc(
             if right is None:
                 return None
             if left[0] != right[0]:
-                if not mixed_percent or {left[0], right[0]} != {"n", "p"}:
+                if not can_mix_pct or {left[0], right[0]} != {"n", "p"}:
                     return None
                 if left[0] == "p":
                     left = ("n", left[1] / 100.0 * basis)
@@ -2239,8 +2345,10 @@ def _eval_color_calc(
     result = expr(0) if fn == "calc" else eval_math_fn(fn, 0, require_close=False)
     if result is None or pos != len(tokens):
         return None
-    # CSS Values 4 §10.9.2: 最外層でのみ非有限値を解消する。
     kind, value = result
+    if (kind == "p" and not allow_pct) or (kind == "a" and not allow_angle):
+        return None
+    # CSS Values 4 §10.9.1: 最外層でのみ非有限値を解消する。
     scaled = value * (basis / 100.0) if kind == "p" else value
     if value == 0.0 or math.isnan(scaled) or (allow_angle and math.isinf(scaled)):
         return kind, 0.0
