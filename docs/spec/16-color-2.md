@@ -735,3 +735,12 @@
 - 未知の値や離散型への `min-`・`max-` は unknown で、単独でも否定しても一致しない。文法違反はそのクエリだけを不一致とし、カンマ区切りの他の候補は評価する（§2.4.4・§3.1〜3.2）。
 - `@media` の入れ子と `@supports`・`@container`・`@layer` との併用は既存経路を使う。信頼境界と深さ 8・クエリ数 128・条件数 32 の上限は変更しない（`test_stage6ht.py`）。
 - 本段は条件の評価のみ。OS 連動、利用者設定、サブリソース取得の抑制等の通信量低減、`inverted-colors`、カスタム色空間（`--*`／`@color-profile`）等は未対応。
+
+## 段6hu　`inverted-colors` を `@media` へ接続
+
+- [Media Queries 5 §6.6](https://drafts.csswg.org/mediaqueries-5/#inverted) の離散型で、値は `none` / `inverted`。OS や利用者の設定は読まず、色反転なし（`none`）とする。
+- `(inverted-colors: none)` は一致し、`(inverted-colors: inverted)` は不一致。真偽文脈（§2.4.2）では `none` は偽のため、`(inverted-colors)` は不一致で、`not` を付けると一致する。
+- `not`・`only`・`and`（幅条件・`prefers-color-scheme`・`forced-colors`・`prefers-contrast`・`prefers-reduced-motion`・`prefers-reduced-transparency`・`prefers-reduced-data` との併用）・カンマ区切り・メディアタイプは段6ht と同じ扱い。`only` にはタイプが必要で、タイプなしの `not` は括弧一組を否定する。
+- 未知の値や `min-`・`max-` 付きの条件は unknown で、`not` を付けてもそのクエリだけを不一致にする（§3.2）。
+- `@media`・`@supports`・`@container`・`@layer` の入れ子は既存の経路を使う。上限（深さ 8、クエリ 128、条件 32）は変えない。回帰試験は `test_stage6hu.py`。
+- 本段はメディアクエリの評価だけで、描画色の反転は実装しない。OS 連動・利用者設定、カスタム色空間（`--*`／`@color-profile`）等も未対応。
