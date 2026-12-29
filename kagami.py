@@ -7135,6 +7135,10 @@ MEDIA_CONTRAST = re.compile(
 # 段6hr: Media Queries 5 §12.1 の prefers-reduced-motion。OS 設定は読まず no-preference 固定で、
 # アニメーションの低減は行わない。真偽文脈では偽。
 MEDIA_MOTION = re.compile(r"\(\s*prefers-reduced-motion\s*(?::\s*(no-preference|reduce)\s*)?\)", re.ASCII)
+# 段6hs: Media Queries 5 §12.2 の prefers-reduced-transparency。OS 設定は読まず no-preference 固定で、
+# 透明度の低減は行わない。真偽文脈では偽。
+MEDIA_TRANSPARENCY = re.compile(
+    r"\(\s*prefers-reduced-transparency\s*(?::\s*(no-preference|reduce)\s*)?\)", re.ASCII)
 
 
 def media_query(query, width):
@@ -7157,7 +7161,10 @@ def media_query(query, width):
         if forced := MEDIA_FORCED_COLORS.fullmatch(part):
             matches &= forced[1] == "none"
             continue
-        if preference := MEDIA_CONTRAST.fullmatch(part) or MEDIA_MOTION.fullmatch(part):
+        if preference := (
+                MEDIA_CONTRAST.fullmatch(part)
+                or MEDIA_MOTION.fullmatch(part)
+                or MEDIA_TRANSPARENCY.fullmatch(part)):
             # §3: タイプなしでは only は使えず、not の対象は括弧一組に限る。
             if prefix and query.startswith("(") and (prefix[1] == "only" or len(parts) > 1):
                 return False
