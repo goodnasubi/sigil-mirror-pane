@@ -1575,7 +1575,7 @@ _ABSOLUTE_COLOR_SPACES = (
 _COLOR_MATH_FUNCTIONS = (
     "calc", "min", "max", "clamp",
     "sin", "cos", "tan", "asin", "acos", "atan", "atan2",
-    "pow", "sqrt",
+    "pow", "sqrt", "hypot", "log", "exp",
     "abs", "sign",
 )
 
@@ -1995,6 +1995,20 @@ def _css_max(a, b):
     return a if a > b else b
 
 
+def _eval_log(value, base=math.e):
+    # CSS Values 4 §10.5.1: 真数の特殊値は底が 1 未満でも同じ。
+    if math.isnan(value) or math.isnan(base) or value < 0 or base < 0 or base == 1:
+        return math.nan
+    if value == 0:
+        return -math.inf
+    if value == 1:
+        return 0.0
+    if math.isinf(value):
+        return math.inf
+    # 底 0 は底の変換式で ln(±0) = -∞ とする。
+    return math.log(value) / (-math.inf if base == 0 else math.log(base))
+
+
 def _eval_relative_color_calc(
     expr_body, keywords, allowed_keywords, max_value, allow_pct=True, allow_angle=False, unbounded=False, fn="calc"
 ):
@@ -2349,10 +2363,26 @@ def _eval_color_calc(
             if peek() != ")":
                 return None
             pos += 1
+        if name in ("log", "exp"):
+            if any(kind != "n" for kind, _ in args):
+                return None
+            if name == "log":
+                if len(args) not in (1, 2):
+                    return None
+                return "n", _eval_log(*(v for _, v in args))
+            if len(args) != 1:
+                return None
+            try:
+                return "n", math.exp(args[0][1])
+            except OverflowError:
+                return "n", math.inf
         unified = unify_args(args)
         if unified is None:
             return None
         kind, vals = unified
+        if name == "hypot":
+            # math.hypot と異なり、∞ と NaN が混在しても NaN が優先。
+            return kind, math.nan if any(map(math.isnan, vals)) else math.hypot(*vals)
         acc = vals[0]
         step = _css_min if name == "min" else _css_max
         for v in vals[1:]:

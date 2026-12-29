@@ -202,9 +202,6 @@ class ColorPowSqrtMathTests(unittest.TestCase):
             "rgb(sqrt (4) 0 0)",
             "rgb(calc(sqrt(4, 2)) 0 0)",
             # 対象外のその他数学関数は引き続き無効
-            "rgb(hypot(3, 4) 0 0)",
-            "rgb(log(10) 0 0)",
-            "rgb(exp(1) 0 0)",
             "rgb(round(1.5, 1) 0 0)",
             "rgb(mod(5, 2) 0 0)",
             "rgb(rem(5, 2) 0 0)",
