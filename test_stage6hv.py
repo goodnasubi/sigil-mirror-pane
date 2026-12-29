@@ -228,7 +228,7 @@ class ColorTrigMathTests(unittest.TestCase):
             # 対象外のその他数学関数は引き続き無効
             "rgb(sqrt(1) 0 0)",
             "rgb(pow(2, 2) 0 0)",
-            "rgb(abs(-1) 0 0)",
+            "rgb(round(1.5, 1) 0 0)",
         ):
             with self.subTest(bad=bad):
                 self.assertIsNone(css_color(bad))
