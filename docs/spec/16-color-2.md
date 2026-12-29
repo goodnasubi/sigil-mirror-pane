@@ -795,3 +795,13 @@
 - 絶対色・相対色の成分、アルファ、`color-mix()` の割合で既存の型判定を使う。`calc(pi * 1rad)` は 180 度、`calc(e * 10%)` は約 27.18% になる。割合位置では単位なしの `calc(pi)` は無効。計算式の外の `rgb(pi 0 0)` も無効。
 - 定数は各 1 トークンで、計算の深さを増やさない。安全上限と信頼境界は維持する。`test_stage6hz.py` で入れ子、上限、色値を確認する。
 - `scripting` メディアクエリ、`pow()`・`sqrt()`・`hypot()`・`log()`・`exp()`・`round()`・`mod()`・`rem()`、カスタム色空間、厳密なガマットマッピング、背景画像、半透明の祖先が複数ある場合の厳密なグループ合成は未対応。
+
+## 段6ia　`scripting` を `@media` へ接続
+
+- [Media Queries 5 §9.1](https://drafts.csswg.org/mediaqueries-5/#scripting) の離散型で、値は `none` / `initial-only` / `enabled`。
+- CSS 評価の実値は `none` とする。JS は既定で無効で、CSS の配置経路は JS の許可状態を持たない。閲覧画面で許可できるのは限定されたカウンター操作だけで、一般のページスクリプトは実行しない。
+- `(scripting: none)` は一致し、`initial-only` と `enabled` は不一致。真偽文脈（§2.4.2）では `none` は偽のため、`(scripting)` は不一致で、`not` を付けると一致する。
+- `not`・`only`・`and`（幅条件・既存の選好条件との併用）・カンマ区切り・メディアタイプは段6hu と同じ扱い。`only` にはタイプが必要で、タイプなしの `not` は括弧一組を否定する。
+- 未知の値や `min-`・`max-` 付きの条件は unknown で、`not` を付けてもそのクエリだけを不一致にする（§3.2）。
+- `@media`・`@supports`・`@container`・`@layer` の入れ子は既存の経路を使う。上限（深さ 8、クエリ 128、条件 32）と信頼境界は変えない。回帰試験は `test_stage6ia.py`。
+- JS の許可状態の CSS 評価への反映、一般のページスクリプトの実行範囲の拡張、`pow()`・`sqrt()`・`hypot()`・`log()`・`exp()`・`round()`・`mod()`・`rem()`、カスタム色空間等は未対応。
