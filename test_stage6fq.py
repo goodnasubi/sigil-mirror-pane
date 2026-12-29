@@ -30,8 +30,8 @@ class LchNoneTests(unittest.TestCase):
         runs = cell("lch(50% none none / 0.5)", "lch(none 30 40 / 0.5)", "lch(80% none 120 / 50%)")
         self.assertEqual([f[4] for r in runs for f in r.get("fills", ())], ["#bbbbbb"])
         a = next(r for r in runs if r.get("text") == "A")
-        self.assertEqual(a["color"], "#948080")
-        self.assertEqual([line[3] for line in a["borders"][0][4]], ["#e2e2e2"] * 4)
+        self.assertEqual(a["color"], "#958080")
+        self.assertEqual([line[3] for line in a["borders"][0][4]], ["#e3e3e3"] * 4)
 
     def test_alpha_and_column_background(self):
         table = '<col style="background-color:blue">'

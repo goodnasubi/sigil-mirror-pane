@@ -68,8 +68,8 @@ class ColorMixLchTests(unittest.TestCase):
         )
         runs = layout(html.encode(), 320, 100)
         self.assertEqual(fills(runs), [[0, 0, 32, 22, "#cb00bb"]])
-        self.assertEqual(text_run(runs, "A")["color"], "#fa80c2")
-        self.assertEqual([side[3] for side in borders(runs)[0][4]], ["#fa80c2"] * 4)
+        self.assertEqual(text_run(runs, "A")["color"], "#fa80c3")
+        self.assertEqual([side[3] for side in borders(runs)[0][4]], ["#fa80c3"] * 4)
         self.assertEqual(text_run(runs, "B")["color"], "#000000")
 
     def test_opacity_and_column_background(self):

@@ -27,7 +27,7 @@ class ColorDisplayP3SyntaxTests(unittest.TestCase):
     def test_minimal_repro_table_cell(self):
         # 最小再現: セルAの背景(color(display-p3 1 0 0) = sRGB ガマット外で切り詰め #ff0000, a=0.5 -> 白下地で #ff8080)・
         # 文字(color(display-p3 0 0 1) = #0000ff, a=0.5 -> #8080ff)・
-        # 枠(color(display-p3 0 0.5 0) = #008200, a=0.5 -> #80c080) が白下地と合成され、セルBは既定色のまま。
+        # 枠(color(display-p3 0 0.5 0) = #008200, a=0.5 -> #80c180) が白下地と合成され、セルBは既定色のまま。
         self.assertEqual(
             (css_color("color(display-p3 1 0 0)"), css_color("color(display-p3 0 0 1)"), css_color("color(display-p3 0 0.5 0)")),
             ("#ff0000", "#0000ff", "#008200"),
@@ -55,7 +55,7 @@ class ColorDisplayP3SyntaxTests(unittest.TestCase):
         self.assertEqual(a["color"], "#8080ff")
         self.assertFalse(a.get("background"))
         self.assertEqual(borders(runs), borders(ref_runs))
-        self.assertEqual([line[3] for line in borders(runs)[0][4]], ["#80c080"] * 4)
+        self.assertEqual([line[3] for line in borders(runs)[0][4]], ["#80c180"] * 4)
         self.assertEqual(text_run(runs, "B")["color"], "#000000")
 
     def test_forms_across_properties(self):
@@ -68,13 +68,13 @@ class ColorDisplayP3SyntaxTests(unittest.TestCase):
             ("m4", "COLOR(DISPLAY-P3 0.5 0.25 0.25)", "#893b3e"),
             ("m5", "Color(Display-P3 0.5 0.25 0.25)", "#893b3e"),
             ("m6", "color(  display-p3   0.5   0.25   0.25  )", "#893b3e"),
-            ("m7", "color(display-p3 0.5 0.25 0.25 / 0.5)", "#c49d9e"),
-            ("m8", "color(display-p3 0.5 0.25 0.25/50%)", "#c49d9e"),
+            ("m7", "color(display-p3 0.5 0.25 0.25 / 0.5)", "#c49d9f"),
+            ("m8", "color(display-p3 0.5 0.25 0.25/50%)", "#c49d9f"),
             ("m9", "color(display-p3 .5 .25 .25)", "#893b3e"),
             ("m10", "color(display-p3 5e-1 2.5e-1 2.5e-1)", "#893b3e"),
             ("hex_ref", "#893b3e", "#893b3e"),
             ("named_ref", "red", "#ff0000"),
-            ("rgba_ref", "rgba(137, 59, 62, 0.5)", "#c49d9e"),
+            ("rgba_ref", "rgba(137, 59, 62, 0.5)", "#c49d9f"),
         ]
         html = "".join(
             f'<p style="color:{val};background-color:{val};border:1px solid {val}">{label}</p>'

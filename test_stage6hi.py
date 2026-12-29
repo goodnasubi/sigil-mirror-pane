@@ -69,7 +69,7 @@ def expected(space, c0, c1, c2, alpha=1.0):
                 xyz = c
             linear = _mul(_SRGB, xyz)
         out = [_gam(v) for v in linear]
-    text = "#" + "".join(f"{round(255 * min(1, max(0, v))):02x}" for v in out)
+    text = "#" + "".join(f"{int(round(255 * min(1, max(0, v)), 9) + 0.5):02x}" for v in out)
     return text if alpha == 1.0 else (text, alpha)
 
 

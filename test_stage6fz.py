@@ -39,7 +39,7 @@ class ColorMixOklabTests(unittest.TestCase):
                 self.assertEqual(css_color(f"COLOR-MIX(IN OkLab, {pair})"), expected)
 
         # 段6fx（srgb）・段6fy（srgb-linear）との違いと現行維持を確認。
-        self.assertEqual(css_color("color-mix(in srgb, red 30%, blue)"), "#4c00b2")
+        self.assertEqual(css_color("color-mix(in srgb, red 30%, blue)"), "#4d00b3")
         self.assertEqual(css_color("color-mix(in srgb-linear, red 30%, blue)"), "#9500da")
         self.assertEqual(css_color("color-mix(in oklab, red 30%, blue)"), "#5d4bc8")
         self.assertEqual(css_color("color-mix(in srgb, red, blue)"), "#800080")
@@ -85,10 +85,10 @@ class ColorMixOklabTests(unittest.TestCase):
             b'border:1px solid color-mix(in oklab, #f00 25%, #00f 25%)">A</td><td>B</td></tr></table>'
         )
         runs = layout(html, 320, 100)
-        # 背景: #5d4bc8、文字・枠: (#8c53a2, 0.5) を既存合成経路（下地 #ffffff）で合成 -> #c6a9d0
+        # 背景: #5d4bc8、文字・枠: (#8c53a2, 0.5) を既存合成経路（下地 #ffffff）で合成 -> #c6a9d1
         self.assertEqual(fills(runs), [[0, 0, 32, 22, "#5d4bc8"]])
-        self.assertEqual(text_run(runs, "A")["color"], "#c6a9d0")
-        self.assertEqual([side[3] for side in borders(runs)[0][4]], ["#c6a9d0"] * 4)
+        self.assertEqual(text_run(runs, "A")["color"], "#c6a9d1")
+        self.assertEqual([side[3] for side in borders(runs)[0][4]], ["#c6a9d1"] * 4)
 
     def test_column_background_and_opacity(self):
         html = (
@@ -145,7 +145,7 @@ class ColorMixOklabTests(unittest.TestCase):
             ("color(srgb 0.5 0.5 0.5)", "#808080"),
             ("color(display-p3 0.5 0.25 0.25)", "#893b3e"),
             ("color(xyz 0.95047 1 1.08883)", "#ffffff"),
-            ("color-mix(in srgb, red 30%, blue)", "#4c00b2"),
+            ("color-mix(in srgb, red 30%, blue)", "#4d00b3"),
             ("color-mix(in srgb-linear, red 30%, blue)", "#9500da"),
         ]
         for raw, expected in cases:

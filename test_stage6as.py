@@ -122,7 +122,7 @@ class ViewerTests(unittest.TestCase):
         fills = [(call.kwargs["tags"][-1], call.kwargs["fill"])
                  for call in v.canvas.create_rectangle.call_args_list
                  if call.kwargs.get("tags", (None,))[-1] in ("quote", "background")]
-        self.assertEqual(fills, [("quote", "#b2bac4"), ("background", "#f4f6fa"),
+        self.assertEqual(fills, [("quote", "#b2bac4"), ("background", "#f4f7fa"),
                                  ("quote", "#ffffff"), ("background", "#ffffff"),
                                  ("quote", "#657589")])
 

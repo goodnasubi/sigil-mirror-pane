@@ -33,8 +33,8 @@ class ColorMixCurrentColorTests(unittest.TestCase):
             ("color-mix(in hsl longer hue, currentcolor, red)", "#0000ff", "#00ff00"),
             ("color-mix(in hwb, currentcolor, red)", "#0000ff", "#ff00ff"),
             ("color-mix(in display-p3, currentcolor, red)", "#0000ff", "#800a91"),
-            ("color-mix(in srgb, currentcolor 30%, blue)", "#ff0000", "#4c00b2"),
-            ("color-mix(in srgb, 30% currentcolor, blue)", "#ff0000", "#4c00b2"),
+            ("color-mix(in srgb, currentcolor 30%, blue)", "#ff0000", "#4d00b3"),
+            ("color-mix(in srgb, 30% currentcolor, blue)", "#ff0000", "#4d00b3"),
             ("color-mix(in srgb, currentcolor 20%, white 20%)", "#0000ff", ("#8080ff", 0.4)),
             ("color-mix(in srgb, currentcolor 80%, white 80%)", "#0000ff", "#8080ff"),
             ("color-mix(in srgb, currentcolor 0%, white 0%)", "#0000ff", ("#8080ff", 0.0)),
@@ -191,7 +191,7 @@ class ColorMixCurrentColorTests(unittest.TestCase):
         )
         ref = (
             '<div style="color:#0000ff">'
-            '<p style="color:#112233;background-color:#889099">A</p>'
+            '<p style="color:#112233;background-color:#889199">A</p>'
             '</div>'
         )
         self.assertEqual(layout(html.encode(), 320, 100), layout(ref.encode(), 320, 100))

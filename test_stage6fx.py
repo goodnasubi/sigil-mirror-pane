@@ -25,17 +25,17 @@ class ColorMixSrgbTests(unittest.TestCase):
             ("color-mix(in srgb, red, blue)", "#800080"),
             ("color-mix(in srgb, white, black)", "#808080"),
             # 片方省略（前後どちらの位置でも可）
-            ("color-mix(in srgb, red 30%, blue)", "#4c00b2"),
-            ("color-mix(in srgb, 30% red, blue)", "#4c00b2"),
-            ("color-mix(in srgb, red, blue 70%)", "#4c00b2"),
-            ("color-mix(in srgb, red, 70% blue)", "#4c00b2"),
+            ("color-mix(in srgb, red 30%, blue)", "#4d00b3"),
+            ("color-mix(in srgb, 30% red, blue)", "#4d00b3"),
+            ("color-mix(in srgb, red, blue 70%)", "#4d00b3"),
+            ("color-mix(in srgb, red, 70% blue)", "#4d00b3"),
             ("color-mix(in srgb, red 0%, blue)", "#0000ff"),
             ("color-mix(in srgb, red 100%, blue)", "#ff0000"),
             ("color-mix(in srgb, red, blue 0%)", "#ff0000"),
             ("color-mix(in srgb, red, blue 100%)", "#0000ff"),
             # 両方指定・合計 100%
-            ("color-mix(in srgb, red 30%, blue 70%)", "#4c00b2"),
-            ("color-mix(in srgb, 30% red, 70% blue)", "#4c00b2"),
+            ("color-mix(in srgb, red 30%, blue 70%)", "#4d00b3"),
+            ("color-mix(in srgb, 30% red, 70% blue)", "#4d00b3"),
             # 合計 100% 超 → 正規化（alpha_mult = 1）
             ("color-mix(in srgb, red 80%, blue 80%)", "#800080"),
             ("color-mix(in srgb, red 60%, blue 100%)", "#60009f"),
@@ -110,8 +110,8 @@ class ColorMixSrgbTests(unittest.TestCase):
 
     def test_case_insensitive_whitespace_and_color_syntaxes(self):
         cases = [
-            ("COLOR-MIX(IN SRGB, RED 30%, BLUE)", "#4c00b2"),
-            ("Color-Mix(  In   SrGb  ,  rgb(255, 0, 0)  30% ,  70%  #00f  )", "#4c00b2"),
+            ("COLOR-MIX(IN SRGB, RED 30%, BLUE)", "#4d00b3"),
+            ("Color-Mix(  In   SrGb  ,  rgb(255, 0, 0)  30% ,  70%  #00f  )", "#4d00b3"),
             ("color-mix(in srgb, hsl(0 100% 50%), hwb(240 0% 0%))", "#800080"),
             ("color-mix(in srgb, lab(100% 0 0), lab(0% 0 0))", "#808080"),
             ("color-mix(in srgb, oklab(100% 0 0), oklch(0% 0 0))", "#808080"),
@@ -131,12 +131,12 @@ class ColorMixSrgbTests(unittest.TestCase):
         )
         ref = (
             '<table style="border-collapse:separate;border-spacing:0"><tr>'
-            '<td style="background-color:#4c00b2;'
+            '<td style="background-color:#4d00b3;'
             'color:rgb(128 0 128 / 0.5);'
             'border:1px solid rgb(128 0 128 / 0.5)">A</td><td>B</td></tr></table>'
         )
         runs, ref_runs = layout(html.encode(), 320, 100), layout(ref.encode(), 320, 100)
-        self.assertEqual(fills(runs), [[0, 0, 32, 22, "#4c00b2"]])
+        self.assertEqual(fills(runs), [[0, 0, 32, 22, "#4d00b3"]])
         self.assertEqual(fills(runs), fills(ref_runs))
         self.assertEqual(borders(runs), borders(ref_runs))
         self.assertEqual(text_run(runs, "A")["color"], "#c080c0")

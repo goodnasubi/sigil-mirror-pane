@@ -89,10 +89,10 @@ class HwbColorSyntaxTests(unittest.TestCase):
         # 白みのみ・黒みのみ（合計 100% 未満）。§8.1: rgb * (1 - w - b) + w。
         #   hwb(0 25% 0%):   R=1*0.75+0.25=1,   G=B=0.25  -> #ff4040
         #   hwb(0 0% 25%):   R=0.75,            G=B=0     -> #bf0000
-        #   hwb(120 20% 30%): G=0.5+0.2=0.7(#b2), R=B=0.2(#33) -> #33b233
+        #   hwb(120 20% 30%): G=0.5+0.2=0.7(#b2), R=B=0.2(#33) -> #33b333
         self.assertEqual(
             colors_of(["hwb(0 25% 0%)", "hwb(0 0% 25%)", "hwb(120 20% 30%)"]),
-            ["#ff4040", "#bf0000", "#33b233"],
+            ["#ff4040", "#bf0000", "#33b333"],
         )
 
     def test_white_plus_black_at_or_over_100_is_gray(self):

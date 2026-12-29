@@ -56,7 +56,7 @@ class ColorMixHwbTests(unittest.TestCase):
     def test_alpha_and_missing_components(self):
         self.check([
             # H=300°, W=10%, B=30%, α=.5
-            ("hwb(0 40% 0% / .25), hwb(240 0% 40% / .75)", ("#b21ab2", .5)),
+            ("hwb(0 40% 0% / .25), hwb(240 0% 40% / .75)", ("#b31ab3", .5)),
             ("transparent, blue", ("#0000ff", .5)),
             ("hwb(none none 0 / none), hwb(240 20 40 / .4)", ("#3333cc", .4)),
             ("hwb(0 20 none), hwb(240 0 40)", "#991a99"),

@@ -151,7 +151,7 @@ class ColorMixXYZD50Tests(unittest.TestCase):
             ("lab(50% none none)", "#777777"),
             ("oklab(50% none none)", "#636363"),
             ("color(xyz-d50 0.482 0.385 0.105)", "#ec8e56"),
-            ("color-mix(in srgb, red 30%, blue)", "#4c00b2"),
+            ("color-mix(in srgb, red 30%, blue)", "#4d00b3"),
             ("color-mix(in srgb-linear, red 30%, blue)", "#9500da"),
             ("color-mix(in oklab, red 30%, blue)", "#5d4bc8"),
             ("color-mix(in lab, red 30%, blue)", "#9c00b7"),

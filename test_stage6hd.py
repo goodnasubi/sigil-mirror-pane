@@ -16,7 +16,7 @@ def expected_hwb(hue, white, black, alpha=1.0):
         base = colorsys.hsv_to_rgb((hue % 360.0) / 360.0, 1.0, 1.0)
         scale = 1.0 - w - b
         rgb = tuple(c * scale + w for c in base)
-    text = "#" + "".join(f"{max(0, min(255, round(max(0.0, min(1.0, v)) * 255))):02x}" for v in rgb)
+    text = "#" + "".join(f"{max(0, min(255, int(round(max(0.0, min(1.0, v)) * 255, 9) + 0.5))):02x}" for v in rgb)
     return text if alpha == 1.0 else (text, alpha)
 
 

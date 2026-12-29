@@ -32,7 +32,7 @@ def oklch_of_oklab(lightness, a_axis, b_axis):
 class OklchColorSyntaxTests(unittest.TestCase):
     def test_minimal_repro_table_cell(self):
         # 最小再現: セルAの背景(oklch(50% 0.1 180) = #007565, a=0.5 -> 白下地で #80bab2)・
-        # 文字(oklch(40% 0.15 30) = #861309, a=0.5 -> 白下地で #c28984)・
+        # 文字(oklch(40% 0.15 30) = #861309, a=0.5 -> 白下地で #c38984)・
         # 枠(oklch(60% 0.1 270) = #697dbc, a=0.5 -> 白下地で #b4bede) が白下地と合成され、セルBは既定色のまま。
         bg = css_color("oklch(50% 0.1 180)")
         fg = css_color("oklch(40% 0.15 30)")
@@ -58,7 +58,7 @@ class OklchColorSyntaxTests(unittest.TestCase):
         self.assertEqual(fills(runs), [[0, 0, 32, 22, "#80bab2"]])
         a = text_run(runs, "A")
         self.assertEqual(a["color"], text_run(ref_runs, "A")["color"])
-        self.assertEqual(a["color"], "#c28984")
+        self.assertEqual(a["color"], "#c38984")
         self.assertFalse(a.get("background"))
         self.assertEqual(borders(runs), borders(ref_runs))
         self.assertEqual([line[3] for line in borders(runs)[0][4]], ["#b4bede"] * 4)

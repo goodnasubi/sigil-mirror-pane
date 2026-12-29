@@ -25,7 +25,7 @@ def colors_of(values):
 
 class OklabColorSyntaxTests(unittest.TestCase):
     def test_minimal_repro_table_cell(self):
-        # 最小再現: セルAの背景(oklab(50% 0.1 -0.05) = #88497e, a=0.5 -> 白下地で #c4a4be)・
+        # 最小再現: セルAの背景(oklab(50% 0.1 -0.05) = #88497e, a=0.5 -> 白下地で #c4a4bf)・
         # 文字(oklab(40% 0.15 0.05) = #890324, a=0.5 -> 白下地で #c48192)・
         # 枠(oklab(60% -0.1 -0.1) = #0090bf, a=0.5 -> 白下地で #80c8df) が白下地と合成され、セルBは既定色のまま。
         bg = css_color("oklab(50% 0.1 -0.05)")
@@ -49,7 +49,7 @@ class OklabColorSyntaxTests(unittest.TestCase):
         runs = layout(html.encode(), 320, 100)
         ref_runs = layout(ref.encode(), 320, 100)
         self.assertEqual(fills(runs), fills(ref_runs))
-        self.assertEqual(fills(runs), [[0, 0, 32, 22, "#c4a4be"]])
+        self.assertEqual(fills(runs), [[0, 0, 32, 22, "#c4a4bf"]])
         a = text_run(runs, "A")
         self.assertEqual(a["color"], text_run(ref_runs, "A")["color"])
         self.assertEqual(a["color"], "#c48192")
@@ -68,11 +68,11 @@ class OklabColorSyntaxTests(unittest.TestCase):
             ("m4", "oklab(0.5 25% -0.05)", "#88497e"),
             ("m5", "OKLAB(50% 0.1 -0.05)", "#88497e"),
             ("m6", "OkLab(  0.5   0.1   -0.05  )", "#88497e"),
-            ("m7", "oklab(50% 0.1 -0.05 / 0.5)", "#c4a4be"),
-            ("m8", "oklab(50% 0.1 -0.05/50%)", "#c4a4be"),
+            ("m7", "oklab(50% 0.1 -0.05 / 0.5)", "#c4a4bf"),
+            ("m8", "oklab(50% 0.1 -0.05/50%)", "#c4a4bf"),
             ("hex_ref", "#88497e", "#88497e"),
             ("named_ref", "red", "#ff0000"),
-            ("rgba_ref", "rgba(136, 73, 126, 0.5)", "#c4a4be"),
+            ("rgba_ref", "rgba(136, 73, 126, 0.5)", "#c4a4bf"),
         ]
         html = "".join(
             f'<p style="color:{val};background-color:{val};border:1px solid {val}">{label}</p>'

@@ -29,7 +29,7 @@ class OklabNoneTests(unittest.TestCase):
         runs = cell("oklab(50% none none / 0.5)", "oklab(none 0.1 -0.1 / 0.5)", "oklab(80% none -0.05 / 50%)")
         self.assertEqual([f[4] for r in runs for f in r.get("fills", ())], ["#b1b1b1"])
         a = next(r for r in runs if r.get("text") == "A")
-        self.assertEqual(a["color"], "#808084")
+        self.assertEqual(a["color"], "#808085")
         self.assertEqual([line[3] for line in a["borders"][0][4]], ["#d8deef"] * 4)
 
     def test_alpha_and_column_background(self):

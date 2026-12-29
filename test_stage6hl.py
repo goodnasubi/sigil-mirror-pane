@@ -10,8 +10,8 @@ from kagami import css_color, layout
 
 
 def mix_srgb(a, b, p):
-    """a を割合 p、b を 1 - p で sRGB 混合した 8 ビット値（.5 の丸めは直値と同じ現行の偶数丸め）。"""
-    return "#" + "".join(f"{round(round(255 * (x * p + y * (1 - p)), 9)):02x}" for x, y in zip(a, b))
+    """a を割合 p、b を 1 - p で sRGB 混合した 8 ビット値（.5 の丸めは直値と同じ +∞ 方向）。"""
+    return "#" + "".join(f"{int(round(255 * (x * p + y * (1 - p)), 9) + 0.5):02x}" for x, y in zip(a, b))
 
 
 def _oklab(rgb):

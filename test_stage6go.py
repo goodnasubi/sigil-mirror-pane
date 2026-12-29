@@ -145,7 +145,7 @@ class HueMethodTests(unittest.TestCase):
             ("color-mix(in hwb, red, blue)", "#ff00ff"),
             ("color-mix(in oklch, red, blue)", "#ba00c2"),
             ("color-mix(in lch, red, blue)", "#f50086"),
-            ("color-mix(in srgb, red 30%, blue)", "#4c00b2"),
+            ("color-mix(in srgb, red 30%, blue)", "#4d00b3"),
             ("color-mix(in xyz-d65, red 30%, blue)", "#9500da"),
             ("hsl(120 100% 50%)", "#00ff00"),
             ("transparent", None),

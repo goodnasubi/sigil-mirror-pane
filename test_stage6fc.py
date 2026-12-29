@@ -25,9 +25,9 @@ def colors_of(values):
 
 class LabColorSyntaxTests(unittest.TestCase):
     def test_minimal_repro_table_cell(self):
-        # 最小再現: セルAの背景(lab(50% 20 -30 / 0.5) = #856caa, a=0.5 -> 白下地で #c2b6d4)・
+        # 最小再現: セルAの背景(lab(50% 20 -30 / 0.5) = #856caa, a=0.5 -> 白下地で #c2b6d5)・
         # 文字(lab(30% 40 20 / 0.5) = #80242a, a=0.5 -> #c09294)・
-        # 枠(lab(60% -30 40 / 50%) = #6a9e45, a=0.5 -> #b4cea2) が白下地と合成され、セルBは既定色のまま。
+        # 枠(lab(60% -30 40 / 50%) = #6a9e45, a=0.5 -> #b5cfa2) が白下地と合成され、セルBは既定色のまま。
         html = (
             '<table style="border-collapse:separate;border-spacing:0"><tr>'
             '<td style="background-color:lab(50% 20 -30 / 0.5);'
@@ -36,11 +36,11 @@ class LabColorSyntaxTests(unittest.TestCase):
             '<td>B</td></tr></table>'
         )
         runs = layout(html.encode(), 320, 100)
-        self.assertEqual(fills(runs), [[0, 0, 32, 22, "#c2b6d4"]])
+        self.assertEqual(fills(runs), [[0, 0, 32, 22, "#c2b6d5"]])
         a = text_run(runs, "A")
-        self.assertEqual(a["color"], "#c09294")
+        self.assertEqual(a["color"], "#c09295")
         self.assertFalse(a.get("background"))
-        self.assertEqual([line[3] for line in borders(runs)[0][4]], ["#b4cea2"] * 4)
+        self.assertEqual([line[3] for line in borders(runs)[0][4]], ["#b5cfa2"] * 4)
         self.assertEqual(text_run(runs, "B")["color"], "#000000")
 
     def test_forms_across_properties(self):
@@ -50,13 +50,13 @@ class LabColorSyntaxTests(unittest.TestCase):
             ("m1", "lab(50% 20 -30)", "#856caa"),
             ("m2", "lab(50 20 -30)", "#856caa"),
             ("m3", "lab(50% 16% -24%)", "#856caa"),
-            ("m4", "lab(50% 20 -30 / 0.5)", "#c2b6d4"),
-            ("m5", "lab(50% 20 -30/50%)", "#c2b6d4"),
+            ("m4", "lab(50% 20 -30 / 0.5)", "#c2b6d5"),
+            ("m5", "lab(50% 20 -30/50%)", "#c2b6d5"),
             ("m6", "LAB(29.69% 44.888% -29.04%)", "#800080"),
             ("m7", "Lab(  29.69   56.11   -36.3  )", "#800080"),
             ("hex_ref", "#800080", "#800080"),
             ("named_ref", "purple", "#800080"),
-            ("rgba_ref", "rgba(133, 108, 170, 0.5)", "#c2b6d4"),
+            ("rgba_ref", "rgba(133, 108, 170, 0.5)", "#c2b6d5"),
         ]
         html = "".join(
             f'<p style="color:{val};background-color:{val};border:1px solid {val}">{label}</p>'

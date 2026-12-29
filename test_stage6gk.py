@@ -155,8 +155,8 @@ class ColorMixOklchTests(unittest.TestCase):
         )
         runs = layout(html.encode(), 320, 100)
         self.assertEqual(fills(runs), [[0, 0, 32, 22, "#8800ec"]])
-        self.assertEqual(text_run(runs, "A")["color"], "#dc80e0")
-        self.assertEqual([side[3] for side in borders(runs)[0][4]], ["#dc80e0"] * 4)
+        self.assertEqual(text_run(runs, "A")["color"], "#dd80e1")
+        self.assertEqual([side[3] for side in borders(runs)[0][4]], ["#dd80e1"] * 4)
         self.assertEqual(text_run(runs, "B")["color"], "#000000")
 
     def test_opacity_and_column_background(self):
@@ -167,7 +167,7 @@ class ColorMixOklchTests(unittest.TestCase):
         runs = layout(template.format(cell="color-mix(in oklch, red 25%, blue 25%)").encode(), 320, 100)
         ref = layout(template.format(cell="rgb(186 0 194 / 0.5)").encode(), 320, 100)
         self.assertEqual(runs, ref)
-        self.assertEqual(fills(runs)[-1][4], "#2e00f0")
+        self.assertEqual(fills(runs)[-1][4], "#2f00f0")
 
     def test_invalid_declarations_ignored(self):
         invalid = [
@@ -234,7 +234,7 @@ class ColorMixOklchTests(unittest.TestCase):
             ("oklch(50% none none)", "#636363"),
             ("color(srgb 0.5 0.5 0.5)", "#808080"),
             ("color(xyz-d65 0 0.5 0)", "#00f800"),
-            ("color-mix(in srgb, red 30%, blue)", "#4c00b2"),
+            ("color-mix(in srgb, red 30%, blue)", "#4d00b3"),
             ("color-mix(in srgb-linear, red 30%, blue)", "#9500da"),
             ("color-mix(in oklab, red 30%, blue)", "#5d4bc8"),
             ("color-mix(red 30%, blue)", "#5d4bc8"),
