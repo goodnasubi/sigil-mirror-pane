@@ -7126,6 +7126,9 @@ MEDIA_WIDTH = re.compile(
 # 段6ho: Media Queries 5 の prefers-color-scheme。値を省いた真偽文脈は light / dark のどちらでも真。
 # OS や利用者の設定は読まず、選好は常に light とする（段6hn のページ既定と同じ）。
 MEDIA_SCHEME = re.compile(r"\(\s*prefers-color-scheme\s*(?::\s*(light|dark)\s*)?\)", re.ASCII)
+# 段6hp: Media Queries 5 §12.4 の forced-colors。OS 設定は読まず色の強制上書きも行わないため常に none。
+# 値を省いた真偽文脈 (forced-colors) は実値が none のため偽（Media Queries 5 §2.4.2）。
+MEDIA_FORCED_COLORS = re.compile(r"\(\s*forced-colors\s*(?::\s*(none|active)\s*)?\)", re.ASCII)
 
 
 def media_query(query, width):
@@ -7144,6 +7147,9 @@ def media_query(query, width):
     for part in parts:
         if scheme := MEDIA_SCHEME.fullmatch(part):
             matches &= scheme[1] != "dark"
+            continue
+        if forced := MEDIA_FORCED_COLORS.fullmatch(part):
+            matches &= forced[1] == "none"
             continue
         condition = MEDIA_WIDTH.fullmatch(part)
         if not condition:
