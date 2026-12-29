@@ -19,7 +19,7 @@ class MediaTests(unittest.TestCase):
               '(width:479px)', '(width:481px)', '(min-width:481px)',
               '(max-width:479px)', 'not screen and (width:480px)',
               'not (height:1px)', 'not (orientation:landscape)',
-              'not (prefers-color-scheme:dark)', 'not print and (width:bad)',
+              'not (prefers-color-scheme:sepia)', 'not print and (width:bad)',
               'not (width:-1px)', 'not (width:1%)', 'not (width:12)',
               'not (width:1.px)', 'not (width:1px', 'not screen and',
               'not only screen', 'not (width:1px) and (unknown:1px)']

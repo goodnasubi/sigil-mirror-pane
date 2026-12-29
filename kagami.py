@@ -7123,6 +7123,9 @@ MEDIA_RULE = re.compile(r"@media(?=\s|\(|$)", re.I | re.ASCII)
 MEDIA_WIDTH = re.compile(
     r"\(\s*((?:min-|max-)?width)\s*:\s*"
     r"([+]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+))(px|em|rem)\s*\)", re.ASCII)
+# 段6ho: Media Queries 5 の prefers-color-scheme。値を省いた真偽文脈は light / dark のどちらでも真。
+# OS や利用者の設定は読まず、選好は常に light とする（段6hn のページ既定と同じ）。
+MEDIA_SCHEME = re.compile(r"\(\s*prefers-color-scheme\s*(?::\s*(light|dark)\s*)?\)", re.ASCII)
 
 
 def media_query(query, width):
@@ -7139,6 +7142,9 @@ def media_query(query, width):
             return False
         matches = kind in ("all", "screen")
     for part in parts:
+        if scheme := MEDIA_SCHEME.fullmatch(part):
+            matches &= scheme[1] != "dark"
+            continue
         condition = MEDIA_WIDTH.fullmatch(part)
         if not condition:
             return False
