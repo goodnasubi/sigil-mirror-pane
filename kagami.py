@@ -7142,6 +7142,9 @@ MEDIA_TRANSPARENCY = re.compile(
 # 段6ht: Media Queries 5 §12.7。OS 設定は読まず no-preference 固定。通信量は変更しない。
 MEDIA_REDUCED_DATA = re.compile(
     r"\(\s*prefers-reduced-data\s*(?::\s*(no-preference|reduce)\s*)?\)", re.ASCII)
+# 段6hu: Media Queries 5 §6.6 の inverted-colors。OS 設定は読まず色反転なし（none）固定で、
+# 描画色の反転は行わない。真偽文脈では偽。
+MEDIA_INVERTED = re.compile(r"\(\s*inverted-colors\s*(?::\s*(none|inverted)\s*)?\)", re.ASCII)
 
 
 def media_query(query, width):
@@ -7168,11 +7171,12 @@ def media_query(query, width):
                 MEDIA_CONTRAST.fullmatch(part)
                 or MEDIA_MOTION.fullmatch(part)
                 or MEDIA_TRANSPARENCY.fullmatch(part)
-                or MEDIA_REDUCED_DATA.fullmatch(part)):
+                or MEDIA_REDUCED_DATA.fullmatch(part)
+                or MEDIA_INVERTED.fullmatch(part)):
             # §3: タイプなしでは only は使えず、not の対象は括弧一組に限る。
             if prefix and query.startswith("(") and (prefix[1] == "only" or len(parts) > 1):
                 return False
-            matches &= preference[1] == "no-preference"
+            matches &= preference[1] in ("no-preference", "none")
             continue
         condition = MEDIA_WIDTH.fullmatch(part)
         if not condition:
