@@ -848,3 +848,20 @@
 - `viewer.py` では `layout_document()` で直近評価時の許可状態（`layout_scripting`）を保持し、`change_permission()`・`script_error()`・`select_tab()`・再読込・遷移で許可状態が変わったときに CSS を再評価し、古い状態を残さない。回帰試験は `test_stage6ie.py`。
 - カスタム色空間（`--*`／`@color-profile`）、厳密なガマットマッピング、背景画像、複数の半透明祖先の厳密なグループ合成、一般ページスクリプトの実行範囲の拡張は引き続き未対応。
 
+
+## 段6if　埋め込み ICC によるカスタム色空間
+
+- [CSS Color 4 §10.1](https://drafts.csswg.org/css-color-4/#color-function) の定義済み色空間に、
+  [CSS Color 5 §5〜5.3](https://drafts.csswg.org/css-color-5/#color-function) のカスタム色空間の一部を追加した。
+  `@color-profile --名前 { src: url(data:…); }` は文書単位で登録し、大文字・小文字を区別する。
+  後置の定義も参照できる。成立した `@media`・`@supports` 内を含め、同名なら通常のレイヤー順、同順位なら後の有効な定義を採る。
+  要素ごとに判定する `@container` 内は登録しない。`rendering-intent` は行列変換を切り替えない。
+- `color(--名前 c1 c2 c3 / alpha)` は RGB の3成分に限定する。数値・割合・算術関数・`none` は既存の絶対色と共通で、
+  100% は 1、欠落値は 0、省略したアルファは 1。入力を 0〜1 に収め、各 TRC（`curv` の恒等・ガンマ・線形補間表、
+  `para` の型 0〜4）を適用して rXYZ・gXYZ・bXYZ の列から XYZ D50 を求める。以後は既存の Bradford 順応・線形 sRGB 変換、
+  アルファ・`opacity`・表セル下地の合成を使う。
+- URL は 32,768 文字、復号後は 24,576 バイト、文書ごとに定義候補 16 件、プロファイルごとにタグ 128 件まで。
+  Base64 とパーセント符号化を扱う。未定義・外部 URL・破損・上限超過・未対応形式は登録せず、解決できない色の宣言を無視する。
+  外部 URL は取得しない。既存の入力上限と隔離は変更しない。
+- 未対応は LUT 型・CMYK 等の ICC、カスタム色の補間・相対色・複合色関数内での利用、厳密なガマットマッピング、
+  背景画像、複数の半透明祖先を含む厳密なグループ合成。
