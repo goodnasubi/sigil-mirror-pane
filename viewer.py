@@ -316,6 +316,7 @@ class Document:
     future: list = field(default_factory=list)
     layout_width: int | None = None
     layout_height: int | None = None
+    layout_scripting: bool = False
     error_reason: str | None = None
     rows: list = field(default_factory=list)
     toggled: set = field(default_factory=set)
@@ -326,12 +327,13 @@ class Document:
     metadata: dict = field(default_factory=dict)
 
 
-def layout_document(doc, width, zoom, viewport_height=None):
+def layout_document(doc, width, zoom, viewport_height=None, scripting=False):
     doc.rows = layout(doc.data, width, zoom, links=doc.links, controls=doc.controls,
                       anchors=doc.anchors, headings=doc.headings, metadata=doc.metadata,
-                      toggled=doc.toggled, viewport_height=viewport_height)
+                      toggled=doc.toggled, viewport_height=viewport_height, scripting=scripting)
     doc.layout_width = width
     doc.layout_height = viewport_height
+    doc.layout_scripting = scripting
     doc.error_reason = None
 
 
@@ -610,6 +612,7 @@ class Viewer:
             self.entry.focus_set()
         else:
             if (self.layout_width != self.width
+                    or self.layout_scripting != self.scripting_allowed()
                     or (self.layout_height != self.current_viewport_height()
                         and any(scrolls(r) for r in self.rows))):
                 self.reflow()
@@ -814,26 +817,39 @@ class Viewer:
         self.panel.pack_forget()
         self.reload_button.state(["disabled"])
 
+    def scripting_allowed(self):
+        return bool((self.wasm_page and self.wasm_page.allowed)
+                    or (self.page and self.page.allowed))
+
     def change_permission(self):
         self.message.pack_forget()
         if self.wasm_page:
             if not self.permission.get():
                 self.clear_wasm()
+                if self.layout_scripting != self.scripting_allowed():
+                    self.reflow()
                 return
             try:
                 self.wasm_page.allow()
                 self.show_form(self.wasm_page.start())
             except ViewerError as exc:
+                self.clear_wasm()
                 self.script_error(f"Wasm 起動失敗（{exc}）")
+                return
+            if self.layout_scripting != self.scripting_allowed():
+                self.reflow()
             return
         if self.permission.get():
             try:
                 self.page.allow()
             except ViewerError as exc:
                 self.script_error(exc)
+                return
         else:
             self.page.reload()
             self.count.configure(text="0")
+        if self.layout_scripting != self.scripting_allowed():
+            self.reflow()
 
     def increment(self):
         try:
@@ -843,6 +859,8 @@ class Viewer:
 
     def script_error(self, exc):
         self.permission.set(False)
+        if self.layout_scripting != self.scripting_allowed():
+            self.reflow()
         self.message.configure(text=str(exc))
         self.message.pack(before=self.canvas, fill="x")
 
@@ -1556,7 +1574,8 @@ class Viewer:
         try:
             self.headings = []
             self.metadata = {}
-            layout_document(self, self.width, self.zoom.get(), self.current_viewport_height())
+            layout_document(self, self.width, self.zoom.get(), self.current_viewport_height(),
+                            scripting=self.scripting_allowed())
         except ViewerError as exc:
             self.error(str(exc), disable=str(exc) == DISABLED)
             return

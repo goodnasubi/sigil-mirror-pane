@@ -839,3 +839,12 @@
 - 深さ・トークン数の上限と信頼境界は変更しない。回帰試験は `test_stage6id.py`。段6ic 以前の試験で未対応の代表例にしていた `round()`・`mod()`・`rem()` は `progress()` などへ差し替えた。
 - カスタム色空間（`--*`／`@color-profile`）、厳密なガマットマッピング、背景画像、複数の半透明祖先の厳密なグループ合成、JS 許可状態の CSS 評価への反映は引き続き未対応。
 
+## 段6ie　JS 許可状態を `scripting` メディアクエリへ反映
+
+- [Media Queries 5 §9.1](https://www.w3.org/TR/mediaqueries-5/#scripting) の離散型 `scripting`（値 `none` / `initial-only` / `enabled`）へ、閲覧画面の JS 許可状態（`javascript.Page.allowed` および `wasm.Page.allowed`）を接続した。
+- Kagami の許可モデル（既定でスクリプト無効、利用者が明示許可した場合のみ限定操作が文書存続中に有効で初期読込時限定ではない）に対応し、未許可時の実値は `none`、許可時の実値は `enabled` とする（`initial-only` は初期読込時のみ有効で以後は非対応な環境向けのため該当しない）。
+- 真偽文脈（§2.4.2）では未許可時（`none`）に `(scripting)` が偽・`not (scripting)` が真、許可時（`enabled`）に `(scripting)` が真・`not (scripting)` が偽となる。未知の値や離散型への `min-`・`max-` 接頭辞は unknown（§3.2）として `not` を付けても一致させず、タイプなしの `only` や `not` 後の `and` も従来どおり無効とする。
+- `kagami.layout()` に既定 `False` の真偽値引数 `scripting` を追加し、隔離子プロセスへ 1 ビットの引数として渡す。既存の隔離（`-I -S`・seccomp・メモリ/時間上限）と `@media` 上限（深さ 8・クエリ 128・条件 32）および一般スクリプト非実行の信頼境界は変更しない。
+- `viewer.py` では `layout_document()` で直近評価時の許可状態（`layout_scripting`）を保持し、`change_permission()`・`script_error()`・`select_tab()`・再読込・遷移で許可状態が変わったときに CSS を再評価し、古い状態を残さない。回帰試験は `test_stage6ie.py`。
+- カスタム色空間（`--*`／`@color-profile`）、厳密なガマットマッピング、背景画像、複数の半透明祖先の厳密なグループ合成、一般ページスクリプトの実行範囲の拡張は引き続き未対応。
+

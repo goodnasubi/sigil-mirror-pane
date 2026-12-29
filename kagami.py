@@ -77,10 +77,10 @@ def document_codec(data, charset):
 
 def layout(document: bytes, width: int, zoom: int = 100, *, links=None, controls=None,
            anchors=None, headings=None, metadata=None, toggled=(),
-           viewport_height=None) -> list[dict]:
+           viewport_height=None, scripting: bool = False) -> list[dict]:
     return _process(document, width, zoom, links, False, controls,
                     anchors=anchors, headings=headings, metadata=metadata, toggled=toggled,
-                    viewport_height=viewport_height)
+                    viewport_height=viewport_height, scripting=scripting)
 
 
 def check_https_document(document: bytes, charset="") -> bytes:
@@ -88,7 +88,8 @@ def check_https_document(document: bytes, charset="") -> bytes:
 
 
 def _process(document, width, zoom, links, check_https, controls=None, charset="",
-             anchors=None, headings=None, metadata=None, toggled=(), viewport_height=None):
+             anchors=None, headings=None, metadata=None, toggled=(), viewport_height=None,
+             scripting=False):
     if len(document) > MAX_BYTES:
         raise ViewerError("入力が64 KiBを超えています")
     if not (type(width) is int and 1 <= width <= 16384
@@ -96,6 +97,8 @@ def _process(document, width, zoom, links, check_https, controls=None, charset="
         raise ViewerError("幅または拡大率が対象外です")
     if viewport_height is not None and not (type(viewport_height) is int and 1 <= viewport_height <= 16384):
         raise ViewerError("幅または拡大率が対象外です")
+    if type(scripting) is not bool:
+        raise ViewerError("スクリプト許可状態が対象外です")
     vh = DEFAULT_VIEWPORT_HEIGHT * (zoom // 100) if viewport_height is None else viewport_height
     if sys.platform != HOST[0]:
         raise ViewerError(DISABLED)
@@ -105,7 +108,7 @@ def _process(document, width, zoom, links, check_https, controls=None, charset="
         worker = subprocess.run(
             [sys.executable, "-I", "-S", str(Path(__file__).resolve()),
              str(width), str(zoom), str(int(check_https)), charset, json.dumps(sorted(toggled)),
-             str(vh)],
+             str(vh), str(int(scripting))],
             input=document, capture_output=True, timeout=SECONDS,
             env={}, cwd="/", start_new_session=True,
         )
@@ -7460,12 +7463,12 @@ MEDIA_REDUCED_DATA = re.compile(
 # 段6hu: Media Queries 5 §6.6 の inverted-colors。OS 設定は読まず色反転なし（none）固定で、
 # 描画色の反転は行わない。真偽文脈では偽。
 MEDIA_INVERTED = re.compile(r"\(\s*inverted-colors\s*(?::\s*(none|inverted)\s*)?\)", re.ASCII)
-# 段6ia: Media Queries 5 §9.1 の scripting。JS は既定で無効で、CSS の配置経路は許可状態を持たないため
-# 実値は常に none。限定カウンターの許可は反映しない。真偽文脈では偽。
+# 段6ia / 6ie: Media Queries 5 §9.1 の scripting。既定（未許可）は none、利用者許可時は enabled。
+# 真偽文脈（§2.4.2）では none が偽、enabled が真。
 MEDIA_SCRIPTING = re.compile(r"\(\s*scripting\s*(?::\s*(none|initial-only|enabled)\s*)?\)", re.ASCII)
 
 
-def media_query(query, width):
+def media_query(query, width, scripting=False):
     query = " ".join(query.split())
     prefix = re.match(r"(not|only) ", query)
     if prefix:
@@ -7485,13 +7488,19 @@ def media_query(query, width):
         if forced := MEDIA_FORCED_COLORS.fullmatch(part):
             matches &= forced[1] == "none"
             continue
+        if script := MEDIA_SCRIPTING.fullmatch(part):
+            # §3: タイプなしでは only は使えず、not の対象は括弧一組に限る。
+            if prefix and query.startswith("(") and (prefix[1] == "only" or len(parts) > 1):
+                return False
+            actual = "enabled" if scripting else "none"
+            matches &= scripting if script[1] is None else script[1] == actual
+            continue
         if preference := (
                 MEDIA_CONTRAST.fullmatch(part)
                 or MEDIA_MOTION.fullmatch(part)
                 or MEDIA_TRANSPARENCY.fullmatch(part)
                 or MEDIA_REDUCED_DATA.fullmatch(part)
-                or MEDIA_INVERTED.fullmatch(part)
-                or MEDIA_SCRIPTING.fullmatch(part)):
+                or MEDIA_INVERTED.fullmatch(part)):
             # §3: タイプなしでは only は使えず、not の対象は括弧一組に限る。
             if prefix and query.startswith("(") and (prefix[1] == "only" or len(parts) > 1):
                 return False
@@ -7514,12 +7523,12 @@ def media_query(query, width):
     return not matches if prefix and prefix[1] == "not" else matches
 
 
-def media_matches(source, width):
+def media_matches(source, width, scripting=False):
     queries = source.lower().split(",", MEDIA_QUERIES)
     # 一致する枝が先にあっても、上限超過なら規則全体を無効にする。
     return (len(queries) <= MEDIA_QUERIES
             and all(q.count("(") <= MEDIA_CONDITIONS for q in queries)
-            and any(media_query(q, width) for q in queries))
+            and any(media_query(q, width, scripting) for q in queries))
 
 
 SUPPORTS_RULE = re.compile(r"@supports(?=\s|\(|$)", re.I | re.ASCII)
@@ -8220,8 +8229,9 @@ class QueryContainer:
 
 
 class Stylesheet:
-    def __init__(self, width=0, zoom=100):
+    def __init__(self, width=0, zoom=100, scripting=False):
         self.width = width
+        self.scripting = scripting
         # コンテナ寸法は配置と同じ拡大後の画素で計算し、拡大前の px で比較する。
         self.scale = zoom // 100
         self.available = round(width * self.scale)
@@ -8300,7 +8310,7 @@ class Stylesheet:
                 if depth >= MEDIA_DEPTH:
                     continue
                 if ((media := MEDIA_RULE.match(selector))
-                        and media_matches(selector[media.end():], self.width)):
+                        and media_matches(selector[media.end():], self.width, self.scripting)):
                     self.add(block, depth + 1, conditional, queries, layer)
                 elif (supports := SUPPORTS_RULE.match(selector)) and supports_matches(selector[supports.end():]):
                     self.add(block, depth + 1, True, queries, layer)
@@ -9276,7 +9286,7 @@ class RootAttributes(PageParser):
 
 
 class Document(PageParser):
-    def __init__(self, https=False, css=None, roots=None, width=0, zoom=100):
+    def __init__(self, https=False, css=None, roots=None, width=0, zoom=100, scripting=False):
         self.roots = roots
         self.started_roots = set()
         self.https = https
@@ -9285,8 +9295,8 @@ class Document(PageParser):
         self.generated_left = MAX_BYTES // 4
         self.content_tokens_left = MAX_BYTES
         self.blocks = []
-        self.css = css or Stylesheet(width, zoom)
-        self.collected = Stylesheet(width, zoom) if css is None else None
+        self.css = css or Stylesheet(width, zoom, scripting)
+        self.collected = Stylesheet(width, zoom, scripting) if css is None else None
         self.selector_states = [SelectorState()]
         self.head_state = self.raw_state = None
         self.before_body = True
@@ -15136,6 +15146,7 @@ def isolate(memory=MEMORY):
 def main():
     width, zoom, check_https = map(int, sys.argv[1:4])
     viewport_height = int(sys.argv[6]) if len(sys.argv) > 6 else None
+    scripting = len(sys.argv) > 7 and sys.argv[7] == "1"
     for codec in set(CHARSETS.values()):
         codecs.lookup(codec)
     try:
@@ -15162,7 +15173,8 @@ def main():
             parser.feed(source)
             parser.close()
             roots = parser.values
-        doc = Document(check_https, roots=roots, width=width * 100 / zoom, zoom=zoom)
+        doc = Document(check_https, roots=roots, width=width * 100 / zoom, zoom=zoom,
+                       scripting=scripting)
         # 後置規則も表・段落を組み立てる前に確定。参照先検査やスクリプト収集とは独立。
         if not check_https and "<style" in source.lower():
             doc.feed(source)
