@@ -1561,6 +1561,7 @@ def _split_top_level_slash(text):
 
 _REL_RGB_CALC_NUM = re.compile(r"([+-]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)(%|[A-Za-z_][A-Za-z0-9_-]*)?")
 _REL_RGB_CALC_IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*")
+_COLOR_CALC_CONSTANTS = {"pi": math.pi, "e": math.e, "infinity": math.inf, "nan": math.nan}
 
 
 _ANGLE_UNITS = ("deg", "grad", "rad", "turn")
@@ -2135,8 +2136,8 @@ def _eval_color_calc(
             if not match:
                 return None
             ident = match[0].lower()
-            if ident in ("infinity", "nan"):
-                tokens.append(("num", float(ident), "n"))
+            if ident in _COLOR_CALC_CONSTANTS:
+                tokens.append(("num", _COLOR_CALC_CONSTANTS[ident], "n"))
                 i = match.end()
                 continue
             if ident == "none":
