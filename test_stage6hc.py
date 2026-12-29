@@ -143,7 +143,7 @@ class AbsoluteHslCalcTests(unittest.TestCase):
             "hsl(calc(1px) 100% 50%)",
             "hsl(calc(1 100% 50%)", "hsl(calc(1)) 100% 50%)",
             "hsl(calc() 100% 50%)", "hsl(calc(1) 100%)", "hsl(calc(1) 100% 50% 1)", "hsl(calc(1), 100%)",
-            "hsl(calc(1) 100% 50% / calc(1) calc(1))", "hsl(calc(1),, 100%, 50%)", "hsl(round(1, 1) 100% 50%)",
+            "hsl(calc(1) 100% 50% / calc(1) calc(1))", "hsl(calc(1),, 100%, 50%)", "hsl(progress(1, 0, 1) 100% 50%)",
             "hwba(calc(120) 0% 0%)", "lab(calc(50deg) 0 0)", "lch(calc(l) 0 0)", "oklab(calc(l) 0 0)",
             "oklch(calc(l) 0 0)", "color(srgb calc(r) 0 0)", "unsupported-color(hsl(calc(1) 1% 1%), red)",
             "color(--custom calc(1) 0 0)",

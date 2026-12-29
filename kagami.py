@@ -1577,7 +1577,9 @@ _COLOR_MATH_FUNCTIONS = (
     "sin", "cos", "tan", "asin", "acos", "atan", "atan2",
     "pow", "sqrt", "hypot", "log", "exp",
     "abs", "sign",
+    "round", "mod", "rem",
 )
+_ROUNDING_STRATEGIES = ("nearest", "up", "down", "to-zero")
 
 
 def _split_color_math_token(token):
@@ -2104,6 +2106,65 @@ def _eval_sqrt(val):
     return math.sqrt(val)
 
 
+def _step_remainder(a, b):
+    # 有限の a と 0 でない有限の b の余り。符号は a に従う。0.3 と 0.1 のような10進小数の
+    # 二進誤差は、a の数 ulp 以内（間隔の 1e-9 倍まで）なら整数倍とみなす。
+    step = abs(b)
+    r = math.fmod(a, step)
+    slack = min(4 * math.ulp(a), step * 1e-9)
+    if abs(r) <= slack or step - abs(r) <= slack:
+        return math.copysign(0.0, a), slack
+    return r, slack
+
+
+def _eval_round(strategy, a, b):
+    # CSS Values 4 §10.3・§10.3.1: 下側の 0 は +0、上側の 0 は -0。
+    if math.isnan(a) or math.isnan(b) or b == 0.0 or (math.isinf(a) and math.isinf(b)):
+        return math.nan
+    if math.isinf(a):
+        return a
+    if math.isinf(b):
+        negative = math.copysign(1.0, a) < 0
+        if strategy == "up" and a > 0:
+            return math.inf
+        if strategy == "down" and a < 0:
+            return -math.inf
+        if strategy in ("up", "down") and a != 0.0:
+            return -0.0 if strategy == "up" else 0.0
+        return -0.0 if negative else 0.0
+    r, slack = _step_remainder(a, b)
+    if r == 0.0:
+        return a
+    step = abs(b)
+    toward = a - r if abs(a) > abs(r) else math.copysign(0.0, a)
+    away = toward + math.copysign(step, a)
+    lower, upper = (toward, away) if a > 0 else (away, toward)
+    if strategy == "up":
+        return upper
+    if strategy == "down":
+        return lower
+    if strategy == "to-zero":
+        return toward
+    if abs(2 * abs(r) - step) <= 2 * slack:
+        return upper
+    return toward if 2 * abs(r) < step else away
+
+
+def _eval_mod_rem(name, a, b):
+    # CSS Values 4 §10.3・§10.3.1: mod() の符号は除数、rem() の符号は被除数に従う。
+    if math.isnan(a) or math.isnan(b) or b == 0.0 or math.isinf(a):
+        return math.nan
+    opposite = math.copysign(1.0, a) != math.copysign(1.0, b)
+    if math.isinf(b):
+        return math.nan if name == "mod" and opposite else a
+    r, _ = _step_remainder(a, b)
+    if name == "rem":
+        return r
+    if r == 0.0:
+        return math.copysign(0.0, b)
+    return r + b if (r < 0) != (b < 0) else r
+
+
 def _eval_color_calc(
     expr_body, keywords, allowed_keywords, allow_pct=True, allow_angle=False, *, basis, unbounded=False,
     strict_tokens=False, mixed_percent=True, fn="calc",
@@ -2114,6 +2175,7 @@ def _eval_color_calc(
     # 段6hv: sin()・cos()・tan()・asin()・acos()・atan()・atan2() を同じ評価器へ接続する。
     # 段6hy: abs()・sign() を同じ評価器へ接続する。
     # 段6ib: pow()・sqrt() を同じ評価器へ接続する。
+    # 段6id: round()・mod()・rem() を同じ評価器へ接続する。
     tokens, i, n = [], 0, len(expr_body)
     while i < n:
         ch = expr_body[i]
@@ -2179,6 +2241,12 @@ def _eval_color_calc(
             if not match:
                 return None
             ident = match[0].lower()
+            # 丸め戦略は round( の直後だけで有効。
+            if ident in _ROUNDING_STRATEGIES and (
+                    tokens[-1] == ("fn", "round") if tokens else fn == "round"):
+                tokens.append(("strategy", ident))
+                i = match.end()
+                continue
             if ident in _COLOR_CALC_CONSTANTS:
                 tokens.append(("num", _COLOR_CALC_CONSTANTS[ident], "n"))
                 i = match.end()
@@ -2349,7 +2417,15 @@ def _eval_color_calc(
                 val = _css_max(min_v, val)
             return kind, val
 
+        strategy = "nearest"
+        if name == "round" and peek() == "strategy":
+            strategy = tokens[pos][1]
+            pos += 1
+            if peek() != ",":
+                return None
+            pos += 1
         args = []
+        start = pos
         while True:
             val = expr(depth)
             if val is None:
@@ -2376,10 +2452,25 @@ def _eval_color_calc(
                 return "n", math.exp(args[0][1])
             except OverflowError:
                 return "n", math.inf
+        if name in ("mod", "rem"):
+            # 引数は同じ型に限り、数値と百分率の混在も許さない。
+            if len(args) != 2 or args[0][0] != args[1][0]:
+                return None
+            return args[0][0], _eval_mod_rem(name, args[0][1], args[1][1])
+        if name == "round":
+            if len(args) == 1:
+                # B を省略できるのは A が数値型のときだけ（percent hint があれば不可）。
+                if args[0][0] != "n" or any(t[0] == "num" and t[2] == "p" for t in tokens[start:pos]):
+                    return None
+                args.append(("n", 1.0))
+            if len(args) != 2:
+                return None
         unified = unify_args(args)
         if unified is None:
             return None
         kind, vals = unified
+        if name == "round":
+            return kind, _eval_round(strategy, *vals)
         if name == "hypot":
             # math.hypot と異なり、∞ と NaN が混在しても NaN が優先。
             return kind, math.nan if any(map(math.isnan, vals)) else math.hypot(*vals)
