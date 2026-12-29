@@ -205,7 +205,7 @@ class ColorMathFunctionsTests(unittest.TestCase):
             "rgb(calc(none) 0 0)",
             "rgb(min(1, 2)+min(3, 4) 0 0)",
             "rgb(min (1, 2) 0 0)",
-            "rgb(sin(1) 0 0)",
+            "rgb(sqrt(1) 0 0)",
         ):
             with self.subTest(bad=bad):
                 self.assertIsNone(css_color(bad))

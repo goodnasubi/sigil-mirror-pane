@@ -744,3 +744,18 @@
 - 未知の値や `min-`・`max-` 付きの条件は unknown で、`not` を付けてもそのクエリだけを不一致にする（§3.2）。
 - `@media`・`@supports`・`@container`・`@layer` の入れ子は既存の経路を使う。上限（深さ 8、クエリ 128、条件 32）は変えない。回帰試験は `test_stage6hu.py`。
 - 本段はメディアクエリの評価だけで、描画色の反転は実装しない。OS 連動・利用者設定、カスタム色空間（`--*`／`@color-profile`）等も未対応。
+
+## 段6hv　色成分・アルファ・`color-mix()` 割合への三角関数の接続
+
+- [CSS Values 4 §10.4](https://www.w3.org/TR/css-values-4/#trig-funcs)・[§10.4.1](https://www.w3.org/TR/css-values-4/#trig-infinities)・[§10.8](https://www.w3.org/TR/css-values-4/#calc-syntax)・[§10.9](https://www.w3.org/TR/css-values-4/#calc-type-checking)・[§10.9.1](https://www.w3.org/TR/css-values-4/#calc-ieee)・[§10.12](https://www.w3.org/TR/css-values-4/#calc-range) に従い、絶対色・相対色の成分とアルファ、および `color-mix()` 割合の既存 `calc()` 評価器へ `sin()`・`cos()`・`tan()`・`asin()`・`acos()`・`atan()`・`atan2()` を接続した（関数名・単位とも ASCII 大文字小文字を区別しない）。`calc()`・`min()`・`max()`・`clamp()`・三角関数どうしの入れ子も同じ評価器で処理する。
+- 型規則:
+  - `sin()`・`cos()`・`tan()` は 1 引数で角度（`deg`/`grad`/`rad`/`turn`）または数値（ラジアン解釈）を受け付け、数値を返す（百分率は無効）。
+  - `asin()`・`acos()`・`atan()` は 1 引数で数値のみを受け付け、角度（度）を返す（角度・百分率は無効）。
+  - `atan2()` は 2 引数で同型どうし（数値どうし・百分率どうし・角度どうし）を受け付け、角度（度）を返す（異型・引数個数違いは無効）。
+  - 最外層の結果型が位置の許容型と合う場合だけ有効とする（角度を返す関数は色相位置など、数値・百分率は各位置の規則に従い、`color-mix()` 割合は百分率型のみ）。
+- 非有限値・定義域外:
+  - 度単位の `tan()` の漸近線（90deg + 360deg×k は `+∞`、-90deg + 360deg×k は `-∞`）と特殊角（0/90/180/270deg 等）を厳密に扱い、`sin`/`cos`/`tan(±∞)` や `asin`/`acos` の定義域外（`|x| > 1`）は `NaN` を返す。`atan(±∞)` は `±90deg`、`atan2()` の `0`/`±∞`/`NaN` は IEEE 754 に従う。
+  - 非有限値は式内部で伝播し、最外層でのみ段6hk と同じ規則（`NaN` と色相の `±∞` は 0、有界軸の `±∞` は上下限、無界軸の `±∞` は単精度最大値）で解決する。
+- 上限（`MAX_CALC_DEPTH = 8`・`MAX_CALC_TOKENS = 64`・`MAX_COLOR_MIX_DEPTH = 8`）と信頼境界は変更しない。回帰試験は `test_stage6hv.py` を追加し、既存試験（`test_stage6hc.py`・`6hd`・`6hf`〜`6hi`・`6hm`）の未対応代表例 `sin(...)` を未対応の `sqrt(...)` へ差し替えた。
+- 未対応は三角関数以外の CSS 数学関数（`pow()`・`sqrt()`・`hypot()`・`log()`・`exp()`・`abs()`・`sign()`・`round()`/`mod()`/`rem()` 等）、数学定数 `pi`・`e`、百分率どうしの除算、カスタム色空間（`--*`／`@color-profile`）、厳密なガマットマッピング、8ビット直列化の丸め是正、背景画像、複数の半透明祖先を含む厳密なグループ合成。
+
