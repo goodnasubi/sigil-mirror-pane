@@ -2109,6 +2109,10 @@ def _eval_color_calc(
             if unit is None:
                 kind = "n"
             elif unit == "%":
+                # 段6hw: 除算や atan2() でも percent hint は残る。
+                # 百分率を許さない色相では入れ子の深さによらず不適合。
+                if not allow_pct:
+                    return None
                 kind = "p"
             elif unit in _ANGLE_UNITS:
                 if unit == "grad":
@@ -2313,13 +2317,17 @@ def _eval_color_calc(
                 val = left[1] * right[1]
                 left = (kind, val)
             else:
-                if right[0] != "n":
+                if left[0] == right[0] == "p":
+                    kind = "n"  # 百分率の指数が相殺し、成分の基準を掛けない。
+                elif right[0] == "n":
+                    kind = left[0]
+                else:
                     return None
                 # Python はゼロ除算で例外を投げる。符号付きゼロの逆数を使い、
                 # 0 × ±∞ は NaN として外側の式まで伝播させる。
                 val = (left[1] / right[1] if right[1] != 0.0
                        else left[1] * math.copysign(math.inf, right[1]))
-                left = (left[0], val)
+                left = (kind, val)
         return left
 
     def factor(depth):

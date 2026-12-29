@@ -97,7 +97,6 @@ class ColorTrigMathTests(unittest.TestCase):
             ("hsl(atan2(1, -1) 100% 50%)", hsl_to_srgb_hex(135.0, 100.0, 50.0)),
             ("hsl(atan2(-1, -1) 100% 50%)", hsl_to_srgb_hex(-135.0, 100.0, 50.0)),
             ("hsl(atan2(-1, 1) 100% 50%)", hsl_to_srgb_hex(-45.0, 100.0, 50.0)),
-            ("hsl(atan2(50%, 50%) 100% 50%)", hsl_to_srgb_hex(45.0, 100.0, 50.0)),
             ("hsl(atan2(90deg, 0deg) 100% 50%)", hsl_to_srgb_hex(90.0, 100.0, 50.0)),
             ("hsl(atan2(0.25turn, 100grad) 100% 50%)", hsl_to_srgb_hex(45.0, 100.0, 50.0)),
             # 大文字小文字を区別しない
@@ -201,6 +200,7 @@ class ColorTrigMathTests(unittest.TestCase):
             "hsl(atan2(1, 1deg) 100% 50%)",
             "hsl(atan2(1, 50%) 100% 50%)",
             "hsl(atan2(50%, 90deg) 100% 50%)",
+            "hsl(atan2(50%, 50%) 100% 50%)",  # 段6hw: 色相では percent hint 不可
             # 結果型と位置型の不一致（角度を色成分に、数値を color-mix 割合に、百分率を色相に）
             "rgb(asin(1) 0 0)",
             "rgb(acos(0) 0 0)",
