@@ -7129,6 +7129,9 @@ MEDIA_SCHEME = re.compile(r"\(\s*prefers-color-scheme\s*(?::\s*(light|dark)\s*)?
 # 段6hp: Media Queries 5 §12.4 の forced-colors。OS 設定は読まず色の強制上書きも行わないため常に none。
 # 値を省いた真偽文脈 (forced-colors) は実値が none のため偽（Media Queries 5 §2.4.2）。
 MEDIA_FORCED_COLORS = re.compile(r"\(\s*forced-colors\s*(?::\s*(none|active)\s*)?\)", re.ASCII)
+# 段6hq: OS 設定は読まず no-preference 固定。真偽文脈では偽（Media Queries 5 §12.3）。
+MEDIA_CONTRAST = re.compile(
+    r"\(\s*prefers-contrast\s*(?::\s*(no-preference|less|more|custom)\s*)?\)", re.ASCII)
 
 
 def media_query(query, width):
@@ -7150,6 +7153,12 @@ def media_query(query, width):
             continue
         if forced := MEDIA_FORCED_COLORS.fullmatch(part):
             matches &= forced[1] == "none"
+            continue
+        if contrast := MEDIA_CONTRAST.fullmatch(part):
+            # §3: タイプなしでは only は使えず、not の対象は括弧一組に限る。
+            if prefix and query.startswith("(") and (prefix[1] == "only" or len(parts) > 1):
+                return False
+            matches &= contrast[1] == "no-preference"
             continue
         condition = MEDIA_WIDTH.fullmatch(part)
         if not condition:
