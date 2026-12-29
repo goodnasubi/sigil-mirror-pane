@@ -198,8 +198,8 @@ class ColorAbsSignMathTests(unittest.TestCase):
             "rgb(sign (-1) 0 0)",
             "rgb(calc(sign(1, 2)) 0 0)",
             # 対象外のその他数学関数は引き続き無効
-            "rgb(sqrt(4) 0 0)",
-            "rgb(pow(2, 2) 0 0)",
+            "rgb(exp(1) 0 0)",
+            "rgb(hypot(3, 4) 0 0)",
             "rgb(round(1.5, 1) 0 0)",
         ):
             with self.subTest(bad=bad):

@@ -1575,6 +1575,7 @@ _ABSOLUTE_COLOR_SPACES = (
 _COLOR_MATH_FUNCTIONS = (
     "calc", "min", "max", "clamp",
     "sin", "cos", "tan", "asin", "acos", "atan", "atan2",
+    "pow", "sqrt",
     "abs", "sign",
 )
 
@@ -2062,15 +2063,43 @@ def _eval_trig_rad(name, rad):
     return math.tan(rad)
 
 
+def _is_odd_integer(val):
+    return math.isfinite(val) and abs(val) < 9007199254740992.0 and val.is_integer() and int(val) % 2 != 0
+
+
+def _eval_pow(base, exp):
+    # CSS Values 4 §10.5・§10.5.1・§10.9.1: いずれかの引数が NaN なら NaN、他は IEEE 754 準拠。
+    if math.isnan(base) or math.isnan(exp):
+        return math.nan
+    if base == 0.0 and exp < 0.0:
+        if math.copysign(1.0, base) < 0.0 and _is_odd_integer(exp):
+            return -math.inf
+        return math.inf
+    try:
+        return math.pow(base, exp)
+    except ValueError:
+        return math.nan
+    except OverflowError:
+        return -math.inf if (base < 0.0 and _is_odd_integer(exp)) else math.inf
+
+
+def _eval_sqrt(val):
+    # CSS Values 4 §10.5・§10.5.1・§10.9.1: 負数（-∞ 含む）は NaN、-0 は -0、+∞ は +∞。
+    if math.isnan(val) or val < 0.0:
+        return math.nan
+    return math.sqrt(val)
+
+
 def _eval_color_calc(
     expr_body, keywords, allowed_keywords, allow_pct=True, allow_angle=False, *, basis, unbounded=False,
     strict_tokens=False, mixed_percent=True, fn="calc",
 ):
-    # CSS Color 5 §4.1〜§4.2 / CSS Values 4 §10.2〜§10.4, §10.6, §10.9: 成分キーワードはすべて数値型。
+    # CSS Color 5 §4.1〜§4.2 / CSS Values 4 §10.2〜§10.6, §10.9: 成分キーワードはすべて数値型。
     # 段6hk: 数値と百分率の加減算のみ、出力成分の基準による拡張を行う。
     # 段6hm: min()・max()・clamp() を同じ評価器で処理する。
     # 段6hv: sin()・cos()・tan()・asin()・acos()・atan()・atan2() を同じ評価器へ接続する。
     # 段6hy: abs()・sign() を同じ評価器へ接続する。
+    # 段6ib: pow()・sqrt() を同じ評価器へ接続する。
     tokens, i, n = [], 0, len(expr_body)
     while i < n:
         ch = expr_body[i]
@@ -2171,6 +2200,32 @@ def _eval_color_calc(
         nonlocal pos
         if depth > MAX_CALC_DEPTH:
             return None
+        if name == "sqrt":
+            arg = expr(depth)
+            if arg is None or arg[0] != "n":
+                return None
+            if require_close:
+                if peek() != ")":
+                    return None
+                pos += 1
+            elif pos != len(tokens):
+                return None
+            return "n", _eval_sqrt(arg[1])
+        if name == "pow":
+            arg0 = expr(depth)
+            if arg0 is None or arg0[0] != "n" or peek() != ",":
+                return None
+            pos += 1
+            arg1 = expr(depth)
+            if arg1 is None or arg1[0] != "n":
+                return None
+            if require_close:
+                if peek() != ")":
+                    return None
+                pos += 1
+            elif pos != len(tokens):
+                return None
+            return "n", _eval_pow(arg0[1], arg1[1])
         if name in ("abs", "sign"):
             arg = expr(depth)
             if arg is None:
