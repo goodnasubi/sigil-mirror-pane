@@ -1692,7 +1692,33 @@ _ICC_INTENTS = {
 
 def _icc_profile(data, intent="relative-colorimetric"):
     tags = _icc_tags(data)
-    suffix = _ICC_INTENTS[intent]
+    convert, inverse = _icc_transforms(data, tags, _ICC_INTENTS[intent])
+    if intent != "absolute-colorimetric" or b"wtpt" not in tags:
+        return convert, inverse
+
+    # 段6ir: ICC PCS D50 の s15Fixed16 値。Lab も XYZ に戻した境界で補正する。
+    tag = tags[b"wtpt"]
+    if len(tag) != 20 or tag[:8] != b"XYZ " + bytes(4):
+        raise ValueError
+    white = struct.unpack_from(">iii", tag, 8)
+    if min(white) <= 0:
+        raise ValueError
+    scale = tuple(v / d for v, d in zip(white, (0xf6d6, 0x10000, 0xd32d)))
+
+    def absolute(values):
+        return [v * k for v, k in zip(convert(values), scale)]
+
+    absolute.channels = getattr(convert, "channels", 3)
+    if inverse is None:
+        return absolute, None
+
+    def to_device(xyz):
+        return inverse([v / k for v, k in zip(xyz, scale)])
+
+    return absolute, to_device
+
+
+def _icc_transforms(data, tags, suffix):
     # 順逆別に、指定表が欠落したときだけ perceptual に戻す。
     forward = tags.get(b"A2B" + suffix, tags.get(b"A2B0"))
     if forward is not None:
