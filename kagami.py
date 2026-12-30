@@ -1446,7 +1446,7 @@ _ICC_IDENTITY = (65536, 0, 0, 0, 65536, 0, 0, 0, 65536)
 
 def _icc_lut(data, tags):
     # 段6ij: A2B0。PCS（XYZ か Lab）を XYZ D50 にする。
-    channels = {b"RGB ": 3, b"CMYK": 4}[data[16:20]]
+    channels = {b"RGB ": 3, b"CMYK": 4, b"GRAY": 1}[data[16:20]]
     pcs = data[20:24]
     wide, matrix, apply = _icc_table(tags[b"A2B0"], channels, 3)
     # 8 ビットの PCSXYZ は定義が無い。行列は入力が XYZ の時だけ使うので、恒等に限る。
@@ -3603,7 +3603,7 @@ def _parse_relative_color(sides, head_tokens, depth=1, current_color=None, used_
     else:
         return None
     count = getattr(forward, "channels", 3)
-    # 段6im: 4成分は、基色を XYZ D50 で解析してから逆変換する（欠落は 0）。
+    # 段6im・6in: 3成分以外は、基色を XYZ D50 で解析してから逆変換する（欠落は 0）。
     if forward is None:
         origin_target = space
     else:
@@ -4583,6 +4583,9 @@ def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False, current_
                 space, channels, alpha = parsed
                 missing_flags = [c is None for c in channels]
                 raw_channels = [0.0 if c is None else c for c in channels]
+                if space.startswith("--") and len(channels) != 3:
+                    # 段6in: 装置の欠落成分は XYZ・RGB の列に対応しないので 0 とする。
+                    missing_flags = [False] * 3
             if target != "srgb":
                 if all(missing_flags):
                     return None, None, None, alpha
@@ -4722,8 +4725,8 @@ def _serialize_mixed(space, coords, alpha, missing):
 
 
 def _interpolate_mix_pair(c1, c2, w1, w2, space, hue_method):
-    if len(c1) > 4:
-        # 段6im: 4成分の装置色。欠落はアルファだけで、扱いは下の直交座標と同じ。
+    if len(c1) != 4:
+        # 段6im・6in: 1成分（GRAY）と4成分（CMYK）の装置色。欠落はアルファだけで、扱いは下の直交座標と同じ。
         a1, a2 = c1[-1], c2[-1]
         a1, a2 = (a2 if a1 is None else a1), (a1 if a2 is None else a2)
         a_interp = None if a1 is None else (a1 if a1 == a2 else w1 * a1 + w2 * a2)
@@ -4829,7 +4832,7 @@ def _mix_colors(value, depth, current_color=None, used_current=None, scheme="lig
     else:
         space = "oklab"
         color_parts = parts
-    # 段6im: 4成分は、各色を XYZ D50 で解析してから逆変換する。
+    # 段6im・6in: 3成分以外は、各色を XYZ D50 で解析してから逆変換する。
     wide_custom = getattr(custom_forward, "channels", 3) != 3
     target = (
         "xyz-d50"
