@@ -1596,7 +1596,9 @@ def _icc_multi_lut(tag, inputs, outputs, reverse=False):
 
 def _icc_lut(data, tag):
     # 段6ij・6io: A2Bn。PCS（XYZ か Lab）を XYZ D50 にする。
-    channels = {b"RGB ": 3, b"CMYK": 4, b"GRAY": 1}[data[16:20]]
+    # 段6iu: CSS の装置成分は Lab・XYZ も LUT の正規化値。PCS の復号とは独立。
+    device = data[16:20]
+    channels = {b"RGB ": 3, b"CMYK": 4, b"GRAY": 1, b"Lab ": 3, b"XYZ ": 3}[device]
     pcs = data[20:24]
     if pcs not in (b"XYZ ", b"Lab "):
         raise ValueError
@@ -1615,12 +1617,16 @@ def _icc_lut(data, tag):
         convert_mab.channels = channels
         return convert_mab
     wide, matrix, apply = _icc_table(tag, channels, 3)
-    # 8 ビットの PCSXYZ は定義が無い。行列は入力が XYZ の時だけ使うので、恒等に限る。
-    if (pcs == b"XYZ " and not wide) or matrix != _ICC_IDENTITY:
+    # 8 ビットの PCSXYZ は定義が無い。行列は入力が XYZ の時だけ使える。
+    if (pcs == b"XYZ " and not wide) or (device != b"XYZ " and matrix != _ICC_IDENTITY):
         raise ValueError
+    rows = [[v / 65536 for v in matrix[i:i + 3]] for i in (0, 3, 6)] if matrix != _ICC_IDENTITY else None
     full = 65535 if wide else 255
 
     def convert(values):
+        if rows is not None:
+            values = [_icc_clamp01(v) for v in values]
+            values = [sum(k * v for k, v in zip(row, values)) for row in rows]
         raw = [y * full for y in apply(values)]
         if pcs == b"XYZ ":
             return [v / 32768 for v in raw]
