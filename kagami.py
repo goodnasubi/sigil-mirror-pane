@@ -1517,10 +1517,13 @@ def _icc_mab_clut(tag, offset, inputs, outputs):
     return eval_clut, end
 
 
-def _icc_mab(tag, inputs, outputs):
-    # 段6io: ICC.1 の lutAToBType（mAB ）。処理順は A カーブ → CLUT → M カーブ → 行列 → B カーブ。
-    # 許可される組は B / M+行列+B / A+CLUT+B / A+CLUT+M+行列+B。
-    if len(tag) < 32 or tag[:4] != b"mAB " or any(tag[4:8]):
+def _icc_multi_lut(tag, inputs, outputs, reverse=False):
+    # 段6io・6ip: ICC.1 の lutAToBType（mAB ）と lutBToAType（mBA ）。
+    # mAB 順方向: A カーブ → CLUT → M カーブ → 行列 → B カーブ。
+    # mBA 逆方向: B カーブ → 行列 → M カーブ → CLUT → A カーブ。
+    # 許可される組は B / M+行列+B / A+CLUT+B / 全 5 段。
+    sig = b"mBA " if reverse else b"mAB "
+    if len(tag) < 32 or tag[:4] != sig or any(tag[4:8]):
         raise ValueError
     if tag[8] != inputs or tag[9] != outputs or tag[10] or tag[11]:
         raise ValueError
@@ -1532,16 +1535,18 @@ def _icc_mab(tag, inputs, outputs):
     for off in (off_b, off_mat, off_m, off_clut, off_a):
         if off and (off < 32 or off % 4 or off >= len(tag)):
             raise ValueError
+    b_count = inputs if reverse else outputs
+    a_count = outputs if reverse else inputs
     spans = set()
     a_curves = eval_clut = m_curves = matrix_rows = matrix_off = None
     if off_a:
-        a_curves, end = _icc_curve_set(tag, off_a, inputs)
+        a_curves, end = _icc_curve_set(tag, off_a, a_count)
         spans.add((off_a, end))
     if off_clut:
         eval_clut, end = _icc_mab_clut(tag, off_clut, inputs, outputs)
         spans.add((off_clut, end))
     if off_m:
-        m_curves, end = _icc_curve_set(tag, off_m, outputs)
+        m_curves, end = _icc_curve_set(tag, off_m, b_count)
         spans.add((off_m, end))
     if off_mat:
         if off_mat + 48 > len(tag):
@@ -1550,7 +1555,7 @@ def _icc_mab(tag, inputs, outputs):
         matrix_rows = [[v / 65536 for v in raw[i:i + 3]] for i in (0, 3, 6)]
         matrix_off = [v / 65536 for v in raw[9:12]]
         spans.add((off_mat, off_mat + 48))
-    b_curves, end = _icc_curve_set(tag, off_b, outputs)
+    b_curves, end = _icc_curve_set(tag, off_b, b_count)
     spans.add((off_b, end))
     # 完全に同じ範囲の共有だけを認め、部分的な重なりは無効にする。
     cursor = 32
@@ -1561,6 +1566,18 @@ def _icc_mab(tag, inputs, outputs):
 
     def apply(values):
         v = [_icc_clamp01(x) for x in values]
+        if reverse:
+            v = [_icc_clamp01(curve(x)) for curve, x in zip(b_curves, v)]
+            if matrix_rows is not None:
+                v = [sum(k * x for k, x in zip(row, v)) + bias
+                     for row, bias in zip(matrix_rows, matrix_off)]
+            if m_curves is not None:
+                v = [_icc_clamp01(curve(_icc_clamp01(x))) for curve, x in zip(m_curves, v)]
+            if eval_clut is not None:
+                v = eval_clut(v)
+            if a_curves is not None:
+                v = [_icc_clamp01(curve(_icc_clamp01(x))) for curve, x in zip(a_curves, v)]
+            return v
         if a_curves is not None:
             v = [_icc_clamp01(curve(x)) for curve, x in zip(a_curves, v)]
         if eval_clut is not None:
@@ -1585,7 +1602,7 @@ def _icc_lut(data, tags):
         raise ValueError
     tag = tags[b"A2B0"]
     if tag[:4] == b"mAB ":
-        apply = _icc_mab(tag, channels, 3)
+        apply = _icc_multi_lut(tag, channels, 3, reverse=False)
 
         def convert_mab(values):
             out = apply(values)
@@ -1620,9 +1637,27 @@ def _icc_lut(data, tags):
 
 
 def _icc_lut_inverse(data, tags, channels):
-    # 段6im: B2A0。XYZ D50 を A2B0 と同じ PCS の符号化にして表を適用し、装置の成分を得る。
+    # 段6im・6ip: B2A0。XYZ D50 を A2B0 と同じ PCS の符号化にして表を適用し、装置の成分を得る。
     pcs = data[20:24]
-    wide, matrix, apply = _icc_table(tags[b"B2A0"], 3, channels)
+    tag = tags[b"B2A0"]
+    if tag[:4] == b"mBA ":
+        apply = _icc_multi_lut(tag, 3, channels, reverse=True)
+
+        def inverse_mba(xyz):
+            if not all(math.isfinite(v) for v in xyz):
+                raise ValueError
+            if pcs == b"XYZ ":
+                encoded = [v * 32768 / 65535 for v in xyz]
+            else:
+                fx, fy, fz = (_cbrt(t) if t > LAB_EPSILON else (LAB_KAPPA * t + 16.0) / 116.0
+                              for t in (v / white for v, white in zip(xyz, LAB_D50)))
+                lightness, a_axis, b_axis = 116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz)
+                # ICC v4 PCSLAB 符号化の逆向き: L* は 0〜100、a*・b* は -128〜+127（0 が 128/255）。
+                encoded = [lightness / 100.0, (a_axis + 128.0) / 255.0, (b_axis + 128.0) / 255.0]
+            return tuple(min(1.0, max(0.0, v)) for v in apply(encoded))
+
+        return inverse_mba
+    wide, matrix, apply = _icc_table(tag, 3, channels)
     # 行列は PCS が XYZ の時だけ使える（Lab では恒等）。
     if (pcs == b"XYZ " and not wide) or (pcs == b"Lab " and matrix != _ICC_IDENTITY):
         raise ValueError
