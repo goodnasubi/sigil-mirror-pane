@@ -1443,6 +1443,12 @@ def _icc_table(tag, inputs, outputs):
 
 _ICC_IDENTITY = (65536, 0, 0, 0, 65536, 0, 0, 0, 65536)
 
+# LUT 型で受理する装置色空間の署名と成分数。段6iv: nCLR（多色）・LMS（ICC.2）は含めない。
+_ICC_DEVICE_CHANNELS = {
+    b"GRAY": 1, b"RGB ": 3, b"CMYK": 4, b"Lab ": 3, b"XYZ ": 3,
+    b"CMY ": 3, b"Luv ": 3, b"Yxy ": 3, b"YCbr": 3, b"HSV ": 3, b"HLS ": 3,
+}
+
 
 def _icc_clamp01(value):
     if not math.isfinite(value):
@@ -1596,9 +1602,9 @@ def _icc_multi_lut(tag, inputs, outputs, reverse=False):
 
 def _icc_lut(data, tag):
     # 段6ij・6io: A2Bn。PCS（XYZ か Lab）を XYZ D50 にする。
-    # 段6iu: CSS の装置成分は Lab・XYZ も LUT の正規化値。PCS の復号とは独立。
+    # 段6iu・6iv: CSS の装置成分は署名の意味（Lab・色相など）に依らず LUT の正規化値。PCS の復号とは独立。
     device = data[16:20]
-    channels = {b"RGB ": 3, b"CMYK": 4, b"GRAY": 1, b"Lab ": 3, b"XYZ ": 3}[device]
+    channels = _ICC_DEVICE_CHANNELS[device]
     pcs = data[20:24]
     if pcs not in (b"XYZ ", b"Lab "):
         raise ValueError

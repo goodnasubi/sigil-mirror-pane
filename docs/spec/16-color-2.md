@@ -1003,3 +1003,11 @@
 - `mft1`・`mft2` の行列は入力空間が XYZ の場合だけ非恒等を許し、入力表の前に適用する。順方向は装置、逆方向は PCS で判定する。段6iq〜6it の意図別 A2B/B2A 選択と absolute の XYZ D50 境界での媒体白色点補正を維持する。順表破損時は登録せず、逆表だけの破損時は順変換を残す。
 - [ICC.1:2022](https://www.color.org/specification/ICC.1-2022-05.pdf) と CSS 仕様サイトは HTTP 403 で取得できず、上記 W3C 原稿、Little CMS の [Lab・XYZ 符号化](https://github.com/mm2/Little-CMS/blob/master/src/cmspcs.c)・[LUT の行列と表の順序](https://github.com/mm2/Little-CMS/blob/master/src/cmstypes.c)、既存の段6ij・6im・6io・6ip と照合した。
 - 回帰試験は `test_stage6iu.py`。外部取得なし・隔離・各上限は維持。RGB・CMYK・GRAY・Lab・XYZ 以外の装置色空間、厳密なガマットマッピング、背景画像、複数の半透明祖先の厳密なグループ合成は未対応。
+
+## 段6iv　その他の3成分装置色空間の LUT 型 ICC
+
+- ヘッダの装置色空間が `CMY `・`Luv `・`Yxy `・`YCbr`・`HSV `・`HLS ` のときも 3 成分の LUT（`mft1`・`mft2`・`mAB`・`mBA`）を登録する。署名の値は [iccDEV の `icColorSpaceSignature`](https://github.com/InternationalColorConsortium/iccDEV/blob/master/IccProfLib/icProfileHeader.h)、各空間が 3 成分であることは [Little CMS の `cmsChannelsOfColorSpace`](https://github.com/mm2/Little-CMS/blob/master/src/cmspcs.c) と照合した。
+- `color(--名前 …)` の数値は段6iuと同じく 0〜1 に収め（100% = 1）、LUT の装置側の座標へそのまま渡す。逆表の出力も 0〜1。色相（`HSV `・`HLS `）の巻き戻し、色差（`YCbr`）のオフセット、`Luv `・`Yxy ` の物理量への換算は行わない。装置値と色の対応はプロファイルの表が定めるためで、これは Kagami の写像方針。不足は末尾を 0 で補い、余りは無視し、成分なしは無効（[CSS Color 5 の Custom Color Spaces](https://github.com/w3c/csswg-drafts/blob/main/css-color-5/Overview.bs)）。
+- PCS（XYZ・Lab）の復号、意図別の A2B/B2A 選択、absolute の媒体白色点補正、破損時の扱いは段6iuと同じ。これらの装置色空間は入力が XYZ ではないので、順方向の `mft1`・`mft2` の行列は恒等に限る。行列型と `kTRC` 型は対象外（LUT がなければ登録しない）。
+- [ICC.1:2022](https://www.color.org/specification/ICC.1-2022-05.pdf) はネットワーク制限で取得できず、本文とは照合していない。上記の実装と CSS 原稿を代替の照合先とした。
+- 回帰試験は `test_stage6iv.py`。外部取得なし・隔離・各上限は維持。`3CLR` を含む nCLR（多色・可変成分数）、ICC.2 専用の `LMS `、ICC の署名でない `MCH3` 等、厳密なガマットマッピング、背景画像、複数の半透明祖先の厳密なグループ合成は未対応。
