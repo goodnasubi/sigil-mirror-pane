@@ -972,3 +972,11 @@
 - 順逆それぞれで指定タグがなければ 0 番を使う。タグディレクトリの検証は従来どおり。選んだ表の破損・形の不一致は順表なら登録無効、逆表なら順変換だけを残す。
 - `color()`、カスタム色空間での `color-mix()`、カスタム色空間を結果とする相対色で登録済みの変換を共有する。外部取得なし・隔離・各上限は維持。回帰試験は `test_stage6iq.py`。
 - RGB・CMYK・GRAY 以外の装置色空間、厳密なガマットマッピング、背景画像、複数の半透明祖先を含む厳密なグループ合成は未対応。
+
+## 段6ir　absolute-colorimetric の媒体白色点補正
+
+- [CSS Color 5 §5.3 原稿](https://github.com/w3c/csswg-drafts/blob/main/css-color-5/Overview.bs) の absolute は完全反射拡散体を基準に色域内の色を保つ。ICC.1:2022 の媒体相対測色と ICC 絶対測色の換算を、Kagami の XYZ D50 との境界で行う。W を媒体白色点、D を ICC PCS D50（s15Fixed16 の整数値で 63190, 65536, 54061）とし、装置→XYZ は成分ごとに W/D を掛け、XYZ→装置は逆変換の前に D/W を掛ける。
+- 段6iq の表選択（0 番への退避を含む）を維持する。RGB・CMYK・GRAY の mft1・mft2・mAB（順）・mBA（逆）と RGB 行列型、順方向のみの kTRC 型が対象。Lab PCS は順方向で XYZ に復号した後、逆方向で Lab に符号化する前に補正する。逆表が使えないときは順方向だけを残す。
+- absolute のみ、`wtpt` は XYZType 1 個（20 バイト、予約部 0、各成分は正の s15Fixed16）として読む。欠落時は既存の簡易プロファイルとの互換性のため D50 とみなす。存在しても形式不正や非正値なら両方向で共通の可逆な倍率を定められないため登録を無効にする。これらは Kagami の受理方針。ほかの意図と既定値では内容を参照しない。タグディレクトリ検証は全意図で維持する。
+- W3C 公開版と [ICC.1:2022 本文](https://www.color.org/specification/ICC.1-2022-05.pdf) は HTTP 403 で取得できず、上記 CSS 原稿、[ICC の iccDEV](https://github.com/InternationalColorConsortium/iccDEV/blob/master/IccProfLib/IccCmm.cpp) の媒体白色点タグと PCS 補正、[Little CMS](https://github.com/mm2/Little-CMS/blob/master/src/cmscnvrt.c) の入出力白色点比と照合した。
+- 回帰試験は `test_stage6ir.py`。外部取得なし・隔離・各上限は維持。RGB・CMYK・GRAY 以外の装置色空間、厳密なガマットマッピング、背景画像、複数の半透明祖先の厳密なグループ合成は未対応。
