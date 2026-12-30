@@ -1444,13 +1444,163 @@ def _icc_table(tag, inputs, outputs):
 _ICC_IDENTITY = (65536, 0, 0, 0, 65536, 0, 0, 0, 65536)
 
 
+def _icc_clamp01(value):
+    if not math.isfinite(value):
+        raise ValueError
+    return min(1.0, max(0.0, value))
+
+
+def _icc_curve_set(tag, offset, count):
+    curves = []
+    pos = offset
+    for idx in range(count):
+        if pos + 12 > len(tag) or any(tag[pos + 4:pos + 8]):
+            raise ValueError
+        kind = tag[pos:pos + 4]
+        if kind == b"curv":
+            n, = struct.unpack_from(">I", tag, pos + 8)
+            size = 12 + n * 2
+        elif kind == b"para":
+            func, reserved = struct.unpack_from(">HH", tag, pos + 8)
+            if reserved or func > 4:
+                raise ValueError
+            size = 12 + (1, 3, 4, 5, 7)[func] * 4
+        else:
+            raise ValueError
+        if pos + size > len(tag):
+            raise ValueError
+        fwd, _ = _icc_curve(tag[pos:pos + size])
+        for edge in (0.0, 1.0):
+            if not math.isfinite(fwd(edge)):
+                raise ValueError
+        curves.append(fwd)
+        pos += size
+        if idx + 1 < count:
+            pos += (-size) % 4
+    return curves, pos
+
+
+def _icc_mab_clut(tag, offset, inputs, outputs):
+    if offset + 20 > len(tag):
+        raise ValueError
+    grids = tuple(tag[offset:offset + inputs])
+    if any(tag[offset + inputs:offset + 16]) or any(g < 2 for g in grids):
+        raise ValueError
+    prec = tag[offset + 16]
+    if prec not in (1, 2) or any(tag[offset + 17:offset + 20]):
+        raise ValueError
+    points = math.prod(grids)
+    data_offset = offset + 20
+    end = data_offset + points * outputs * prec
+    if end > len(tag):
+        raise ValueError
+    full, code = (65535, ">H") if prec == 2 else (255, ">B")
+    strides = [1] * inputs
+    for idx in range(inputs - 2, -1, -1):
+        strides[idx] = strides[idx + 1] * grids[idx + 1]
+
+    def eval_clut(values):
+        corners = [(0, 1.0)]
+        for grid, stride, x in zip(grids, strides, values):
+            pos = _icc_clamp01(x) * (grid - 1)
+            i = min(int(pos), grid - 2)
+            frac = pos - i
+            corners = [(node + (i + step) * stride, weight * part)
+                       for node, weight in corners
+                       for step, part in ((0, 1.0 - frac), (1, frac))]
+        return [
+            sum(weight * (struct.unpack_from(code, tag, data_offset + (node * outputs + ch) * prec)[0] / full)
+                for node, weight in corners)
+            for ch in range(outputs)
+        ]
+
+    return eval_clut, end
+
+
+def _icc_mab(tag, inputs, outputs):
+    # 段6io: ICC.1 の lutAToBType（mAB ）。処理順は A カーブ → CLUT → M カーブ → 行列 → B カーブ。
+    # 許可される組は B / M+行列+B / A+CLUT+B / A+CLUT+M+行列+B。
+    if len(tag) < 32 or tag[:4] != b"mAB " or any(tag[4:8]):
+        raise ValueError
+    if tag[8] != inputs or tag[9] != outputs or tag[10] or tag[11]:
+        raise ValueError
+    off_b, off_mat, off_m, off_clut, off_a = struct.unpack_from(">5I", tag, 12)
+    if not off_b or bool(off_mat) != bool(off_m) or bool(off_a) != bool(off_clut):
+        raise ValueError
+    if not off_clut and inputs != outputs:
+        raise ValueError
+    for off in (off_b, off_mat, off_m, off_clut, off_a):
+        if off and (off < 32 or off % 4 or off >= len(tag)):
+            raise ValueError
+    spans = set()
+    a_curves = eval_clut = m_curves = matrix_rows = matrix_off = None
+    if off_a:
+        a_curves, end = _icc_curve_set(tag, off_a, inputs)
+        spans.add((off_a, end))
+    if off_clut:
+        eval_clut, end = _icc_mab_clut(tag, off_clut, inputs, outputs)
+        spans.add((off_clut, end))
+    if off_m:
+        m_curves, end = _icc_curve_set(tag, off_m, outputs)
+        spans.add((off_m, end))
+    if off_mat:
+        if off_mat + 48 > len(tag):
+            raise ValueError
+        raw = struct.unpack_from(">12i", tag, off_mat)
+        matrix_rows = [[v / 65536 for v in raw[i:i + 3]] for i in (0, 3, 6)]
+        matrix_off = [v / 65536 for v in raw[9:12]]
+        spans.add((off_mat, off_mat + 48))
+    b_curves, end = _icc_curve_set(tag, off_b, outputs)
+    spans.add((off_b, end))
+    # 完全に同じ範囲の共有だけを認め、部分的な重なりは無効にする。
+    cursor = 32
+    for start, stop in sorted(spans):
+        if start < cursor:
+            raise ValueError
+        cursor = stop
+
+    def apply(values):
+        v = [_icc_clamp01(x) for x in values]
+        if a_curves is not None:
+            v = [_icc_clamp01(curve(x)) for curve, x in zip(a_curves, v)]
+        if eval_clut is not None:
+            v = eval_clut(v)
+        if m_curves is not None:
+            v = [_icc_clamp01(curve(_icc_clamp01(x))) for curve, x in zip(m_curves, v)]
+        if matrix_rows is not None:
+            v = [sum(k * x for k, x in zip(row, v)) + bias
+                 for row, bias in zip(matrix_rows, matrix_off)]
+        return [_icc_clamp01(curve(_icc_clamp01(x))) for curve, x in zip(b_curves, v)]
+
+    apply([0.0] * inputs)
+    apply([1.0] * inputs)
+    return apply
+
+
 def _icc_lut(data, tags):
-    # 段6ij: A2B0。PCS（XYZ か Lab）を XYZ D50 にする。
+    # 段6ij・6io: A2B0。PCS（XYZ か Lab）を XYZ D50 にする。
     channels = {b"RGB ": 3, b"CMYK": 4, b"GRAY": 1}[data[16:20]]
     pcs = data[20:24]
-    wide, matrix, apply = _icc_table(tags[b"A2B0"], channels, 3)
+    if pcs not in (b"XYZ ", b"Lab "):
+        raise ValueError
+    tag = tags[b"A2B0"]
+    if tag[:4] == b"mAB ":
+        apply = _icc_mab(tag, channels, 3)
+
+        def convert_mab(values):
+            out = apply(values)
+            if pcs == b"XYZ ":
+                return [y * (65535 / 32768) for y in out]
+            # ICC v4 PCSLAB 符号化: L* は 0〜100、a*・b* は -128〜+127（0 が 0x8080 = 128/255）。
+            return list(_lab_to_xyz50(
+                out[0] * 100.0, out[1] * 255.0 - 128.0, out[2] * 255.0 - 128.0, clamp_l=False
+            ))
+
+        convert_mab.channels = channels
+        return convert_mab
+    wide, matrix, apply = _icc_table(tag, channels, 3)
     # 8 ビットの PCSXYZ は定義が無い。行列は入力が XYZ の時だけ使うので、恒等に限る。
-    if pcs not in (b"XYZ ", b"Lab ") or (pcs == b"XYZ " and not wide) or matrix != _ICC_IDENTITY:
+    if (pcs == b"XYZ " and not wide) or matrix != _ICC_IDENTITY:
         raise ValueError
     full = 65535 if wide else 255
 
