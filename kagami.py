@@ -1962,10 +1962,9 @@ def _parse_absolute_color(sides, profiles=None, raw_custom=False):
             return None
     else:
         alpha = []
-    # 段6ij: LUT 型は CSS Color 5 §5 どおり、不足した成分を 0 とし、余りは検証して無視する。
-    channels = getattr(convert, "channels", None)
+    # 段6ij・6ik: カスタム色は CSS Color 5 §5 どおり、不足した成分を 0 とし、余りは検証して無視する。
     count = len(tokens)
-    if channels is None and count != 3:
+    if convert is None and count != 3:
         return None
     tokens += alpha[:1]
 
@@ -1996,12 +1995,14 @@ def _parse_absolute_color(sides, profiles=None, raw_custom=False):
             value = max(0.0, min(1.0, value))
         values.append(value)
     components = values[:count]
-    if convert and not raw_custom:
-        channels = channels or 3
-        try:
-            components = convert([v or 0 for v in (components + [0.0] * channels)[:channels]])
-        except (ValueError, OverflowError):
-            return None
+    if convert:
+        channels = getattr(convert, "channels", 3)
+        components = (components + [0.0] * channels)[:channels]
+        if not raw_custom:
+            try:
+                components = convert([v or 0 for v in components])
+            except (ValueError, OverflowError):
+                return None
     return space, components, values[count] if len(values) > count else 1.0
 
 

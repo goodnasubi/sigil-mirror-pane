@@ -90,7 +90,7 @@ class CustomColorCompositeTests(unittest.TestCase):
             "light-dark(blue, color(--undefined 1 0 0))",
             "light-dark(color(--undefined 1 0 0), blue)",
             "color-mix(in srgb, color(--test color(--test 1 0 0) 0 0), blue)",
-            "color-mix(in srgb, color(--test 1 0), blue)",
+            "color-mix(in srgb, color(--test), blue)",
             # カスタム色空間への色相補間法指定と、結果がカスタム色空間の相対色（対象外）は無効。
             "color-mix(in --test shorter hue, red, blue)",
             "color(from red --test r g b)",
