@@ -1360,7 +1360,37 @@ def _embedded_profile(block):
     return _icc_matrix(raw)
 
 
-def css_color(value, current_color=None, scheme="light", profiles=None):
+CUSTOM_COLOR = re.compile(r"(?<![\w-])color\(\s*(?=--)", re.I)
+
+
+def _resolve_custom_colors(value, profiles):
+    # 段6ig: color(--名前 …) を同じ値の color(xyz-d50 …) に置き換え、color-mix()・相対色・
+    # light-dark() の既存経路へ渡す。解決できない参照が1つでもあれば None（宣言全体が無効）。
+    parts = []
+    done = 0
+    for match in CUSTOM_COLOR.finditer(value):
+        if match.start() < done:
+            return None  # カスタム色の成分に別のカスタム色は書けない。
+        depth = 1
+        for end in range(match.end(), len(value)):
+            depth += (value[end] == "(") - (value[end] == ")")
+            if not depth:
+                break
+        else:
+            return None
+        sides = _split_top_level_slash(value[match.end():end].strip())
+        parsed = _parse_absolute_color(sides, profiles) if sides else None
+        if parsed is None:
+            return None
+        _, channels, alpha = parsed
+        x, y, z = (repr(float(c or 0)) for c in channels)
+        alpha = "none" if alpha is None else repr(float(alpha))
+        parts += value[done:match.start()], f"color(xyz-d50 {x} {y} {z} / {alpha})"
+        done = end + 1
+    return "".join(parts) + value[done:]
+
+
+def css_color(value, current_color=None, scheme="light"):
     if value.lower().startswith("light-dark("):
         # 両枝と複合関数の深さを一度検証し、選択色は通常の直列化経路へ戻す。
         if _parse_color_to_srgb(value, depth=0, current_color=current_color, scheme=scheme) is None:
@@ -1568,7 +1598,7 @@ def css_color(value, current_color=None, scheme="light", profiles=None):
                 return None
             if head_tokens and head_tokens[0].lower() == "from":
                 return _parse_relative_color_css_color(value, sides, head_tokens, current_color=current_color, scheme=scheme)
-        parsed = _parse_absolute_color(sides, profiles)
+        parsed = _parse_absolute_color(sides)
         if parsed is None:
             return None
         space, channels, alpha = parsed
@@ -3404,9 +3434,13 @@ class CurrentColorMix:
 
 def declared_color(value, profiles=None):
     # 宣言の順序に依存せず、カスケード後に要素の配色で再評価する。
-    if not (profiles and re.match(r"color\(\s*--", value, re.I)):
-        value = value.lower()
-    parsed = css_color(value, profiles=profiles)
+    if profiles:
+        # プロファイル名は大文字・小文字を区別するので、小文字化より先に解決する。
+        value = _resolve_custom_colors(value, profiles)
+        if value is None:
+            return None
+    value = value.lower()
+    parsed = css_color(value)
     if parsed is not None and "light-dark(" in value.lower():
         return CurrentColorMix(value)
     return parsed
@@ -7179,7 +7213,7 @@ def parse_value(name, value, profiles=None):
                 result[name] = family.strip()
                 break
     elif match := BOX_PROPERTY.fullmatch(name):
-        words = [w if profiles and re.match(r"color\(\s*--", w, re.I) else w.lower()
+        words = [w if profiles and CUSTOM_COLOR.search(w) else w.lower()
                  for w in box_words(original)]
         box_declaration(result, match, words, profiles)
     return result
