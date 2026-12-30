@@ -1703,6 +1703,9 @@ def _icc_profile(data, intent="relative-colorimetric"):
     white = struct.unpack_from(">iii", tag, 8)
     if min(white) <= 0:
         raise ValueError
+    # 段6is: 版 4 未満の表示用は wtpt に D65 等を書くものがあるため D50 とみなす（Little CMS と同じ）。
+    if data[12:16] == b"mntr" and data[8:12] < b"\x04\x00\x00\x00":
+        return convert, inverse
     scale = tuple(v / d for v, d in zip(white, (0xf6d6, 0x10000, 0xd32d)))
 
     def absolute(values):

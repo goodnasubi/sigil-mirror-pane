@@ -980,3 +980,11 @@
 - absolute のみ、`wtpt` は XYZType 1 個（20 バイト、予約部 0、各成分は正の s15Fixed16）として読む。欠落時は既存の簡易プロファイルとの互換性のため D50 とみなす。存在しても形式不正や非正値なら両方向で共通の可逆な倍率を定められないため登録を無効にする。これらは Kagami の受理方針。ほかの意図と既定値では内容を参照しない。タグディレクトリ検証は全意図で維持する。
 - W3C 公開版と [ICC.1:2022 本文](https://www.color.org/specification/ICC.1-2022-05.pdf) は HTTP 403 で取得できず、上記 CSS 原稿、[ICC の iccDEV](https://github.com/InternationalColorConsortium/iccDEV/blob/master/IccProfLib/IccCmm.cpp) の媒体白色点タグと PCS 補正、[Little CMS](https://github.com/mm2/Little-CMS/blob/master/src/cmscnvrt.c) の入出力白色点比と照合した。
 - 回帰試験は `test_stage6ir.py`。外部取得なし・隔離・各上限は維持。RGB・CMYK・GRAY 以外の装置色空間、厳密なガマットマッピング、背景画像、複数の半透明祖先の厳密なグループ合成は未対応。
+
+## 段6is　v4 未満の表示用プロファイルの媒体白色点
+
+- 版（ヘッダの 8〜11 バイト目、big-endian の 32 ビット値）が `0x04000000` 未満で、クラスが `mntr` のプロファイルは、`absolute-colorimetric` でも媒体白色点を ICC PCS D50 とみなし、段6irの補正を行わない。順逆の両方向、行列型・`kTRC` 型・LUT 型（`mft1`・`mft2`・`mAB`・`mBA`）で同じ。
+- v2 の表示用プロファイルには、原色を D50 に順応させたうえで `wtpt` に D65 を書くものがあり、文字どおり補正すると白が青みを帯びるため。Little CMS の [`_cmsReadMediaWhitePoint`](https://github.com/mm2/Little-CMS/blob/master/src/cmsio1.c)（版 4 未満の表示用は D50）に合わせた実装上の互換方針で、ICC.1 の本文は取得できず照合していない。
+- v4 以上、`mntr` 以外、absolute 以外、`wtpt` 欠落の扱いは段6irと同じ。`wtpt` が壊れている場合は、版とクラスによらず absolute の登録を無効にする（Little CMS と違い、段6irの受理方針を保つ）。
+- 回帰試験は `test_stage6is.py`。外部取得なし・隔離・各上限は維持。RGB・CMYK・GRAY 以外の装置色空間、厳密なガマットマッピング、背景画像、複数の半透明祖先の厳密なグループ合成は未対応。
+
