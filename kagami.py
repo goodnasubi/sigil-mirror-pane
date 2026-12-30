@@ -1594,13 +1594,12 @@ def _icc_multi_lut(tag, inputs, outputs, reverse=False):
     return apply
 
 
-def _icc_lut(data, tags):
-    # 段6ij・6io: A2B0。PCS（XYZ か Lab）を XYZ D50 にする。
+def _icc_lut(data, tag):
+    # 段6ij・6io: A2Bn。PCS（XYZ か Lab）を XYZ D50 にする。
     channels = {b"RGB ": 3, b"CMYK": 4, b"GRAY": 1}[data[16:20]]
     pcs = data[20:24]
     if pcs not in (b"XYZ ", b"Lab "):
         raise ValueError
-    tag = tags[b"A2B0"]
     if tag[:4] == b"mAB ":
         apply = _icc_multi_lut(tag, channels, 3, reverse=False)
 
@@ -1636,10 +1635,9 @@ def _icc_lut(data, tags):
     return convert
 
 
-def _icc_lut_inverse(data, tags, channels):
-    # 段6im・6ip: B2A0。XYZ D50 を A2B0 と同じ PCS の符号化にして表を適用し、装置の成分を得る。
+def _icc_lut_inverse(data, tag, channels):
+    # 段6im・6ip: B2An。XYZ D50 を A2Bn と同じ PCS の符号化にして表を適用し、装置の成分を得る。
     pcs = data[20:24]
-    tag = tags[b"B2A0"]
     if tag[:4] == b"mBA ":
         apply = _icc_multi_lut(tag, 3, channels, reverse=True)
 
@@ -1683,14 +1681,26 @@ def _icc_lut_inverse(data, tags, channels):
     return inverse
 
 
-def _icc_profile(data):
+# CSS Color 5 §5.3。absolute も表の選択には colorimetric を使う。
+_ICC_INTENTS = {
+    "perceptual": b"0",
+    "relative-colorimetric": b"1",
+    "absolute-colorimetric": b"1",
+    "saturation": b"2",
+}
+
+
+def _icc_profile(data, intent="relative-colorimetric"):
     tags = _icc_tags(data)
-    # LUT は行列・TRC より優先する。
-    if b"A2B0" in tags:
-        convert = _icc_lut(data, tags)
-        # B2A0 が無い・壊れている・形が合わない場合も、順方向の登録は残す。
+    suffix = _ICC_INTENTS[intent]
+    # 順逆別に、指定表が欠落したときだけ perceptual に戻す。
+    forward = tags.get(b"A2B" + suffix, tags.get(b"A2B0"))
+    if forward is not None:
+        convert = _icc_lut(data, forward)
+        # 逆表の不備は順方向の登録に影響させない。
         try:
-            inverse = _icc_lut_inverse(data, tags, convert.channels)
+            reverse = tags.get(b"B2A" + suffix, tags.get(b"B2A0"))
+            inverse = _icc_lut_inverse(data, reverse, convert.channels) if reverse is not None else None
         except (KeyError, ValueError, OverflowError, struct.error):
             inverse = None
         return convert, inverse
@@ -1792,10 +1802,15 @@ def _profile_components(value, count=3):
 
 
 def _embedded_profile(block):
+    intent = "relative-colorimetric"
     declared = []
     url = None
     for part, nested in css_parts(block):
         name, _, value = part.partition(":")
+        if nested is None and name.strip().lower() == "rendering-intent":
+            candidate = value.strip().lower()
+            if candidate in _ICC_INTENTS:
+                intent = candidate
         if nested is None and name.strip().lower() == "components":
             declared.append(value)
         if nested is None and name.strip().lower() == "src":
@@ -1809,7 +1824,7 @@ def _embedded_profile(block):
     raw = re.sub(rb"%([0-9a-fA-F]{2})", lambda m: bytes([int(m[1], 16)]), payload.encode("ascii"))
     if header.lower().endswith(";base64"):
         raw = base64.b64decode(raw, validate=True)
-    convert, inverse = _icc_profile(raw)
+    convert, inverse = _icc_profile(raw, intent)
     count = getattr(convert, "channels", 3)
     components = None
     for value in declared:
