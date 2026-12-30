@@ -102,7 +102,7 @@ class ProfileTests(unittest.TestCase):
         url = "data:application/vnd.iccprofile," + quote_from_bytes(profile())
         self.assertEqual(colors(f'@color-profile --test {{src:url("{url}")}}'), ["#ff0000", "#000080"])
         self.assertEqual(colors("@color-profile --test {src:url(data:;base64,???)}"), ["#000080"] * 2)
-        bad = ["color(--test 1 0)", "color(--test 1 0 0 0)", "color(--test 1,0,0)",
+        bad = ["color(--test)", "color(--test 1 0 0 junk)", "color(--test 1,0,0)",
                "color(--test 1 0 0 / x)", "color(from red --test r g b)",
                "color-mix(in --test shorter hue, red, blue)"]
         html = f"<style>{rule(profile())}</style>" + "".join(
