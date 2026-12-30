@@ -328,6 +328,8 @@ class MbaInverseTests(unittest.TestCase):
         good_clut = make_clut((2, 2, 2), lambda node, grids: [65535 * n for n in node], prec=2)
         bad_para = struct.pack(">4s4sHH5i", b"para", bytes(4), 3, 0,
                                round(2.2 * 65536), 65536, -65536, 0, 0)
+        overflow_para = struct.pack(">4s4sHH3i", b"para", bytes(4), 1, 0,
+                                    32767 * 65536, 32767 * 65536, 0)
         bad_clut_unused = bytearray(good_clut)
         bad_clut_unused[3] = 2
         bad_clut_prec = bytearray(good_clut)
@@ -356,6 +358,7 @@ class MbaInverseTests(unittest.TestCase):
             "mat-trunc": mba_tag(b_curves=good_b, matrix=srgb_inv_matrix()[:-4], m_curves=good_b, order=("B", "M", "mat")),
             "bad-curve-sig": mba_tag(b_curves=b"xxxx" + bytes(32)),
             "bad-para-domain": mba_tag(b_curves=curve_set([bad_para, IDENT_CURV, IDENT_CURV])),
+            "bad-para-overflow": mba_tag(b_curves=curve_set([overflow_para, IDENT_CURV, IDENT_CURV])),
         }
         for name, bad_b2a in bad_rgb.items():
             prof = icc_profile(A2B_RGB_MAB, extra=[(b"B2A0", bad_b2a)])

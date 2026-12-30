@@ -1691,7 +1691,7 @@ def _icc_profile(data):
         # B2A0 が無い・壊れている・形が合わない場合も、順方向の登録は残す。
         try:
             inverse = _icc_lut_inverse(data, tags, convert.channels)
-        except (KeyError, ValueError, struct.error):
+        except (KeyError, ValueError, OverflowError, struct.error):
             inverse = None
         return convert, inverse
     if data[16:20] == b"GRAY":
