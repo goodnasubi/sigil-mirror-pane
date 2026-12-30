@@ -109,6 +109,10 @@ class CustomInterpolationSpaceTests(unittest.TestCase):
             ("color-mix(in --test, rgb(255 0 0 / none), rgb(0 0 255 / .5))", want_none_a),
             # 欠落成分 none は他方から引き継ぐ: R=0.5, G=1.0, B=0（ICC 原色差により R=187=0xbb）。
             ("color-mix(in --test, rgb(100% none 0%), rgb(0% 100% 0%))", "#bbff00"),
+            # 両オペランドで欠落した成分は変換・直列化を通して保持され、外側 color-mix() が継承する。
+            ("color-mix(in srgb, color-mix(in --test, rgb(none 0 0), rgb(none 0 255)), red)", "#ff005e"),
+            ("color-mix(in --test, color-mix(in --test, rgb(none 0 0), rgb(none 0 255)), red)", "#ff0089"),
+            ("color-mix(in srgb, color-mix(in --test, rgb(none none none), rgb(none none none)), red)", "#ff0000"),
             # 3色混合: 線形 (1/3, 1/3, 1/3) → #9c9c9c
             ("color-mix(in --test, red, lime, blue)", "#9c9c9c"),
             # 1色 + 50%: alpha_mult = 0.5 → #ff8080
@@ -201,6 +205,23 @@ class CustomInterpolationSpaceTests(unittest.TestCase):
         self.assertEqual(rows(invalid_values, profiles=PROFILES + bad_profiles), [FALLBACK] * len(invalid_values))
         # 特異行列・非単調 TRC でも段6if の順方向 color() 登録は壊さない。
         self.check([("color(--singular 1 0 0)", "#ff0000")], profiles=PROFILES + bad_profiles)
+
+        # para 型 3/4 で d==1 の端点逆転 (f(0.99)=0.99, f(1)=0.25 → 非単調なので拒否) と連続単調 (f(x)=x, f(1)=1 → 受理)。
+        para_d1_bad3 = struct.pack(">4s4xH2x5i", b"para", 3, *(round(v * 65536) for v in (2.0, 0.5, 0.0, 1.0, 1.0)))
+        para_d1_bad4 = struct.pack(">4s4xH2x7i", b"para", 4, *(round(v * 65536) for v in (2.0, 0.5, 0.0, 1.0, 1.0, 0.0, 0.0)))
+        para_d1_ok3 = struct.pack(">4s4xH2x5i", b"para", 3, *(round(v * 65536) for v in (2.0, 1.0, 0.0, 1.0, 1.0)))
+        d1_profiles = (
+            rule(profile(curve=para_d1_bad3), "--parad1bad3")
+            + rule(profile(curve=para_d1_bad4), "--parad1bad4")
+            + rule(profile(curve=para_d1_ok3), "--parad1ok3")
+        )
+        self.check([
+            ("color-mix(in --parad1bad3, red, blue)", FALLBACK),
+            ("color-mix(in --parad1bad4, red, blue)", FALLBACK),
+            ("color(--parad1bad3 0.5 0 0)", "#bc0000"),
+            ("color(--parad1bad4 0.5 0 0)", "#bc0000"),
+            ("color-mix(in --parad1ok3, red, blue)", "#bc00bc"),
+        ], profiles=d1_profiles)
 
 
 if __name__ == "__main__":

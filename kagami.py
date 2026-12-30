@@ -1342,7 +1342,7 @@ def _icc_curve(tag):
             return piecewise, None
         inv_pw = lambda y: max(0.0, min(1.0, (math.pow(max(0.0, y - e), inv_gamma) - b) / a))
         return piecewise, inv_pw
-    if d >= 1:
+    if d > 1:
         if c <= 0:
             return piecewise, None
         inv_pw = lambda y: max(0.0, min(1.0, (y - f) / c))
@@ -1840,7 +1840,7 @@ def _split_color_math_token(token):
     return None
 
 
-def _parse_absolute_color(sides, profiles=None):
+def _parse_absolute_color(sides, profiles=None, raw_custom=False):
     # 段6hi・6hm: 絶対 color() の3成分とアルファで calc()・min()・max()・clamp() を受け付ける。
     # 戻り値は (色空間, [c0, c1, c2], アルファ) で、None は欠落。xyz-d65 は xyz にそろえる。
     if len(sides) > 2 or any(_has_top_level_comma(side) for side in sides):
@@ -1856,10 +1856,10 @@ def _parse_absolute_color(sides, profiles=None):
             convert = profiles[custom_name(name)][1]
         except (KeyError, ValueError):
             return None
-        space = "xyz-d50"
+        space = name if raw_custom else "xyz-d50"
     if space == "xyz-d65":
         space = "xyz"
-    if space not in _ABSOLUTE_COLOR_SPACES:
+    if not (raw_custom and convert is not None) and space not in _ABSOLUTE_COLOR_SPACES:
         return None
     if len(sides) == 2:
         alpha = _split_top_level_ws(sides[1])
@@ -1893,7 +1893,7 @@ def _parse_absolute_color(sides, profiles=None):
         if index == 3:
             value = max(0.0, min(1.0, value))
         values.append(value)
-    if convert:
+    if convert and not raw_custom:
         try:
             values[:3] = convert([v or 0 for v in values[:3]])
         except (ValueError, OverflowError):
@@ -4368,7 +4368,7 @@ def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False, current_
                 raw_channels = [0.0 if c is None else c for c in components]
                 computed = True
             else:
-                parsed = _parse_absolute_color(sides)
+                parsed = _parse_absolute_color(sides, profiles, raw_custom=True)
                 if parsed is None:
                     return None
                 space, channels, alpha = parsed
@@ -4378,6 +4378,9 @@ def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False, current_
                 if all(missing_flags):
                     return None, None, None, alpha
                 try:
+                    if space.startswith("--"):
+                        raw_channels = profiles[custom_name(space)][1](raw_channels)
+                        space = "xyz-d50"
                     if space == "display-p3" and target == "display-p3-linear":
                         # 同じ原色なので伝達関数の逆変換だけで線形化する（XYZ を往復しない）。
                         coords = tuple(_srgb_to_linear(c) for c in raw_channels)
@@ -4419,7 +4422,12 @@ def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False, current_
                 if callable(target) or target in _RGB_LIKE_TARGETS:
                     coords = [None if missing else v for missing, v in zip(missing_flags, coords)]
                 return (*coords, alpha)
+            if all(missing_flags):
+                return None, None, None, alpha
             try:
+                if space.startswith("--"):
+                    raw_channels = profiles[custom_name(space)][1](raw_channels)
+                    space = "xyz-d50"
                 if space == "srgb-linear":
                     srgb = _linear_srgb_to_srgb_float(*raw_channels, saturate=not computed)
                 elif space == "display-p3-linear":
@@ -4446,7 +4454,7 @@ def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False, current_
                     srgb = _predefined_rgb_to_srgb_float(raw_channels, _XYZ50_TO_SRGB_ROWS, _xyz_identity, 1.0, saturate=not computed)
                 else:
                     srgb = tuple(raw_channels)
-            except OverflowError:
+            except (OverflowError, ValueError):
                 return None
             if not all(math.isfinite(c) for c in srgb):
                 return None
@@ -4684,14 +4692,13 @@ def _mix_colors(value, depth, current_color=None, used_current=None, scheme="lig
         return None
     missing = (r is None, g is None, b is None)
     out_rgb = [0.0 if v is None else v for v in (r, g, b)]
-    if custom_forward is not None:
-        if not all(missing):
-            try:
-                out_rgb = custom_forward(out_rgb)
-            except (OverflowError, ValueError):
-                return None
-            missing = (False, False, False)
-        space = "xyz-d50"
+    if custom_forward is not None and not all(missing):
+        try:
+            xyz50 = custom_forward(out_rgb)
+        except (OverflowError, ValueError):
+            return None
+        if not all(math.isfinite(v) for v in xyz50):
+            return None
     if a_interp is None:
         alpha = None
         a_out = 0.0
@@ -4709,8 +4716,15 @@ def _parse_color_mix(value, current_color=None, scheme="light", profiles=None):
         return None
     if current_color is None and used_current[0]:
         return CurrentColorMix(value, profiles)
-    space, out_rgb, _, _, a_out = mixed
-    if space == "srgb-linear":
+    space, out_rgb, _, missing, a_out = mixed
+    if space.startswith("--"):
+        if not all(missing):
+            try:
+                out_rgb = profiles[custom_name(space)][1](out_rgb)
+            except (OverflowError, ValueError):
+                return None
+        out_rgb = _predefined_rgb_to_srgb_float(out_rgb, _XYZ50_TO_SRGB_ROWS, _xyz_identity, 1.0)
+    elif space == "srgb-linear":
         out_rgb = _linear_srgb_to_srgb_float(*out_rgb)
     elif space == "xyz":
         out_rgb = _predefined_rgb_to_srgb_float(out_rgb, _XYZ65_TO_SRGB_ROWS, _xyz_identity, 1.0)
