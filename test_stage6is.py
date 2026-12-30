@@ -1,7 +1,9 @@
-"""段6is　v4未満の mntr プロファイルは、absolute でも媒体白色点を D50 とみなす。
+"""段6is・段6it　v4未満の mntr プロファイルは、absolute でも媒体白色点を D50 とみなす。
 
 wtpt が D65 (62289, 65536, 71372) の v2 sRGB 風プロファイルは、文字どおり補正すると
 白が D65/D50 倍されて青みを帯びる。順逆は相殺しないよう別々に確かめる。
+段6it で形式別検査の wtpt を Y も D50 と異なる値 (62289, 32768, 71372; Y倍率 0.5) にし、
+Y のみを参照する MBA_GRAY の逆方向検査でも補正の有無を識別できるようにした。
 """
 
 import unittest
@@ -18,7 +20,9 @@ from test_stage6ir import ABS, wtpt
 
 
 D65 = wtpt(62289, 65536, 71372)
-SCALE = (62289 / 63190, 1.0, 71372 / 54061)
+# D65 の X・Z に加え、Y も D50 (65536) の半分 (32768) にして全 3 軸の倍率を 1 以外にする。
+WTPT = wtpt(62289, 32768, 71372)
+SCALE = (62289 / 63190, 0.5, 71372 / 54061)
 V2, V4 = b"\x02\x40\x00\x00", b"\x04\x00\x00\x00"
 
 
@@ -31,13 +35,13 @@ def header(data, version=V2, kind=b"mntr"):
 
 # 行列型・kTRC 型・LUT 型（mft1・mft2・mAB/mBA）の順逆。
 FORMS = {
-    "matrix": (profile(extra=[D65]), [1, 1, 1]),
-    "gray-xyz": (gray(extra=[D65]), [1]),
-    "gray-lab": (gray(pcs=b"Lab ", extra=[D65]), [1]),
-    "mft2": (lut(extra=[D65, (b"B2A0", b2a())]), [1, 1, 1]),
+    "matrix": (profile(extra=[WTPT]), [1, 1, 1]),
+    "gray-xyz": (gray(extra=[WTPT]), [1]),
+    "gray-lab": (gray(pcs=b"Lab ", extra=[WTPT]), [1]),
+    "mft2": (lut(extra=[WTPT, (b"B2A0", b2a())]), [1, 1, 1]),
     "mft1-lab": (lut(wide=False, pcs=b"Lab ", nodes=neutral(False),
-                     extra=[D65, (b"B2A0", b2a(wide=False))]), [1, 0, 0]),
-    "mab-mba": (icc_profile(A2B_GRAY_MAB, space=b"GRAY", extra=[D65, (b"B2A0", MBA_GRAY)]), [1]),
+                     extra=[WTPT, (b"B2A0", b2a(wide=False))]), [1, 0, 0]),
+    "mab-mba": (icc_profile(A2B_GRAY_MAB, space=b"GRAY", extra=[WTPT, (b"B2A0", MBA_GRAY)]), [1]),
 }
 
 
@@ -93,6 +97,30 @@ class V2DisplayWhitePointTests(unittest.TestCase):
             self.assertIsNotNone(_icc_profile(data)[0])
             css = rule(data, "--v2").replace("perceptual", ABS)
             self.assertEqual(rows(["color(--v2 1 1 1)"], css), [FALLBACK])
+
+    def test_mab_mba_reverse_distinguishes_white_point(self):
+        # MBA_GRAY は PCSXYZ の Y のみを u1Fixed15 (Y * 32768 / 65535) で線形補間する。
+        # WTPT の Y=32768 (D50=65536 の 0.5 倍) に対し、scaled=[.2*kx, .05, .05*kz] を入力すると:
+        # - 補正あり (v4 mntr / v2 prtr): Y=0.05/0.5=0.1 → 0.1 * 32768 / 65535
+        # - 補正なし (v2 mntr / relative): Y=0.05       → 0.05 * 32768 / 65535
+        base = FORMS["mab-mba"][0]
+        target = [.2, .1, .05]
+        scaled = [v * k for v, k in zip(target, SCALE)]
+        with_corr = 0.1 * 32768 / 65535
+        without_corr = 0.05 * 32768 / 65535
+
+        for header_args, expected, other in (
+            ({"version": V4}, with_corr, without_corr),
+            ({"version": V2, "kind": b"prtr"}, with_corr, without_corr),
+            ({"version": V2}, without_corr, with_corr),
+        ):
+            with self.subTest(header=header_args):
+                data = header(base, **header_args)
+                _, reverse = _icc_profile(data, ABS)
+                _, back = _icc_profile(data)
+                self.assertAlmostEqual(reverse(scaled)[0], expected)
+                self.assertNotAlmostEqual(reverse(scaled)[0], other)
+                self.assertAlmostEqual(back(scaled)[0], without_corr)
 
 
 if __name__ == "__main__":
