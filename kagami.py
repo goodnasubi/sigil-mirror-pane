@@ -7413,7 +7413,7 @@ def parse_value(name, value, profiles=None):
                 result[name] = family.strip()
                 break
     elif match := BOX_PROPERTY.fullmatch(name):
-        words = [w if profiles and (CUSTOM_COLOR.search(w) or ("--" in w and "color-mix(" in w.lower())) else w.lower()
+        words = [w if profiles and "--" in w and ("color(" in w.lower() or "color-mix(" in w.lower()) else w.lower()
                  for w in box_words(original)]
         box_declaration(result, match, words, profiles)
     return result

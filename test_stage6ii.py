@@ -85,3 +85,13 @@ class CustomRelativeTests(unittest.TestCase):
                 '<div style="color:red;border:1px solid color(from currentColor --test b r g)">A</div>')
         row = next(r for r in layout(html.encode(), 320) if r["text"] == "A")
         self.assertEqual([edge[3] for edge in row["borders"][0][4]], ["#00ff00"] * 4)
+
+    def test_border_profile_case(self):
+        for name, ref, expected in (("--Test", "--Test", "#00ff00"),
+                                    ("--test", "--TEST", "#0000ff")):
+            with self.subTest(name=name, ref=ref):
+                html = (f'<style>{registered(name=name)}</style>'
+                        '<div style="border:1px solid blue;'
+                        f'border:1px solid color(from red {ref} b r g)">A</div>')
+                row = next(r for r in layout(html.encode(), 320) if r["text"] == "A")
+                self.assertEqual([edge[3] for edge in row["borders"][0][4]], [expected] * 4)
