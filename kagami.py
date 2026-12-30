@@ -1459,7 +1459,32 @@ def _icc_profile(data):
     # LUT は行列・TRC より優先する。逆変換は持たない。
     if b"A2B0" in tags:
         return _icc_lut(data, tags), None
+    if data[16:20] == b"GRAY":
+        return _icc_gray(data, tags), None
     return _icc_matrix(data, tags)
+
+
+def _icc_gray(data, tags):
+    # 段6il: ICC.1 の monochrome プロファイル。kTRC の値が PCS の無彩色成分で、
+    # XYZ なら D50 白色点の倍率、Lab なら L* / 100（a* = b* = 0）。逆変換は持たない。
+    pcs = data[20:24]
+    if pcs not in (b"XYZ ", b"Lab ") or any(name[:3] in (b"A2B", b"B2A", b"D2B", b"B2D") for name in tags):
+        raise ValueError
+    curve = _icc_curve(tags[b"kTRC"])[0]
+
+    def convert(values):
+        gray = curve(min(1.0, max(0.0, values[0])))
+        if not (math.isfinite(gray) and -0.0001 <= gray <= 1.0001):
+            raise ValueError
+        if pcs == b"XYZ ":
+            return [gray * white for white in LAB_D50]
+        return list(_lab_to_xyz50(gray * 100, 0.0, 0.0, clamp_l=False))
+
+    # 参照色が端点を使わなくても壊れた曲線は登録しない。
+    convert([0])
+    convert([1])
+    convert.channels = 1
+    return convert
 
 
 def _icc_matrix(data, tags):
