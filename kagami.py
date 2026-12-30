@@ -1388,21 +1388,16 @@ def _icc_tags(data):
     return tags
 
 
-def _icc_lut(data, tags):
-    # 段6ij: ICC.1 の lut8Type（mft1）・lut16Type（mft2）の A2B0。入力表 → 格子の多重線形補間
-    # → 出力表の順に適用し、PCS（XYZ か Lab）を XYZ D50 にする。表は展開せず必要な点だけ読む。
-    channels = {b"RGB ": 3, b"CMYK": 4}[data[16:20]]
-    pcs = data[20:24]
-    tag = tags[b"A2B0"]
+def _icc_table(tag, inputs, outputs):
+    # 段6ij・6im: ICC.1 の lut8Type（mft1）・lut16Type（mft2）。入力表 → 格子の多重線形補間
+    # → 出力表の順に適用する。表は展開せず必要な点だけ読む。戻り値は (幅が16ビットか, 行列, 適用関数)。
     if len(tag) < 48 or tag[:4] not in (b"mft1", b"mft2") or any(tag[4:8]):
         raise ValueError
     wide = tag[:4] == b"mft2"
-    inputs, outputs, grid, padding = tag[8:12]
-    # 8 ビットの PCSXYZ は定義が無い。行列は入力が XYZ の時だけ使うので、恒等に限る。
-    if (inputs != channels or outputs != 3 or grid < 2 or padding
-            or pcs not in (b"XYZ ", b"Lab ") or (pcs == b"XYZ " and not wide)
-            or struct.unpack_from(">9i", tag, 12) != (65536, 0, 0, 0, 65536, 0, 0, 0, 65536)):
+    grid, padding = tag[10:12]
+    if tag[8] != inputs or tag[9] != outputs or grid < 2 or padding:
         raise ValueError
+    matrix = struct.unpack_from(">9i", tag, 12)
     if wide:
         if len(tag) < 52:
             raise ValueError
@@ -1427,7 +1422,7 @@ def _icc_lut(data, tags):
         low = at(start + i * size)
         return low + (pos - i) * (at(start + (i + 1) * size) - low)
 
-    def convert(values):
+    def apply(values):
         corners = [(0, 1.0)]  # (格子点の番号, 重み)
         for channel, x in enumerate(values):
             y = sample(offset + channel * entries * size, entries, min(1.0, max(0.0, x)))
@@ -1437,10 +1432,30 @@ def _icc_lut(data, tags):
             stride = grid ** (inputs - 1 - channel)
             corners = [(node + (i + step) * stride, weight * part) for node, weight in corners
                        for step, part in ((0, 1.0 - (pos - i)), (1, pos - i))]
-        raw = []
+        result = []
         for channel in range(outputs):
             y = sum(weight * at(clut + (node * outputs + channel) * size) for node, weight in corners)
-            raw.append(sample(out_table + channel * out_entries * size, out_entries, min(1.0, y)) * full)
+            result.append(sample(out_table + channel * out_entries * size, out_entries, min(1.0, y)))
+        return result
+
+    return wide, matrix, apply
+
+
+_ICC_IDENTITY = (65536, 0, 0, 0, 65536, 0, 0, 0, 65536)
+
+
+def _icc_lut(data, tags):
+    # 段6ij: A2B0。PCS（XYZ か Lab）を XYZ D50 にする。
+    channels = {b"RGB ": 3, b"CMYK": 4}[data[16:20]]
+    pcs = data[20:24]
+    wide, matrix, apply = _icc_table(tags[b"A2B0"], channels, 3)
+    # 8 ビットの PCSXYZ は定義が無い。行列は入力が XYZ の時だけ使うので、恒等に限る。
+    if pcs not in (b"XYZ ", b"Lab ") or (pcs == b"XYZ " and not wide) or matrix != _ICC_IDENTITY:
+        raise ValueError
+    full = 65535 if wide else 255
+
+    def convert(values):
+        raw = [y * full for y in apply(values)]
         if pcs == b"XYZ ":
             return [v / 32768 for v in raw]
         # lut16Type の Lab は旧来の符号化（L* = 100 が 0xFF00、a*・b* = 0 が 0x8000）。
@@ -1454,11 +1469,46 @@ def _icc_lut(data, tags):
     return convert
 
 
+def _icc_lut_inverse(data, tags, channels):
+    # 段6im: B2A0。XYZ D50 を A2B0 と同じ PCS の符号化にして表を適用し、装置の成分を得る。
+    pcs = data[20:24]
+    wide, matrix, apply = _icc_table(tags[b"B2A0"], 3, channels)
+    # 行列は PCS が XYZ の時だけ使える（Lab では恒等）。
+    if (pcs == b"XYZ " and not wide) or (pcs == b"Lab " and matrix != _ICC_IDENTITY):
+        raise ValueError
+    rows = [[v / 65536 for v in matrix[i:i + 3]] for i in (0, 3, 6)]
+
+    def inverse(xyz):
+        if not all(math.isfinite(v) for v in xyz):
+            raise ValueError
+        if pcs == b"XYZ ":
+            encoded = [v * 32768 / 65535 for v in xyz]
+            encoded = [sum(k * v for k, v in zip(row, encoded)) for row in rows]
+        else:
+            fx, fy, fz = (_cbrt(t) if t > LAB_EPSILON else (LAB_KAPPA * t + 16.0) / 116.0
+                          for t in (v / white for v, white in zip(xyz, LAB_D50)))
+            lightness, a_axis, b_axis = 116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz)
+            if wide:
+                encoded = [v / 65535 for v in (lightness * 0xff00 / 100,
+                                               (a_axis + 128) * 256, (b_axis + 128) * 256)]
+            else:
+                encoded = [lightness / 100, (a_axis + 128) / 255, (b_axis + 128) / 255]
+        return tuple(min(1.0, max(0.0, v)) for v in apply(encoded))
+
+    return inverse
+
+
 def _icc_profile(data):
     tags = _icc_tags(data)
-    # LUT は行列・TRC より優先する。逆変換は持たない。
+    # LUT は行列・TRC より優先する。
     if b"A2B0" in tags:
-        return _icc_lut(data, tags), None
+        convert = _icc_lut(data, tags)
+        # B2A0 が無い・壊れている・形が合わない場合も、順方向の登録は残す。
+        try:
+            inverse = _icc_lut_inverse(data, tags, convert.channels)
+        except (KeyError, ValueError, struct.error):
+            inverse = None
+        return convert, inverse
     if data[16:20] == b"GRAY":
         return _icc_gray(data, tags), None
     return _icc_matrix(data, tags)
@@ -1542,27 +1592,27 @@ def _icc_matrix(data, tags):
     return convert, inverse
 
 
-def _profile_components(value):
-    # CSS Color 5 §5.3。行列型 RGB の各列に一意に対応する名前だけを束縛する。
-    names = [part.strip() for part in value.split(",", 3)]
-    if len(names) != 3 or not all(re.fullmatch(IDENT, name) for name in names):
+def _profile_components(value, count=3):
+    # CSS Color 5 §5.3。装置の各成分に一意に対応する名前だけを束縛する。
+    names = [part.strip() for part in value.split(",", count)]
+    if len(names) != count or not all(re.fullmatch(IDENT, name) for name in names):
         return None
     try:
         names = tuple(css_decode(name).lower() for name in names)
     except ValueError:
         return None
-    if len(set(names)) != 3 or {"none", "alpha"}.intersection(names):
+    if len(set(names)) != count or {"none", "alpha"}.intersection(names):
         return None
     return names
 
 
 def _embedded_profile(block):
-    components = None
+    declared = []
     url = None
     for part, nested in css_parts(block):
         name, _, value = part.partition(":")
         if nested is None and name.strip().lower() == "components":
-            components = _profile_components(value) or components
+            declared.append(value)
         if nested is None and name.strip().lower() == "src":
             match = re.fullmatch(r"""url\(\s*(?:"([^"\n\r]*)"|'([^'\n\r]*)'|([^\s"'()]+))\s*\)""",
                                  value.strip(), re.I)
@@ -1574,7 +1624,12 @@ def _embedded_profile(block):
     raw = re.sub(rb"%([0-9a-fA-F]{2})", lambda m: bytes([int(m[1], 16)]), payload.encode("ascii"))
     if header.lower().endswith(";base64"):
         raw = base64.b64decode(raw, validate=True)
-    return (*_icc_profile(raw), components)
+    convert, inverse = _icc_profile(raw)
+    count = getattr(convert, "channels", 3)
+    components = None
+    for value in declared:
+        components = _profile_components(value, count) or components
+    return convert, inverse, components
 
 
 CUSTOM_COLOR = re.compile(r"(?<![\w-])color\(\s*(?=--)", re.I)
@@ -3547,9 +3602,15 @@ def _parse_relative_color(sides, head_tokens, depth=1, current_color=None, used_
         channel_names = ("x", "y", "z")
     else:
         return None
+    count = getattr(forward, "channels", 3)
+    # 段6im: 4成分は、基色を XYZ D50 で解析してから逆変換する（欠落は 0）。
+    if forward is None:
+        origin_target = space
+    else:
+        origin_target = inverse if count == 3 else "xyz-d50"
     origin_used_current = [False]
     origin = _parse_color_to_srgb(
-        head_tokens[1], target=inverse if forward is not None else space, depth=depth,
+        head_tokens[1], target=origin_target, depth=depth,
         current_color=current_color, scheme=scheme, used_current=origin_used_current, profiles=profiles
     )
     if origin is None:
@@ -3557,16 +3618,16 @@ def _parse_relative_color(sides, head_tokens, depth=1, current_color=None, used_
     if origin_used_current[0] and used_current is not None:
         used_current[0] = True
     deferred = current_color is None and origin_used_current[0]
-    orig_c0, orig_c1, orig_c2, orig_alpha = origin
-    if any(c is not None and not math.isfinite(c) for c in (orig_c0, orig_c1, orig_c2)):
+    *orig, orig_alpha = origin
+    if any(c is not None and not math.isfinite(c) for c in orig):
         return None
+    if count != 3:
+        try:
+            orig = inverse([c or 0.0 for c in orig])
+        except (ValueError, OverflowError):
+            return None
     allowed = (*channel_names, "alpha")
-    keywords = {
-        channel_names[0]: orig_c0,
-        channel_names[1]: orig_c1,
-        channel_names[2]: orig_c2,
-        "alpha": orig_alpha,
-    }
+    keywords = {**dict(zip(channel_names, orig)), "alpha": orig_alpha}
     channels = []
     for token in head_tokens[3:]:
         ok, val = _parse_relative_polar_channel(
@@ -3574,7 +3635,7 @@ def _parse_relative_color(sides, head_tokens, depth=1, current_color=None, used_
         )
         if not ok:
             return None
-        if len(channels) < 3:
+        if len(channels) < count:
             channels.append(val)
     if alpha_token is None:
         alpha = orig_alpha
@@ -3588,7 +3649,7 @@ def _parse_relative_color(sides, head_tokens, depth=1, current_color=None, used_
     if forward is not None:
         # §5.1: 不足分は 0、余分な値も構文検証する。段6ih と同じ逆変換を
         # target に渡し、計算後にだけ段6if の順方向変換で XYZ D50 に戻す。
-        channels.extend([0.0] * (3 - len(channels)))
+        channels.extend([0.0] * (count - len(channels)))
         try:
             channels = forward([0.0 if c is None else c for c in channels])
         except (ValueError, OverflowError):
@@ -4661,6 +4722,16 @@ def _serialize_mixed(space, coords, alpha, missing):
 
 
 def _interpolate_mix_pair(c1, c2, w1, w2, space, hue_method):
+    if len(c1) > 4:
+        # 段6im: 4成分の装置色。欠落はアルファだけで、扱いは下の直交座標と同じ。
+        a1, a2 = c1[-1], c2[-1]
+        a1, a2 = (a2 if a1 is None else a1), (a1 if a2 is None else a2)
+        a_interp = None if a1 is None else (a1 if a1 == a2 else w1 * a1 + w2 * a2)
+        if not a_interp:
+            out = [w1 * v1 + w2 * v2 for v1, v2 in zip(c1[:-1], c2[:-1])]
+        else:
+            out = [(w1 * v1 * a1 + w2 * v2 * a2) / a_interp for v1, v2 in zip(c1[:-1], c2[:-1])]
+        return (*out, a_interp)
     # CSS Color 4 §13.4: 片方だけ欠落（None）の成分は他方の成分値で補う。
     r1, g1, b1, a1 = c1
     r2, g2, b2, a2 = c2
@@ -4758,8 +4829,12 @@ def _mix_colors(value, depth, current_color=None, used_current=None, scheme="lig
     else:
         space = "oklab"
         color_parts = parts
+    # 段6im: 4成分は、各色を XYZ D50 で解析してから逆変換する。
+    wide_custom = getattr(custom_forward, "channels", 3) != 3
     target = (
-        custom_inverse
+        "xyz-d50"
+        if wide_custom
+        else custom_inverse
         if custom_inverse is not None
         else (
             space
@@ -4810,6 +4885,11 @@ def _mix_colors(value, depth, current_color=None, used_current=None, scheme="lig
     total = sum(raw_pcts)
     alpha_mult = 1.0 if (omitted or total >= 100.0) else total / 100.0
     colors = [color for color, _ in items]
+    if wide_custom:
+        try:
+            colors = [(*custom_inverse([c or 0.0 for c in color[:3]]), color[3]) for color in colors]
+        except (OverflowError, ValueError):
+            return None
     if space == "srgb-linear":
         # sRGB と Display P3 は同じ伝達関数を使う。欠落とアルファは変換しない。
         def linearize(color):
@@ -4835,11 +4915,11 @@ def _mix_colors(value, depth, current_color=None, used_current=None, scheme="lig
         if acc_color is None:
             return None
         acc_pct = combined
-    r, g, b, a_interp = acc_color
-    if any(v is not None and not math.isfinite(v) for v in (r, g, b)):
+    *coords, a_interp = acc_color
+    if any(v is not None and not math.isfinite(v) for v in coords):
         return None
-    missing = (r is None, g is None, b is None)
-    out_rgb = [0.0 if v is None else v for v in (r, g, b)]
+    missing = tuple(v is None for v in coords)
+    out_rgb = [0.0 if v is None else v for v in coords]
     if custom_forward is not None and not all(missing):
         try:
             xyz50 = custom_forward(out_rgb)
