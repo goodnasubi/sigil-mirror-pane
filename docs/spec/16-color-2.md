@@ -994,3 +994,12 @@
 - 形式別検査の `wtpt` を `62289, 32768, 71372`（X・Z は D65、Y は ICC PCS D50 の `65536` に対し `32768` で倍率 `0.5`）へ差し替え、全 3 軸の倍率を `1` 以外にした。`MBA_GRAY` は PCSXYZ の Y を `u1Fixed15`（`Y × 32768 / 65535`）で線形補間するため、入力 `Y = 0.05` に対し補正あり（v4 以上 `mntr`・v2 他クラス）は `0.1 × 32768 / 65535`、補正なし（v2 `mntr`・relative）は `0.05 × 32768 / 65535` となり、補正欠落や誤適用を手計算値で識別できる。
 - 文書試験（`test_document`）は現実の v2 sRGB 風プロファイルの回帰として D65 `wtpt` のまま維持し、本体 `kagami.py`・順方向・他形式（行列型・`kTRC` 型・`mft1`・`mft2`）・v4 以上・`mntr` 以外・absolute 以外・`wtpt` 欠落・破損時の既存挙動は変更しない。
 - 回帰試験は `test_stage6is.py`。外部取得なし・隔離・各上限は維持。RGB・CMYK・GRAY 以外の装置色空間、厳密なガマットマッピング、背景画像、複数の半透明祖先の厳密なグループ合成は未対応。
+
+## 段6iu　Lab・XYZ 装置色空間の LUT 型 ICC
+
+- ヘッダの装置色空間が `Lab `・`XYZ ` のときも 3 成分の LUT を登録する。[CSS Color 5 の color() と Custom Color Spaces](https://github.com/w3c/csswg-drafts/blob/main/css-color-5/Overview.bs) に従い、`color(--名前 …)` の数値は 0〜1（100% = 1）に収める。不足は末尾を 0 で補い、余りは無視し、成分なしは無効。
+- 装置側は符号化済みの表の座標を直接渡し、逆表の出力も 0〜1 で返す。これは Kagami の写像方針。例えば Lab の 0.5 を L* = 0.5 と解釈したり、XYZ の 0.5 をさらに半分にしたりしない。PCS 側だけで次の物理量との変換を行う。
+- Lab PCS の L* は 0〜100、a*・b* は −128〜127。`mAB`・`mBA` と `mft1` の正規化値は L*/100、(a*+128)/255、(b*+128)/255。`mft2` はこれらの値に 0xFF00/65535 を掛ける。XYZ PCS は各成分に 32768/65535 を掛ける（u1Fixed15）。順方向はこれらの式を逆に解く。8 ビットの `mft1` は従来どおり Lab PCS のみ。
+- `mft1`・`mft2` の行列は入力空間が XYZ の場合だけ非恒等を許し、入力表の前に適用する。順方向は装置、逆方向は PCS で判定する。段6iq〜6it の意図別 A2B/B2A 選択と absolute の XYZ D50 境界での媒体白色点補正を維持する。順表破損時は登録せず、逆表だけの破損時は順変換を残す。
+- [ICC.1:2022](https://www.color.org/specification/ICC.1-2022-05.pdf) と CSS 仕様サイトは HTTP 403 で取得できず、上記 W3C 原稿、Little CMS の [Lab・XYZ 符号化](https://github.com/mm2/Little-CMS/blob/master/src/cmspcs.c)・[LUT の行列と表の順序](https://github.com/mm2/Little-CMS/blob/master/src/cmstypes.c)、既存の段6ij・6im・6io・6ip と照合した。
+- 回帰試験は `test_stage6iu.py`。外部取得なし・隔離・各上限は維持。RGB・CMYK・GRAY・Lab・XYZ 以外の装置色空間、厳密なガマットマッピング、背景画像、複数の半透明祖先の厳密なグループ合成は未対応。
