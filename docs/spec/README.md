@@ -23,7 +23,7 @@
 | [13-aspect-and-tables.md](13-aspect-and-tables.md) | 段6dp〜段6ei。grid列の内在寸法、表セルの指定幅、自動レイアウトの表の寸法、セル・行・列の余白と枠。 |
 | [14-tables-3.md](14-tables-3.md) | 段6ej〜段6ex。inline-tableの罫線競合、表の幅・高さ、セルの背景色、vertical-alignとセル枠。 |
 | [15-color-1.md](15-color-1.md) | 段6ey〜段6fb。rgb()/rgba()、16進アルファ、hsl()/hsla()、hwb()。 |
-| [16-color-2.md](16-color-2.md) | 段6fc〜段6iu。Lab・XYZ 装置色空間の LUT 型 ICC、absolute-colorimetricの媒体白色点補正、rendering-intentによるICCタグ選択、mBA（lutBToAType）逆変換ICC、mAB（lutAToBType）順方向ICC、GRAYのLUT型ICC、B2AによるLUT型カスタム色の逆変換、GRAY ICCのカスタム色空間、行列型カスタム色の成分数（不足は0・余りは無視）、LUT型（RGB・CMYK）ICCのカスタム色空間、相対色の結果へのカスタム色空間指定、color-mix(in --名前, …) のカスタム補間色空間指定、カスタム色の color-mix()・相対色・light-dark() 接続、埋め込み行列型 ICC のカスタム色空間、JS許可状態のscriptingメディアクエリ反映、round()・mod()・rem()、hypot()・log()・exp()、pow()・sqrt()、scriptingメディアクエリ、数学定数 pi・e、abs()・sign()、8ビット直列化の.5丸めの是正、百分率どうしの除算、三角関数（sin()・cos()・tan()・asin()・acos()・atan()・atan2()）、inverted-colors・prefers-reduced-data・prefers-reduced-transparency・prefers-reduced-motion・prefers-contrast・forced-colors・prefers-color-schemeのメディアクエリ、light-dark()とcolor-scheme、min()・max()・clamp()、color-mix()の割合のcalc()、色成分の数値と百分率の加減算・非有限値、絶対rgb()・rgba()・hsl()・hsla()・hwb()・lab()・lch()・oklab()・oklch()・color()のcalc()、lch()、oklab()、oklch()、color()各色空間、rec2020ガンマ2.4是正、none成分、color-mix()、相対色rgb()・hsl()・hwb()・lab()・lch()・oklab()・oklch()・color()。 |
+| [16-color-2.md](16-color-2.md) | 段6fc〜段6iv。その他の3成分装置色空間の LUT 型 ICC、Lab・XYZ 装置色空間の LUT 型 ICC、absolute-colorimetricの媒体白色点補正、rendering-intentによるICCタグ選択、mBA（lutBToAType）逆変換ICC、mAB（lutAToBType）順方向ICC、GRAYのLUT型ICC、B2AによるLUT型カスタム色の逆変換、GRAY ICCのカスタム色空間、行列型カスタム色の成分数（不足は0・余りは無視）、LUT型（RGB・CMYK）ICCのカスタム色空間、相対色の結果へのカスタム色空間指定、color-mix(in --名前, …) のカスタム補間色空間指定、カスタム色の color-mix()・相対色・light-dark() 接続、埋め込み行列型 ICC のカスタム色空間、JS許可状態のscriptingメディアクエリ反映、round()・mod()・rem()、hypot()・log()・exp()、pow()・sqrt()、scriptingメディアクエリ、数学定数 pi・e、abs()・sign()、8ビット直列化の.5丸めの是正、百分率どうしの除算、三角関数（sin()・cos()・tan()・asin()・acos()・atan()・atan2()）、inverted-colors・prefers-reduced-data・prefers-reduced-transparency・prefers-reduced-motion・prefers-contrast・forced-colors・prefers-color-schemeのメディアクエリ、light-dark()とcolor-scheme、min()・max()・clamp()、color-mix()の割合のcalc()、色成分の数値と百分率の加減算・非有限値、絶対rgb()・rgba()・hsl()・hsla()・hwb()・lab()・lch()・oklab()・oklch()・color()のcalc()、lch()、oklab()、oklch()、color()各色空間、rec2020ガンマ2.4是正、none成分、color-mix()、相対色rgb()・hsl()・hwb()・lab()・lch()・oklab()・oklch()・color()。 |
 
 ## 段番号からの索引
 
@@ -295,3 +295,4 @@
 | 段6is　v4 未満の表示用（`mntr`）プロファイルの媒体白色点は D50 とみなす | [16-color-2.md](16-color-2.md) |
 | 段6it　`mab-mba` 逆方向の媒体白色点補正検査を Y も異なる `wtpt` で強化 | [16-color-2.md](16-color-2.md) |
 | 段6iu　Lab・XYZ 装置色空間の LUT 型 ICC | [16-color-2.md](16-color-2.md) |
+| 段6iv　その他の3成分装置色空間の LUT 型 ICC | [16-color-2.md](16-color-2.md) |
