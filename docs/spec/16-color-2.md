@@ -886,3 +886,11 @@
 - 未対応: 相対色の結果がカスタム色空間の指定と `components` 記述子、LUT 型・CMYK 等の ICC、外部 URL 取得、厳密なガマットマッピング、背景画像、複数の半透明祖先を含む厳密なグループ合成、一般ページスクリプトの実行範囲の拡張。
 
 
+
+## 段6ii　`components` と相対色の結果色空間
+
+- [CSS Color 5 §5.1](https://drafts.csswg.org/css-color-5/#relative-color-function)・[§5.2〜5.3](https://drafts.csswg.org/css-color-5/#at-profile) に基づき、段6if の埋め込み行列型 RGB ICC に `components: r, g, b` を指定すると、`color(from red --test b r g)` のように基色の成分を並べ替えられる。線形 sRGB 原色の例では結果は緑になる。
+- 記述子はコンマ区切りの `<ident>#` で、`none` は仕様上無効。Kagami では RGB の列順に一意に束縛するため、大小文字を区別せず異なる3名を要求し、アルファと衝突する `alpha` を除く。プロファイル名は大小文字を区別する。記述子が無効でも単体色と補間には影響しない。
+- [§4.1〜4.2](https://drafts.csswg.org/css-color-5/#relative-syntax)・[§10.2](https://drafts.csswg.org/css-color-5/#resolving-rcs) に沿い、段6ih の逆行列・逆 TRC で得た成分を数値（1 が 100%）として束縛する。式内では `pi` 等の定数が優先する。アルファ省略時は基色から継承し、既存の相対色と同様に `alpha` で参照できる。結果の色成分は1個以上で、不足分と変換時の `none` は 0、余剰分は検証後に無視する。負値や 1 超も受け付け、段6if の順方向 TRC 入力で 0〜1 に収めて XYZ D50 に変換する。
+- 有効な記述子がない場合や未定義・外部 URL のみ・破損・上限超過・非対応・逆変換不能の場合は相対色を含む宣言全体を無効とする。`color-mix()`、`light-dark()`、相対色の入れ子は従来どおり合計8段まで。変数、枠線略記、表セルの下地と `opacity` は既存経路を使う。
+- 外部取得、LUT 型・CMYK 等の ICC、厳密なガマットマッピング、背景画像、複数の半透明祖先を含む厳密なグループ合成は未対応。安全上限、隔離、ページスクリプトの実行範囲は変更しない。

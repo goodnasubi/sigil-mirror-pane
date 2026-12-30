@@ -1439,10 +1439,27 @@ def _icc_matrix(data):
     return convert, inverse
 
 
+def _profile_components(value):
+    # CSS Color 5 §5.3。行列型 RGB の各列に一意に対応する名前だけを束縛する。
+    names = [part.strip() for part in value.split(",", 3)]
+    if len(names) != 3 or not all(re.fullmatch(IDENT, name) for name in names):
+        return None
+    try:
+        names = tuple(css_decode(name).lower() for name in names)
+    except ValueError:
+        return None
+    if len(set(names)) != 3 or {"none", "alpha"}.intersection(names):
+        return None
+    return names
+
+
 def _embedded_profile(block):
+    components = None
     url = None
     for part, nested in css_parts(block):
         name, _, value = part.partition(":")
+        if nested is None and name.strip().lower() == "components":
+            components = _profile_components(value) or components
         if nested is None and name.strip().lower() == "src":
             match = re.fullmatch(r"""url\(\s*(?:"([^"\n\r]*)"|'([^'\n\r]*)'|([^\s"'()]+))\s*\)""",
                                  value.strip(), re.I)
@@ -1454,7 +1471,7 @@ def _embedded_profile(block):
     raw = re.sub(rb"%([0-9a-fA-F]{2})", lambda m: bytes([int(m[1], 16)]), payload.encode("ascii"))
     if header.lower().endswith(";base64"):
         raw = base64.b64decode(raw, validate=True)
-    return _icc_matrix(raw)
+    return (*_icc_matrix(raw), components)
 
 
 CUSTOM_COLOR = re.compile(r"(?<![\w-])color\(\s*(?=--)", re.I)
@@ -1807,8 +1824,8 @@ def _split_top_level_slash(text):
 
 
 _REL_RGB_CALC_NUM = re.compile(r"([+-]?(?:[0-9]+(?:\.[0-9]+)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)(%|[A-Za-z_][A-Za-z0-9_-]*)?")
-_REL_RGB_CALC_IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_-]*")
-_COLOR_CALC_CONSTANTS = {"pi": math.pi, "e": math.e, "infinity": math.inf, "nan": math.nan}
+_REL_RGB_CALC_IDENT = re.compile(r"(?:--|-?[^\W\d])[\w-]*")
+_COLOR_CALC_CONSTANTS = {"pi": math.pi, "e": math.e, "infinity": math.inf, "-infinity": -math.inf, "nan": math.nan}
 
 
 _ANGLE_UNITS = ("deg", "grad", "rad", "turn")
@@ -2467,10 +2484,7 @@ def _eval_color_calc(
                 return None
             tokens.append((ch,))
             i += 1
-        elif expr_body[i:i + 9].lower() == "-infinity":
-            tokens.append(("num", -math.inf, "n"))
-            i += 9
-        elif ch.isdigit() or ch in ".+-":
+        elif ch.isdigit() or ch in ".+" or (ch == "-" and not _REL_RGB_CALC_IDENT.match(expr_body, i)):
             match = _REL_RGB_CALC_NUM.match(expr_body, i)
             if not match:
                 return None
@@ -3394,7 +3408,7 @@ _PREDEFINED_XYZ_SPACES = ("xyz", "xyz-d50")
 
 
 def _parse_relative_color(sides, head_tokens, depth=1, current_color=None, used_current=None, scheme="light", profiles=None):
-    if depth > MAX_COLOR_MIX_DEPTH or len(head_tokens) != 6:
+    if depth > MAX_COLOR_MIX_DEPTH or len(head_tokens) < 4:
         return None
     alpha_token = None
     if len(sides) == 2:
@@ -3404,7 +3418,17 @@ def _parse_relative_color(sides, head_tokens, depth=1, current_color=None, used_
         alpha_token = alpha_tokens[0]
     raw_space = head_tokens[2].lower()
     space = "xyz" if raw_space == "xyz-d65" else raw_space
-    if space in _PREDEFINED_RGB_SPACES:
+    forward = None
+    if raw_space.startswith("--"):
+        try:
+            _, forward, inverse, channel_names = (profiles or {})[custom_name(head_tokens[2])]
+        except (KeyError, ValueError):
+            return None
+        if inverse is None or channel_names is None:
+            return None
+    elif len(head_tokens) != 6:
+        return None
+    elif space in _PREDEFINED_RGB_SPACES:
         channel_names = ("r", "g", "b")
     elif space in _PREDEFINED_XYZ_SPACES:
         channel_names = ("x", "y", "z")
@@ -3412,7 +3436,8 @@ def _parse_relative_color(sides, head_tokens, depth=1, current_color=None, used_
         return None
     origin_used_current = [False]
     origin = _parse_color_to_srgb(
-        head_tokens[1], target=space, depth=depth, current_color=current_color, scheme=scheme, used_current=origin_used_current, profiles=profiles
+        head_tokens[1], target=inverse if forward is not None else space, depth=depth,
+        current_color=current_color, scheme=scheme, used_current=origin_used_current, profiles=profiles
     )
     if origin is None:
         return None
@@ -3430,13 +3455,14 @@ def _parse_relative_color(sides, head_tokens, depth=1, current_color=None, used_
         "alpha": orig_alpha,
     }
     channels = []
-    for token in head_tokens[3:6]:
+    for token in head_tokens[3:]:
         ok, val = _parse_relative_polar_channel(
             token, keywords, allowed, is_hue=False, max_value=1.0, unbounded=True, deferred=deferred
         )
         if not ok:
             return None
-        channels.append(val)
+        if len(channels) < 3:
+            channels.append(val)
     if alpha_token is None:
         alpha = orig_alpha
     else:
@@ -3446,6 +3472,15 @@ def _parse_relative_color(sides, head_tokens, depth=1, current_color=None, used_
         if not ok_alpha:
             return None
         alpha = None if alpha_val is None else max(0.0, min(1.0, alpha_val))
+    if forward is not None:
+        # §5.1: 不足分は 0、余分な値も構文検証する。段6ih と同じ逆変換を
+        # target に渡し、計算後にだけ段6if の順方向変換で XYZ D50 に戻す。
+        channels.extend([0.0] * (3 - len(channels)))
+        try:
+            channels = forward([0.0 if c is None else c for c in channels])
+        except (ValueError, OverflowError):
+            return None
+        space = "xyz-d50"
     return space, channels[0], channels[1], channels[2], alpha
 
 
@@ -4585,7 +4620,7 @@ def _mix_colors(value, depth, current_color=None, used_current=None, scheme="lig
             if len(method_tokens) != 2 or not profiles:
                 return None
             try:
-                _, custom_forward, custom_inverse = profiles[custom_name(raw_space)]
+                _, custom_forward, custom_inverse, _ = profiles[custom_name(raw_space)]
             except (KeyError, ValueError):
                 return None
             if custom_inverse is None:
@@ -8650,12 +8685,12 @@ class Stylesheet:
                         self.profile_count += 1
                         try:
                             name = custom_name(profile[1])
-                            convert, inverse = _embedded_profile(block)
+                            convert, inverse, components = _embedded_profile(block)
                         except (KeyError, ValueError, OverflowError, struct.error):
                             continue
                         order = layer + (LAYER_TOP,)
                         if name not in self.profiles or order >= self.profiles[name][0]:
-                            self.profiles[name] = order, convert, inverse
+                            self.profiles[name] = order, convert, inverse, components
                             self.ready = False
                     continue
                 if depth >= MEDIA_DEPTH:
