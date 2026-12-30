@@ -876,3 +876,13 @@
 - プロファイルの上限と信頼境界（外部取得なし）は変更しない。回帰試験は `test_stage6ig.py`。
 - 未対応は LUT 型・CMYK 等の ICC、上の2つの指定、厳密なガマットマッピング、背景画像、複数の半透明祖先を含む厳密なグループ合成。
 
+## 段6ih　`color-mix(in --名前, …)` 補間色空間指定へのカスタム色空間接続
+
+- [CSS Color 5 §3](https://www.w3.org/TR/css-color-5/#color-mix)（§3.1〜3.5 `color-mix()`）・[§5.2〜5.3](https://www.w3.org/TR/css-color-5/#custom-color)（カスタム色空間と `@color-profile`）・[§9.1](https://www.w3.org/TR/css-color-5/#interpolation-space)（`<color-interpolation-method>` の `<custom-color-space>`）・[§10.1](https://www.w3.org/TR/css-color-5/#resolving-mix) および [CSS Color 4 §13](https://www.w3.org/TR/css-color-4/#interpolation) に基づき、`color-mix(in --名前, 色1 [割合], 色2 [割合], …)` で段6ifが登録した埋め込み行列型 RGB ICC プロファイル（`data:` URL のみ）の色空間を補間色空間に指定できるようにした。
+- プロファイル名 `--名前` は大文字・小文字を区別し、後置定義・`var()`・`border` 等の略記・`currentcolor`・`light-dark()`・相対色構文の起源色・入れ子の `color-mix()`（既存の深さ上限 `MAX_COLOR_MIX_DEPTH = 8` を共有）でも同じ経路で解決する。`<custom-color-space>` は極座標ではないため、色相補間法（`shorter hue` 等）を併記した指定は無効とする。
+- 逆変換は各入力色の XYZ D50 値に `rXYZ`・`gXYZ`・`bXYZ` 列行列の逆行列を掛けて線形 RGB を得て、各チャネルの逆 TRC を適用する。プロファイル色域外の線形成分（負値・1超え）は、ICC Matrix/TRC の定義域および段6ifの順方向変換（入力を 0〜1 に収める扱い）と整合させ `[0, 1]` へ切り詰める。補間（割合正規化・欠落成分 `none` の継承・アルファ事前乗算・`alpha_mult`）の後、順方向変換で XYZ D50 へ戻し、既存の sRGB 変換・アルファ・`opacity`・表セル下地合成へ接続する。
+- 逆 TRC は `curv`（恒等・単一ガンマ・非減少かつ定数でない 16 ビット表の二分探索）と `para`（型 0〜4 のうち単調かつ接続点が逆転しない曲線）を対象とする。特異行列または逆が一意に定まらない TRC を持つプロファイルは、段6ifの順方向 `color(--名前 …)` の登録は維持しつつ、補間色空間に指定された場合のみ宣言全体を無効化する。
+- 未定義名、外部 URL のみの `src`（取得しない）、破損・上限超過・行列型でない ICC、逆変換不能なプロファイルを補間色空間に指定した宣言はフォールバックを効かせ、`ViewerError` にしない。段6ifの上限（URL 32,768 文字・復号後 24,576 バイト・定義候補 16 件・タグ 128 件）と信頼境界（サブリソース取得なし・隔離・既存 `MAX_*`）は変更しない。回帰試験は `test_stage6ih.py`（未対応代表例だった `test_stage6if.py`・`test_stage6ig.py` の `color-mix(in --test, …)` は色相補間法付きの無効形へ差し替えた）。
+- 未対応: 相対色の結果がカスタム色空間の指定と `components` 記述子、LUT 型・CMYK 等の ICC、外部 URL 取得、厳密なガマットマッピング、背景画像、複数の半透明祖先を含む厳密なグループ合成、一般ページスクリプトの実行範囲の拡張。
+
+

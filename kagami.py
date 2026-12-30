@@ -1254,7 +1254,8 @@ ICC_TAG_LIMIT = 128
 
 
 def _icc_curve(tag):
-    # ICC curveType。共有タグの表は展開せず、必要な隣接 2 点だけ読む。
+    # ICC curveType / parametricCurveType。順変換と（単調で逆が一意な場合の）逆変換を返す。
+    # 共有タグの表は展開せず、必要な点だけ読む。
     if len(tag) < 12 or any(tag[4:8]):
         raise ValueError
     if tag[:4] == b"curv":
@@ -1262,12 +1263,13 @@ def _icc_curve(tag):
         if len(tag) != 12 + count * 2:
             raise ValueError
         if not count:
-            return lambda x: x
+            return (lambda x: x), (lambda y: y)
         if count == 1:
             gamma = struct.unpack_from(">H", tag, 12)[0] / 256
             if not gamma:
                 raise ValueError
-            return lambda x: x ** gamma
+            inv_gamma = 1.0 / gamma
+            return (lambda x: x ** gamma), (lambda y: y ** inv_gamma)
 
         def sample(x):
             pos = x * (count - 1)
@@ -1275,7 +1277,37 @@ def _icc_curve(tag):
             a, b = struct.unpack_from(">HH", tag, 12 + 2 * i)
             return (a + (pos - i) * (b - a)) / 65535
 
-        return sample
+        # 逆変換は非減少かつ定数でない表（v[0] < v[-1]）のみ受理する。
+        prev = struct.unpack_from(">H", tag, 12)[0]
+        first = prev
+        monotonic = True
+        for i in range(1, count):
+            cur = struct.unpack_from(">H", tag, 12 + 2 * i)[0]
+            if cur < prev:
+                monotonic = False
+                break
+            prev = cur
+        if not monotonic or prev <= first:
+            return sample, None
+        last = prev
+
+        def inv_sample(y):
+            scaled = y * 65535.0
+            if scaled <= first:
+                return 0.0
+            if scaled >= last:
+                return 1.0
+            lo, hi = 0, count - 1
+            while lo + 1 < hi:
+                mid = (lo + hi) // 2
+                if struct.unpack_from(">H", tag, 12 + 2 * mid)[0] < scaled:
+                    lo = mid
+                else:
+                    hi = mid
+            a, b = struct.unpack_from(">HH", tag, 12 + 2 * lo)
+            return (lo + (scaled - a) / (b - a)) / (count - 1)
+
+        return sample, inv_sample
     if tag[:4] != b"para":
         raise ValueError
     kind, reserved = struct.unpack_from(">HH", tag, 8)
@@ -1286,15 +1318,50 @@ def _icc_curve(tag):
     gamma, a, b, c, d, e, f = params + [0] * (7 - n)
     if gamma <= 0 or (kind and a <= 0):
         raise ValueError
+    inv_gamma = 1.0 / gamma
     if kind == 0:
-        return lambda x: x ** gamma
+        return (lambda x: x ** gamma), (lambda y: y ** inv_gamma)
     if kind <= 2:
-        return lambda x: math.pow(max(0, a * x + b), gamma) + c
+        fwd = lambda x: math.pow(max(0, a * x + b), gamma) + c
+        if a + b <= 0:
+            return fwd, None
+        floor_x = max(0.0, -b / a)
+
+        def inv_pow(y):
+            if y <= c:
+                return min(1.0, floor_x)
+            return max(0.0, min(1.0, (math.pow(y - c, inv_gamma) - b) / a))
+
+        return fwd, inv_pow
 
     def piecewise(x):
         return math.pow(a * x + b, gamma) + e if x >= d else c * x + f
 
-    return piecewise
+    if d <= 0:
+        if b < 0:
+            return piecewise, None
+        inv_pw = lambda y: max(0.0, min(1.0, (math.pow(max(0.0, y - e), inv_gamma) - b) / a))
+        return piecewise, inv_pw
+    if d >= 1:
+        if c <= 0:
+            return piecewise, None
+        inv_pw = lambda y: max(0.0, min(1.0, (y - f) / c))
+        return piecewise, inv_pw
+    if c < 0 or a * d + b < 0:
+        return piecewise, None
+    y_lin = c * d + f
+    y_pow = math.pow(a * d + b, gamma) + e
+    if y_lin > y_pow + 0.0001 or piecewise(0.0) >= piecewise(1.0):
+        return piecewise, None
+
+    def inv_piecewise(y):
+        if y >= y_pow:
+            return max(d, min(1.0, (math.pow(max(0.0, y - e), inv_gamma) - b) / a))
+        if c > 0 and y <= y_lin:
+            return max(0.0, min(d, (y - f) / c))
+        return d
+
+    return piecewise, inv_piecewise
 
 
 def _icc_matrix(data):
@@ -1322,12 +1389,15 @@ def _icc_matrix(data):
         end = stop
     columns = []
     curves = []
+    inv_curves = []
     for channel in (b"r", b"g", b"b"):
         xyz = tags[channel + b"XYZ"]
         if xyz[:8] != b"XYZ " + bytes(4):
             raise ValueError
         columns.append(tuple(v / 65536 for v in struct.unpack(">iii", xyz[8:])))
-        curves.append(_icc_curve(tags[channel + b"TRC"]))
+        fwd_curve, inv_curve = _icc_curve(tags[channel + b"TRC"])
+        curves.append(fwd_curve)
+        inv_curves.append(inv_curve)
 
     def convert(values):
         linear = [curve(min(1, max(0, x))) for curve, x in zip(curves, values)]
@@ -1339,7 +1409,34 @@ def _icc_matrix(data):
     # 参照色が端点を使わなくても壊れた曲線は登録しない。
     convert([0] * 3)
     convert([1] * 3)
-    return convert
+
+    # 段6ih: 補間色空間指定用の逆変換（XYZ D50 → 線形 RGB → 符号化 RGB）。
+    # 特異行列または逆 TRC が一意でないプロファイルでは inverse=None とし、順方向登録は維持する。
+    inverse = None
+    if all(inv_curves):
+        r0, r1, r2 = zip(*columns)
+        c00 = r1[1] * r2[2] - r1[2] * r2[1]
+        c01 = r1[2] * r2[0] - r1[0] * r2[2]
+        c02 = r1[0] * r2[1] - r1[1] * r2[0]
+        det = r0[0] * c00 + r0[1] * c01 + r0[2] * c02
+        if math.isfinite(det) and abs(det) > 1e-12:
+            inv_rows = (
+                (c00 / det, (r0[2] * r2[1] - r0[1] * r2[2]) / det, (r0[1] * r1[2] - r0[2] * r1[1]) / det),
+                (c01 / det, (r0[0] * r2[2] - r0[2] * r2[0]) / det, (r0[2] * r1[0] - r0[0] * r1[2]) / det),
+                (c02 / det, (r0[1] * r2[0] - r0[0] * r2[1]) / det, (r0[0] * r1[1] - r0[1] * r1[0]) / det),
+            )
+
+            def inverse(xyz):
+                linear = [sum(v * c for v, c in zip(row, xyz)) for row in inv_rows]
+                if not all(math.isfinite(x) for x in linear):
+                    raise ValueError
+                # ICC Matrix/TRC の定義域と段6if の順方向（0〜1 切り詰め）に揃える。
+                encoded = [inv(min(1.0, max(0.0, x))) for inv, x in zip(inv_curves, linear)]
+                if not all(math.isfinite(x) for x in encoded):
+                    raise ValueError
+                return tuple(min(1.0, max(0.0, x)) for x in encoded)
+
+    return convert, inverse
 
 
 def _embedded_profile(block):
@@ -1390,35 +1487,36 @@ def _resolve_custom_colors(value, profiles):
     return "".join(parts) + value[done:]
 
 
-def css_color(value, current_color=None, scheme="light"):
+def css_color(value, current_color=None, scheme="light", profiles=None):
     if value.lower().startswith("light-dark("):
         # 両枝と複合関数の深さを一度検証し、選択色は通常の直列化経路へ戻す。
-        if _parse_color_to_srgb(value, depth=0, current_color=current_color, scheme=scheme) is None:
+        if _parse_color_to_srgb(value, depth=0, current_color=current_color, scheme=scheme, profiles=profiles) is None:
             return None
         original = value
         while value.lower().startswith("light-dark("):
-            value = _split_top_level_comma(value[len("light-dark("):-1])[scheme == "dark"].lower()
-        if value == "currentcolor":
-            return CurrentColorMix(original) if current_color is None else current_color
-        if value == "transparent":
+            value = _split_top_level_comma(value[len("light-dark("):-1])[scheme == "dark"]
+        lower_branch = value.lower()
+        if lower_branch == "currentcolor":
+            return CurrentColorMix(original, profiles) if current_color is None else current_color
+        if lower_branch == "transparent":
             return ("#000000", 0.0)
-    if value in NAMED_COLORS:
-        return NAMED_COLORS[value]
-    if re.fullmatch(r"#[0-9a-f]{3}", value):
-        return "#" + "".join(c * 2 for c in value[1:])
-    if re.fullmatch(r"#[0-9a-fA-F]{4}", value):
-        r, g, b, a = value[1:].lower()
+    lower = value.lower()
+    if lower in NAMED_COLORS:
+        return NAMED_COLORS[lower]
+    if re.fullmatch(r"#[0-9a-f]{3}", lower):
+        return "#" + "".join(c * 2 for c in lower[1:])
+    if re.fullmatch(r"#[0-9a-f]{4}", lower):
+        r, g, b, a = lower[1:]
         hex_color = f"#{r}{r}{g}{g}{b}{b}"
         alpha_byte = int(a * 2, 16)
         return hex_color if alpha_byte == 255 else (hex_color, alpha_byte / 255)
-    if re.fullmatch(r"#[0-9a-f]{6}", value):
-        return value
-    if re.fullmatch(r"#[0-9a-fA-F]{8}", value):
-        digits = value[1:].lower()
+    if re.fullmatch(r"#[0-9a-f]{6}", lower):
+        return lower
+    if re.fullmatch(r"#[0-9a-f]{8}", lower):
+        digits = lower[1:]
         hex_color = "#" + digits[:6]
         alpha_byte = int(digits[6:], 16)
         return hex_color if alpha_byte == 255 else (hex_color, alpha_byte / 255)
-    lower = value.lower()
     if lower.endswith(")") and (lower.startswith("rgb(") or lower.startswith("rgba(")):
         body = value[value.index("(") + 1:-1].strip()
         if not body:
@@ -1431,7 +1529,7 @@ def css_color(value, current_color=None, scheme="light"):
             if head_tokens is None:
                 return None
             if head_tokens and head_tokens[0].lower() == "from":
-                return _parse_relative_rgb_css_color(value, sides, head_tokens, current_color=current_color, scheme=scheme)
+                return _parse_relative_rgb_css_color(value, sides, head_tokens, current_color=current_color, scheme=scheme, profiles=profiles)
         parsed = _parse_absolute_rgb(sides)
         if parsed is None:
             return None
@@ -1453,7 +1551,7 @@ def css_color(value, current_color=None, scheme="light"):
             if head_tokens is None:
                 return None
             if head_tokens and head_tokens[0].lower() == "from":
-                return _parse_relative_hsl_css_color(value, sides, head_tokens, current_color=current_color, scheme=scheme)
+                return _parse_relative_hsl_css_color(value, sides, head_tokens, current_color=current_color, scheme=scheme, profiles=profiles)
         parsed = _parse_absolute_hsl(sides)
         if parsed is None:
             return None
@@ -1474,7 +1572,7 @@ def css_color(value, current_color=None, scheme="light"):
             if head_tokens is None:
                 return None
             if head_tokens and head_tokens[0].lower() == "from":
-                return _parse_relative_hwb_css_color(value, sides, head_tokens, current_color=current_color, scheme=scheme)
+                return _parse_relative_hwb_css_color(value, sides, head_tokens, current_color=current_color, scheme=scheme, profiles=profiles)
         parsed = _parse_absolute_hwb(sides)
         if parsed is None:
             return None
@@ -1496,7 +1594,7 @@ def css_color(value, current_color=None, scheme="light"):
             if head_tokens is None:
                 return None
             if head_tokens and head_tokens[0].lower() == "from":
-                return _parse_relative_lab_css_color(value, sides, head_tokens, current_color=current_color, scheme=scheme)
+                return _parse_relative_lab_css_color(value, sides, head_tokens, current_color=current_color, scheme=scheme, profiles=profiles)
         parsed = _parse_absolute_lab(sides)
         if parsed is None:
             return None
@@ -1518,7 +1616,7 @@ def css_color(value, current_color=None, scheme="light"):
             if head_tokens is None:
                 return None
             if head_tokens and head_tokens[0].lower() == "from":
-                return _parse_relative_lch_css_color(value, sides, head_tokens, current_color=current_color, scheme=scheme)
+                return _parse_relative_lch_css_color(value, sides, head_tokens, current_color=current_color, scheme=scheme, profiles=profiles)
         parsed = _parse_absolute_lch(sides)
         if parsed is None:
             return None
@@ -1541,7 +1639,7 @@ def css_color(value, current_color=None, scheme="light"):
             if head_tokens is None:
                 return None
             if head_tokens and head_tokens[0].lower() == "from":
-                return _parse_relative_oklab_css_color(value, sides, head_tokens, current_color=current_color, scheme=scheme)
+                return _parse_relative_oklab_css_color(value, sides, head_tokens, current_color=current_color, scheme=scheme, profiles=profiles)
         parsed = _parse_absolute_oklab(sides)
         if parsed is None:
             return None
@@ -1563,7 +1661,7 @@ def css_color(value, current_color=None, scheme="light"):
             if head_tokens is None:
                 return None
             if head_tokens and head_tokens[0].lower() == "from":
-                return _parse_relative_oklch_css_color(value, sides, head_tokens, current_color=current_color, scheme=scheme)
+                return _parse_relative_oklch_css_color(value, sides, head_tokens, current_color=current_color, scheme=scheme, profiles=profiles)
         parsed = _parse_absolute_lch(sides, oklch=True)
         if parsed is None:
             return None
@@ -1597,7 +1695,7 @@ def css_color(value, current_color=None, scheme="light"):
             if head_tokens is None:
                 return None
             if head_tokens and head_tokens[0].lower() == "from":
-                return _parse_relative_color_css_color(value, sides, head_tokens, current_color=current_color, scheme=scheme)
+                return _parse_relative_color_css_color(value, sides, head_tokens, current_color=current_color, scheme=scheme, profiles=profiles)
         parsed = _parse_absolute_color(sides)
         if parsed is None:
             return None
@@ -1632,7 +1730,7 @@ def css_color(value, current_color=None, scheme="light"):
         hex_color = f"#{r:02x}{g:02x}{b:02x}"
         return hex_color if alpha == 1.0 else (hex_color, alpha)
     if lower.endswith(")") and lower.startswith("color-mix("):
-        return _parse_color_mix(value, current_color, scheme)
+        return _parse_color_mix(value, current_color, scheme, profiles=profiles)
 
 
 def _split_top_level_comma(text):
@@ -2755,7 +2853,7 @@ def _parse_relative_rgb_channel(token, keywords, max_value):
     return True, val
 
 
-def _parse_relative_rgb(sides, head_tokens, depth=1, current_color=None, used_current=None, scheme="light"):
+def _parse_relative_rgb(sides, head_tokens, depth=1, current_color=None, used_current=None, scheme="light", profiles=None):
     if depth > MAX_COLOR_MIX_DEPTH or len(head_tokens) != 5:
         return None
     alpha_token = None
@@ -2766,7 +2864,7 @@ def _parse_relative_rgb(sides, head_tokens, depth=1, current_color=None, used_cu
         alpha_token = alpha_tokens[0]
     origin_used_current = [False]
     origin = _parse_color_to_srgb(
-        head_tokens[1], target="srgb", depth=depth, current_color=current_color, scheme=scheme, used_current=origin_used_current
+        head_tokens[1], target="srgb", depth=depth, current_color=current_color, scheme=scheme, used_current=origin_used_current, profiles=profiles
     )
     if origin is None:
         return None
@@ -2795,13 +2893,13 @@ def _parse_relative_rgb(sides, head_tokens, depth=1, current_color=None, used_cu
     return channels[0], channels[1], channels[2], alpha
 
 
-def _parse_relative_rgb_css_color(value, sides, head_tokens, current_color=None, scheme="light"):
+def _parse_relative_rgb_css_color(value, sides, head_tokens, current_color=None, scheme="light", profiles=None):
     used_current = [False]
-    parsed = _parse_relative_rgb(sides, head_tokens, depth=1, current_color=current_color, scheme=scheme, used_current=used_current)
+    parsed = _parse_relative_rgb(sides, head_tokens, depth=1, current_color=current_color, scheme=scheme, used_current=used_current, profiles=profiles)
     if parsed is None:
         return None
     if current_color is None and used_current[0]:
-        return CurrentColorMix(value)
+        return CurrentColorMix(value, profiles)
     r_val, g_val, b_val, alpha = parsed
     r, g, b = (_srgb_float_to_byte(0.0 if c is None else c / 255.0) for c in (r_val, g_val, b_val))
     a_out = 0.0 if alpha is None else alpha
@@ -2848,7 +2946,7 @@ def _parse_relative_polar_channel(
     return True, val
 
 
-def _parse_relative_hsl(sides, head_tokens, depth=1, current_color=None, used_current=None, scheme="light"):
+def _parse_relative_hsl(sides, head_tokens, depth=1, current_color=None, used_current=None, scheme="light", profiles=None):
     if depth > MAX_COLOR_MIX_DEPTH or len(head_tokens) != 5:
         return None
     alpha_token = None
@@ -2859,7 +2957,7 @@ def _parse_relative_hsl(sides, head_tokens, depth=1, current_color=None, used_cu
         alpha_token = alpha_tokens[0]
     origin_used_current = [False]
     origin = _parse_color_to_srgb(
-        head_tokens[1], target="hsl", depth=depth, current_color=current_color, scheme=scheme, used_current=origin_used_current
+        head_tokens[1], target="hsl", depth=depth, current_color=current_color, scheme=scheme, used_current=origin_used_current, profiles=profiles
     )
     if origin is None:
         return None
@@ -2897,13 +2995,13 @@ def _parse_relative_hsl(sides, head_tokens, depth=1, current_color=None, used_cu
     return h_val, s_val, l_val, alpha
 
 
-def _parse_relative_hsl_css_color(value, sides, head_tokens, current_color=None, scheme="light"):
+def _parse_relative_hsl_css_color(value, sides, head_tokens, current_color=None, scheme="light", profiles=None):
     used_current = [False]
-    parsed = _parse_relative_hsl(sides, head_tokens, depth=1, current_color=current_color, scheme=scheme, used_current=used_current)
+    parsed = _parse_relative_hsl(sides, head_tokens, depth=1, current_color=current_color, scheme=scheme, used_current=used_current, profiles=profiles)
     if parsed is None:
         return None
     if current_color is None and used_current[0]:
-        return CurrentColorMix(value)
+        return CurrentColorMix(value, profiles)
     h_val, s_val, l_val, alpha = parsed
     r_f, g_f, b_f = _hsl_to_srgb_float(
         0.0 if h_val is None else h_val,
@@ -2916,7 +3014,7 @@ def _parse_relative_hsl_css_color(value, sides, head_tokens, current_color=None,
     return hex_color if a_out == 1.0 else (hex_color, a_out)
 
 
-def _parse_relative_hwb(sides, head_tokens, depth=1, current_color=None, used_current=None, scheme="light"):
+def _parse_relative_hwb(sides, head_tokens, depth=1, current_color=None, used_current=None, scheme="light", profiles=None):
     if depth > MAX_COLOR_MIX_DEPTH or len(head_tokens) != 5:
         return None
     alpha_token = None
@@ -2927,7 +3025,7 @@ def _parse_relative_hwb(sides, head_tokens, depth=1, current_color=None, used_cu
         alpha_token = alpha_tokens[0]
     origin_used_current = [False]
     origin = _parse_color_to_srgb(
-        head_tokens[1], target="hwb", depth=depth, current_color=current_color, scheme=scheme, used_current=origin_used_current
+        head_tokens[1], target="hwb", depth=depth, current_color=current_color, scheme=scheme, used_current=origin_used_current, profiles=profiles
     )
     if origin is None:
         return None
@@ -2970,13 +3068,13 @@ def _parse_relative_hwb(sides, head_tokens, depth=1, current_color=None, used_cu
     return h_val, w_val, b_val, alpha
 
 
-def _parse_relative_hwb_css_color(value, sides, head_tokens, current_color=None, scheme="light"):
+def _parse_relative_hwb_css_color(value, sides, head_tokens, current_color=None, scheme="light", profiles=None):
     used_current = [False]
-    parsed = _parse_relative_hwb(sides, head_tokens, depth=1, current_color=current_color, scheme=scheme, used_current=used_current)
+    parsed = _parse_relative_hwb(sides, head_tokens, depth=1, current_color=current_color, scheme=scheme, used_current=used_current, profiles=profiles)
     if parsed is None:
         return None
     if current_color is None and used_current[0]:
-        return CurrentColorMix(value)
+        return CurrentColorMix(value, profiles)
     h_val, w_val, b_val, alpha = parsed
     r_f, g_f, b_f = _hwb_to_srgb_float(
         0.0 if h_val is None else h_val,
@@ -2991,7 +3089,7 @@ def _parse_relative_hwb_css_color(value, sides, head_tokens, current_color=None,
     return hex_color if a_out == 1.0 else (hex_color, a_out)
 
 
-def _parse_relative_lab(sides, head_tokens, depth=1, current_color=None, used_current=None, scheme="light"):
+def _parse_relative_lab(sides, head_tokens, depth=1, current_color=None, used_current=None, scheme="light", profiles=None):
     if depth > MAX_COLOR_MIX_DEPTH or len(head_tokens) != 5:
         return None
     alpha_token = None
@@ -3002,7 +3100,7 @@ def _parse_relative_lab(sides, head_tokens, depth=1, current_color=None, used_cu
         alpha_token = alpha_tokens[0]
     origin_used_current = [False]
     origin = _parse_color_to_srgb(
-        head_tokens[1], target="lab", depth=depth, current_color=current_color, scheme=scheme, used_current=origin_used_current
+        head_tokens[1], target="lab", depth=depth, current_color=current_color, scheme=scheme, used_current=origin_used_current, profiles=profiles
     )
     if origin is None:
         return None
@@ -3040,13 +3138,13 @@ def _parse_relative_lab(sides, head_tokens, depth=1, current_color=None, used_cu
     return l_val, a_val, b_val, alpha
 
 
-def _parse_relative_lab_css_color(value, sides, head_tokens, current_color=None, scheme="light"):
+def _parse_relative_lab_css_color(value, sides, head_tokens, current_color=None, scheme="light", profiles=None):
     used_current = [False]
-    parsed = _parse_relative_lab(sides, head_tokens, depth=1, current_color=current_color, scheme=scheme, used_current=used_current)
+    parsed = _parse_relative_lab(sides, head_tokens, depth=1, current_color=current_color, scheme=scheme, used_current=used_current, profiles=profiles)
     if parsed is None:
         return None
     if current_color is None and used_current[0]:
-        return CurrentColorMix(value)
+        return CurrentColorMix(value, profiles)
     l_val, a_val, b_val, alpha = parsed
     r_f, g_f, b_f = _lab_to_srgb_float(
         0.0 if l_val is None else l_val,
@@ -3062,7 +3160,7 @@ def _parse_relative_lab_css_color(value, sides, head_tokens, current_color=None,
     return hex_color if a_out == 1.0 else (hex_color, a_out)
 
 
-def _parse_relative_oklab(sides, head_tokens, depth=1, current_color=None, used_current=None, scheme="light"):
+def _parse_relative_oklab(sides, head_tokens, depth=1, current_color=None, used_current=None, scheme="light", profiles=None):
     if depth > MAX_COLOR_MIX_DEPTH or len(head_tokens) != 5:
         return None
     alpha_token = None
@@ -3073,7 +3171,7 @@ def _parse_relative_oklab(sides, head_tokens, depth=1, current_color=None, used_
         alpha_token = alpha_tokens[0]
     origin_used_current = [False]
     origin = _parse_color_to_srgb(
-        head_tokens[1], target="oklab", depth=depth, current_color=current_color, scheme=scheme, used_current=origin_used_current
+        head_tokens[1], target="oklab", depth=depth, current_color=current_color, scheme=scheme, used_current=origin_used_current, profiles=profiles
     )
     if origin is None:
         return None
@@ -3105,13 +3203,13 @@ def _parse_relative_oklab(sides, head_tokens, depth=1, current_color=None, used_
     return channels[0], channels[1], channels[2], alpha
 
 
-def _parse_relative_oklab_css_color(value, sides, head_tokens, current_color=None, scheme="light"):
+def _parse_relative_oklab_css_color(value, sides, head_tokens, current_color=None, scheme="light", profiles=None):
     used_current = [False]
-    parsed = _parse_relative_oklab(sides, head_tokens, depth=1, current_color=current_color, scheme=scheme, used_current=used_current)
+    parsed = _parse_relative_oklab(sides, head_tokens, depth=1, current_color=current_color, scheme=scheme, used_current=used_current, profiles=profiles)
     if parsed is None:
         return None
     if current_color is None and used_current[0]:
-        return CurrentColorMix(value)
+        return CurrentColorMix(value, profiles)
     l_val, a_val, b_val, alpha = parsed
     try:
         r_f, g_f, b_f = _oklab_to_srgb_float(
@@ -3130,7 +3228,7 @@ def _parse_relative_oklab_css_color(value, sides, head_tokens, current_color=Non
     return hex_color if a_out == 1.0 else (hex_color, a_out)
 
 
-def _parse_relative_oklch(sides, head_tokens, depth=1, current_color=None, used_current=None, scheme="light"):
+def _parse_relative_oklch(sides, head_tokens, depth=1, current_color=None, used_current=None, scheme="light", profiles=None):
     if depth > MAX_COLOR_MIX_DEPTH or len(head_tokens) != 5:
         return None
     alpha_token = None
@@ -3141,7 +3239,7 @@ def _parse_relative_oklch(sides, head_tokens, depth=1, current_color=None, used_
         alpha_token = alpha_tokens[0]
     origin_used_current = [False]
     origin = _parse_color_to_srgb(
-        head_tokens[1], target="oklch", depth=depth, current_color=current_color, scheme=scheme, used_current=origin_used_current
+        head_tokens[1], target="oklch", depth=depth, current_color=current_color, scheme=scheme, used_current=origin_used_current, profiles=profiles
     )
     if origin is None:
         return None
@@ -3183,13 +3281,13 @@ def _parse_relative_oklch(sides, head_tokens, depth=1, current_color=None, used_
     return l_val, c_val, h_val, alpha
 
 
-def _parse_relative_oklch_css_color(value, sides, head_tokens, current_color=None, scheme="light"):
+def _parse_relative_oklch_css_color(value, sides, head_tokens, current_color=None, scheme="light", profiles=None):
     used_current = [False]
-    parsed = _parse_relative_oklch(sides, head_tokens, depth=1, current_color=current_color, scheme=scheme, used_current=used_current)
+    parsed = _parse_relative_oklch(sides, head_tokens, depth=1, current_color=current_color, scheme=scheme, used_current=used_current, profiles=profiles)
     if parsed is None:
         return None
     if current_color is None and used_current[0]:
-        return CurrentColorMix(value)
+        return CurrentColorMix(value, profiles)
     l_val, c_val, h_val, alpha = parsed
     c_num = 0.0 if c_val is None else c_val
     radians = math.radians(0.0 if h_val is None else h_val)
@@ -3210,7 +3308,7 @@ def _parse_relative_oklch_css_color(value, sides, head_tokens, current_color=Non
     return hex_color if a_out == 1.0 else (hex_color, a_out)
 
 
-def _parse_relative_lch(sides, head_tokens, depth=1, current_color=None, used_current=None, scheme="light"):
+def _parse_relative_lch(sides, head_tokens, depth=1, current_color=None, used_current=None, scheme="light", profiles=None):
     if depth > MAX_COLOR_MIX_DEPTH or len(head_tokens) != 5:
         return None
     alpha_token = None
@@ -3221,7 +3319,7 @@ def _parse_relative_lch(sides, head_tokens, depth=1, current_color=None, used_cu
         alpha_token = alpha_tokens[0]
     origin_used_current = [False]
     origin = _parse_color_to_srgb(
-        head_tokens[1], target="lch", depth=depth, current_color=current_color, scheme=scheme, used_current=origin_used_current
+        head_tokens[1], target="lch", depth=depth, current_color=current_color, scheme=scheme, used_current=origin_used_current, profiles=profiles
     )
     if origin is None:
         return None
@@ -3262,13 +3360,13 @@ def _parse_relative_lch(sides, head_tokens, depth=1, current_color=None, used_cu
     return l_val, c_val, h_val, alpha
 
 
-def _parse_relative_lch_css_color(value, sides, head_tokens, current_color=None, scheme="light"):
+def _parse_relative_lch_css_color(value, sides, head_tokens, current_color=None, scheme="light", profiles=None):
     used_current = [False]
-    parsed = _parse_relative_lch(sides, head_tokens, depth=1, current_color=current_color, scheme=scheme, used_current=used_current)
+    parsed = _parse_relative_lch(sides, head_tokens, depth=1, current_color=current_color, scheme=scheme, used_current=used_current, profiles=profiles)
     if parsed is None:
         return None
     if current_color is None and used_current[0]:
-        return CurrentColorMix(value)
+        return CurrentColorMix(value, profiles)
     l_val, c_val, h_val, alpha = parsed
     l_num = 0.0 if l_val is None else l_val
     c_num = 0.0 if c_val is None else max(0.0, c_val)
@@ -3295,7 +3393,7 @@ _PREDEFINED_RGB_SPACES = ("srgb", "srgb-linear", "display-p3", "display-p3-linea
 _PREDEFINED_XYZ_SPACES = ("xyz", "xyz-d50")
 
 
-def _parse_relative_color(sides, head_tokens, depth=1, current_color=None, used_current=None, scheme="light"):
+def _parse_relative_color(sides, head_tokens, depth=1, current_color=None, used_current=None, scheme="light", profiles=None):
     if depth > MAX_COLOR_MIX_DEPTH or len(head_tokens) != 6:
         return None
     alpha_token = None
@@ -3314,7 +3412,7 @@ def _parse_relative_color(sides, head_tokens, depth=1, current_color=None, used_
         return None
     origin_used_current = [False]
     origin = _parse_color_to_srgb(
-        head_tokens[1], target=space, depth=depth, current_color=current_color, scheme=scheme, used_current=origin_used_current
+        head_tokens[1], target=space, depth=depth, current_color=current_color, scheme=scheme, used_current=origin_used_current, profiles=profiles
     )
     if origin is None:
         return None
@@ -3351,13 +3449,13 @@ def _parse_relative_color(sides, head_tokens, depth=1, current_color=None, used_
     return space, channels[0], channels[1], channels[2], alpha
 
 
-def _parse_relative_color_css_color(value, sides, head_tokens, current_color=None, scheme="light"):
+def _parse_relative_color_css_color(value, sides, head_tokens, current_color=None, scheme="light", profiles=None):
     used_current = [False]
-    parsed = _parse_relative_color(sides, head_tokens, depth=1, current_color=current_color, scheme=scheme, used_current=used_current)
+    parsed = _parse_relative_color(sides, head_tokens, depth=1, current_color=current_color, scheme=scheme, used_current=used_current, profiles=profiles)
     if parsed is None:
         return None
     if current_color is None and used_current[0]:
-        return CurrentColorMix(value)
+        return CurrentColorMix(value, profiles)
     space, c0, c1, c2, alpha = parsed
     raw_channels = [0.0 if c is None else c for c in (c0, c1, c2)]
     if space == "srgb-linear":
@@ -3416,11 +3514,12 @@ MAX_COLOR_MIX_DEPTH = 8   # 段6gp: color-mix() の入れ子の上限（最も�
 
 
 class CurrentColorMix:
-    # 段6gq・6hn: currentcolor や light-dark() を使う色を、要素の文脈が決まるまで保留する。
-    __slots__ = ("value",)
+    # 段6gq・6hn・6ih: currentcolor や light-dark() を使う色を、要素の文脈が決まるまで保留する。
+    __slots__ = ("value", "profiles")
 
-    def __init__(self, value):
+    def __init__(self, value, profiles=None):
         self.value = value
+        self.profiles = profiles
 
     def __eq__(self, other):
         return isinstance(other, CurrentColorMix) and self.value == other.value
@@ -3435,14 +3534,13 @@ class CurrentColorMix:
 def declared_color(value, profiles=None):
     # 宣言の順序に依存せず、カスケード後に要素の配色で再評価する。
     if profiles:
-        # プロファイル名は大文字・小文字を区別するので、小文字化より先に解決する。
+        # プロファイル名は大文字・小文字を区別するので、先にカスタム色参照を解決する。
         value = _resolve_custom_colors(value, profiles)
         if value is None:
             return None
-    value = value.lower()
-    parsed = css_color(value)
+    parsed = css_color(value, profiles=profiles)
     if parsed is not None and "light-dark(" in value.lower():
-        return CurrentColorMix(value)
+        return CurrentColorMix(value, profiles)
     return parsed
 
 
@@ -3450,7 +3548,7 @@ def resolve_color(value, current_color, scheme="light"):
     if isinstance(value, CurrentColorMix):
         # 選好なし。normal はページ既定の light、リストは先頭を使う。
         used = "dark" if scheme.partition(" ")[0] == "dark" else "light"
-        return css_color(value.value, current_color, used)
+        return css_color(value.value, current_color, used, profiles=value.profiles)
     return value
 
 
@@ -3544,6 +3642,8 @@ def _srgb_to_mix_space(r, g, b, target):
 
 
 def _xyz65_to_mix_space(xyz, target):
+    if callable(target):
+        return target(_xyz65_to_xyz50(*xyz))
     if target == "xyz":
         return xyz
     if target == "srgb-linear":
@@ -3575,8 +3675,8 @@ def _xyz65_to_mix_space(xyz, target):
     return _xyz65_to_lab(*xyz) if target == "lab" else _xyz65_to_oklab(*xyz)
 
 
-def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False, current_color=None, used_current=None, scheme="light"):
-    # color-mix() の引数色を (c0, c1, c2, alpha) に変換する（target="srgb" は sRGB、target="oklab" は Oklab、target="oklch" は Oklch、target="lch" は CIE LCH、target="hwb" は HWB（内部順 W, B, H）、target="hsl" は HSL（内部順 L, S, H）、target="lab" は CIE Lab（D50）、target="xyz" は XYZ（D65）、target="xyz-d50" は XYZ（D50）、target="display-p3" は Display P3、target="display-p3-linear" は線形 Display P3、target="a98-rgb" は A98 RGB、target="prophoto-rgb" は ProPhoto RGB、target="rec2020" は Rec.2020）。
+def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False, current_color=None, used_current=None, scheme="light", profiles=None):
+    # color-mix() の引数色を (c0, c1, c2, alpha) に変換する（target="srgb" は sRGB、target="oklab" は Oklab、target="oklch" は Oklch、target="lch" は CIE LCH、target="hwb" は HWB（内部順 W, B, H）、target="hsl" は HSL（内部順 L, S, H）、target="lab" は CIE Lab（D50）、target="xyz" は XYZ（D65）、target="xyz-d50" は XYZ（D50）、target="display-p3" は Display P3、target="display-p3-linear" は線形 Display P3、target="a98-rgb" は A98 RGB、target="prophoto-rgb" は ProPhoto RGB、target="rec2020" は Rec.2020、callable はカスタム色空間の XYZ D50 逆変換）。
     # 各成分は float または None（欠落成分 none）。
     # depth は呼び出し元の color-mix() の入れ子の深さ。computed=True は内側の color-mix() の結果の読み直しで、指定値の範囲への切り詰めをしない。
     lower = value.lower()
@@ -3588,53 +3688,60 @@ def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False, current_
             return None
         # 選択しない側も <color> であること。補間前の欠落成分と精度を保つ。
         index = int(scheme == "dark")
-        if _parse_color_to_srgb(parts[1 - index], target, depth + 1, scheme=scheme) is None:
+        if _parse_color_to_srgb(parts[1 - index], target, depth + 1, scheme=scheme, profiles=profiles) is None:
             return None
         return _parse_color_to_srgb(parts[index], target, depth + 1, current_color=current_color,
-                                    used_current=used_current, scheme=scheme)
+                                    used_current=used_current, scheme=scheme, profiles=profiles)
     if lower.startswith("color-mix(") and lower.endswith(")"):
-        mixed = _mix_colors(value, depth + 1, current_color=current_color, scheme=scheme, used_current=used_current)
+        mixed = _mix_colors(value, depth + 1, current_color=current_color, scheme=scheme, used_current=used_current, profiles=profiles)
         if mixed is None:
             return None
         try:
-            return _parse_color_to_srgb(_serialize_mixed(*mixed[:4]), target=target, computed=True)
-        except OverflowError:
+            return _parse_color_to_srgb(_serialize_mixed(*mixed[:4]), target=target, computed=True, profiles=profiles)
+        except (OverflowError, ValueError):
             return None
-    if not computed and lower == "currentcolor":
-        if used_current is not None:
-            used_current[0] = True
-        if current_color is None:
-            r, g, b, a = 0.0, 0.0, 0.0, 1.0
-        elif current_color == "transparent":
+    try:
+        if not computed and lower == "currentcolor":
+            if used_current is not None:
+                used_current[0] = True
+            if current_color is None:
+                r, g, b, a = 0.0, 0.0, 0.0, 1.0
+            elif current_color == "transparent":
+                if callable(target):
+                    return (*target((0.0, 0.0, 0.0)), 0.0)
+                if target == "hwb":
+                    return 0.0, 1.0, None, 0.0
+                return (0.0, 0.0, None, 0.0) if target in _POLAR_TARGETS else (0.0, 0.0, 0.0, 0.0)
+            else:
+                hex_rgb, a = color_parts(current_color)
+                r, g, b = int(hex_rgb[1:3], 16) / 255.0, int(hex_rgb[3:5], 16) / 255.0, int(hex_rgb[5:7], 16) / 255.0
+            return (*_srgb_to_mix_space(r, g, b, target), a) if target != "srgb" else (r, g, b, a)
+        if lower == "transparent":
+            if callable(target):
+                return (*target((0.0, 0.0, 0.0)), 0.0)
             if target == "hwb":
                 return 0.0, 1.0, None, 0.0
             return (0.0, 0.0, None, 0.0) if target in _POLAR_TARGETS else (0.0, 0.0, 0.0, 0.0)
-        else:
-            hex_rgb, a = color_parts(current_color)
-            r, g, b = int(hex_rgb[1:3], 16) / 255.0, int(hex_rgb[3:5], 16) / 255.0, int(hex_rgb[5:7], 16) / 255.0
-        return (*_srgb_to_mix_space(r, g, b, target), a) if target != "srgb" else (r, g, b, a)
-    if lower == "transparent":
-        if target == "hwb":
-            return 0.0, 1.0, None, 0.0
-        return (0.0, 0.0, None, 0.0) if target in _POLAR_TARGETS else (0.0, 0.0, 0.0, 0.0)
-    if lower in NAMED_COLORS:
-        h = NAMED_COLORS[lower]
-        r, g, b = int(h[1:3], 16) / 255.0, int(h[3:5], 16) / 255.0, int(h[5:7], 16) / 255.0
-        return (*_srgb_to_mix_space(r, g, b, target), 1.0) if target != "srgb" else (r, g, b, 1.0)
-    if re.fullmatch(r"#[0-9a-f]{3}", lower):
-        r, g, b = int(lower[1] * 2, 16) / 255.0, int(lower[2] * 2, 16) / 255.0, int(lower[3] * 2, 16) / 255.0
-        return (*_srgb_to_mix_space(r, g, b, target), 1.0) if target != "srgb" else (r, g, b, 1.0)
-    if re.fullmatch(r"#[0-9a-f]{4}", lower):
-        r, g, b = int(lower[1] * 2, 16) / 255.0, int(lower[2] * 2, 16) / 255.0, int(lower[3] * 2, 16) / 255.0
-        a = int(lower[4] * 2, 16) / 255.0
-        return (*_srgb_to_mix_space(r, g, b, target), a) if target != "srgb" else (r, g, b, a)
-    if re.fullmatch(r"#[0-9a-f]{6}", lower):
-        r, g, b = int(lower[1:3], 16) / 255.0, int(lower[3:5], 16) / 255.0, int(lower[5:7], 16) / 255.0
-        return (*_srgb_to_mix_space(r, g, b, target), 1.0) if target != "srgb" else (r, g, b, 1.0)
-    if re.fullmatch(r"#[0-9a-f]{8}", lower):
-        r, g, b = int(lower[1:3], 16) / 255.0, int(lower[3:5], 16) / 255.0, int(lower[5:7], 16) / 255.0
-        a = int(lower[7:9], 16) / 255.0
-        return (*_srgb_to_mix_space(r, g, b, target), a) if target != "srgb" else (r, g, b, a)
+        if lower in NAMED_COLORS:
+            h = NAMED_COLORS[lower]
+            r, g, b = int(h[1:3], 16) / 255.0, int(h[3:5], 16) / 255.0, int(h[5:7], 16) / 255.0
+            return (*_srgb_to_mix_space(r, g, b, target), 1.0) if target != "srgb" else (r, g, b, 1.0)
+        if re.fullmatch(r"#[0-9a-f]{3}", lower):
+            r, g, b = int(lower[1] * 2, 16) / 255.0, int(lower[2] * 2, 16) / 255.0, int(lower[3] * 2, 16) / 255.0
+            return (*_srgb_to_mix_space(r, g, b, target), 1.0) if target != "srgb" else (r, g, b, 1.0)
+        if re.fullmatch(r"#[0-9a-f]{4}", lower):
+            r, g, b = int(lower[1] * 2, 16) / 255.0, int(lower[2] * 2, 16) / 255.0, int(lower[3] * 2, 16) / 255.0
+            a = int(lower[4] * 2, 16) / 255.0
+            return (*_srgb_to_mix_space(r, g, b, target), a) if target != "srgb" else (r, g, b, a)
+        if re.fullmatch(r"#[0-9a-f]{6}", lower):
+            r, g, b = int(lower[1:3], 16) / 255.0, int(lower[3:5], 16) / 255.0, int(lower[5:7], 16) / 255.0
+            return (*_srgb_to_mix_space(r, g, b, target), 1.0) if target != "srgb" else (r, g, b, 1.0)
+        if re.fullmatch(r"#[0-9a-f]{8}", lower):
+            r, g, b = int(lower[1:3], 16) / 255.0, int(lower[3:5], 16) / 255.0, int(lower[5:7], 16) / 255.0
+            a = int(lower[7:9], 16) / 255.0
+            return (*_srgb_to_mix_space(r, g, b, target), a) if target != "srgb" else (r, g, b, a)
+    except (OverflowError, ValueError):
+        return None
     if not lower.endswith("(") and lower.endswith(")"):
         if lower.startswith("rgb(") or lower.startswith("rgba("):
             body = value[value.index("(") + 1:-1].strip()
@@ -3649,7 +3756,7 @@ def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False, current_
                     return None
                 if head_tokens and head_tokens[0].lower() == "from":
                     parsed_rel = _parse_relative_rgb(
-                        sides, head_tokens, depth=depth + 1, current_color=current_color, scheme=scheme, used_current=used_current
+                        sides, head_tokens, depth=depth + 1, current_color=current_color, scheme=scheme, used_current=used_current, profiles=profiles
                     )
                     if parsed_rel is None:
                         return None
@@ -3664,10 +3771,10 @@ def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False, current_
                             return None, None, None, alpha
                         try:
                             coords = _srgb_to_mix_space(*(0.0 if c is None else c for c in channels), target)
-                            if target in _RGB_LIKE_TARGETS:
+                            if callable(target) or target in _RGB_LIKE_TARGETS:
                                 coords = [None if c is None else v for c, v in zip(channels, coords)]
                             return (*coords, alpha)
-                        except OverflowError:
+                        except (OverflowError, ValueError):
                             return None
                     return channels[0], channels[1], channels[2], alpha
             parsed = _parse_absolute_rgb(sides)
@@ -3680,11 +3787,11 @@ def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False, current_
                     return None, None, None, alpha
                 try:
                     coords = _srgb_to_mix_space(*(0.0 if c is None else c for c in channels), target)
-                    if target in _RGB_LIKE_TARGETS:
+                    if callable(target) or target in _RGB_LIKE_TARGETS:
                         # CSS Color 4: R/G/B と X/Y/Z はそれぞれ類似成分。変換後に欠落を戻す。
                         coords = [None if c is None else v for c, v in zip(channels, coords)]
                     return (*coords, alpha)
-                except OverflowError:
+                except (OverflowError, ValueError):
                     return None
             return channels[0], channels[1], channels[2], alpha
 
@@ -3701,7 +3808,7 @@ def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False, current_
                     return None
                 if head_tokens and head_tokens[0].lower() == "from":
                     parsed_rel = _parse_relative_hsl(
-                        sides, head_tokens, depth=depth + 1, current_color=current_color, scheme=scheme, used_current=used_current
+                        sides, head_tokens, depth=depth + 1, current_color=current_color, scheme=scheme, used_current=used_current, profiles=profiles
                     )
                     if parsed_rel is None:
                         return None
@@ -3725,9 +3832,9 @@ def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False, current_
                     if target != "srgb":
                         try:
                             okl, oka, okb = _srgb_to_mix_space(r, g, b, target)
-                        except OverflowError:
+                        except (OverflowError, ValueError):
                             return None
-                        if target in _RGB_LIKE_TARGETS:
+                        if callable(target) or target in _RGB_LIKE_TARGETS:
                             return okl, oka, okb, alpha
                         if target in _POLAR_TARGETS:
                             return (
@@ -3768,8 +3875,11 @@ def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False, current_
             if target == "hwb":
                 return _carry_missing_to_hwb(_srgb_to_hwb(r, g, b), missing[0], missing[1] and missing[2], alpha)
             if target != "srgb":
-                okl, oka, okb = _srgb_to_mix_space(r, g, b, target)
-                if target in _RGB_LIKE_TARGETS:
+                try:
+                    okl, oka, okb = _srgb_to_mix_space(r, g, b, target)
+                except (OverflowError, ValueError):
+                    return None
+                if callable(target) or target in _RGB_LIKE_TARGETS:
                     return okl, oka, okb, alpha
                 if target in _POLAR_TARGETS:
                     return (
@@ -3798,7 +3908,7 @@ def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False, current_
                     return None
                 if head_tokens and head_tokens[0].lower() == "from":
                     parsed_rel = _parse_relative_hwb(
-                        sides, head_tokens, depth=depth + 1, current_color=current_color, scheme=scheme, used_current=used_current
+                        sides, head_tokens, depth=depth + 1, current_color=current_color, scheme=scheme, used_current=used_current, profiles=profiles
                     )
                     if parsed_rel is None:
                         return None
@@ -3833,7 +3943,7 @@ def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False, current_
                     if target != "srgb":
                         try:
                             coords = _srgb_to_mix_space(r, g, b, target)
-                        except OverflowError:
+                        except (OverflowError, ValueError):
                             return None
                         if not all(c is None or math.isfinite(c) for c in coords):
                             return None
@@ -3874,7 +3984,7 @@ def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False, current_
             if target != "srgb":
                 try:
                     coords = _srgb_to_mix_space(r, g, b, target)
-                except OverflowError:
+                except (OverflowError, ValueError):
                     return None
                 if target in ("lch", "hsl") and missing[1] and missing[2]:
                     coords = (None, None, coords[2])
@@ -3896,7 +4006,7 @@ def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False, current_
                     return None
                 if head_tokens and head_tokens[0].lower() == "from":
                     parsed_rel = _parse_relative_lab(
-                        sides, head_tokens, depth=depth + 1, current_color=current_color, scheme=scheme, used_current=used_current
+                        sides, head_tokens, depth=depth + 1, current_color=current_color, scheme=scheme, used_current=used_current, profiles=profiles
                     )
                     if parsed_rel is None:
                         return None
@@ -3914,6 +4024,8 @@ def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False, current_
                     try:
                         if target == "xyz-d50":
                             coords = _lab_to_xyz50(l_num, a_num, b_num, clamp_l=False)
+                        elif callable(target):
+                            coords = target(_lab_to_xyz50(l_num, a_num, b_num, clamp_l=False))
                         elif target in _RGB_LIKE_TARGETS or target == "hwb":
                             coords = _xyz65_to_mix_space(_lab_to_xyz65(l_num, a_num, b_num, clamp_l=False), target)
                         elif target == "lch":
@@ -3934,7 +4046,7 @@ def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False, current_
                             coords = (None if l_missing else okl, None if a_missing else oka, None if b_missing else okb)
                         else:
                             coords = _lab_to_srgb_float(l_num, a_num, b_num, clamp_l=False)
-                    except OverflowError:
+                    except (OverflowError, ValueError):
                         return None
                     if not all(c is None or math.isfinite(c) for c in coords):
                         return None
@@ -3950,6 +4062,11 @@ def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False, current_
                 return None, None, None, alpha
             if target == "xyz-d50":
                 return (*_lab_to_xyz50(l_val, *ab_values, clamp_l=not computed), alpha)
+            if callable(target):
+                try:
+                    return (*target(_lab_to_xyz50(l_val, *ab_values, clamp_l=not computed)), alpha)
+                except (OverflowError, ValueError):
+                    return None
             if target in _RGB_LIKE_TARGETS or target == "hwb":
                 return (*_xyz65_to_mix_space(_lab_to_xyz65(l_val, *ab_values, clamp_l=not computed), target), alpha)
             if target == "lch":
@@ -3992,7 +4109,7 @@ def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False, current_
                     return None
                 if head_tokens and head_tokens[0].lower() == "from":
                     parsed_rel = _parse_relative_lch(
-                        sides, head_tokens, depth=depth + 1, current_color=current_color, scheme=scheme, used_current=used_current
+                        sides, head_tokens, depth=depth + 1, current_color=current_color, scheme=scheme, used_current=used_current, profiles=profiles
                     )
                     if parsed_rel is None:
                         return None
@@ -4017,6 +4134,8 @@ def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False, current_
                     try:
                         if target == "xyz-d50":
                             coords = _lab_to_xyz50(l_num, a_axis, b_axis, clamp_l=False)
+                        elif callable(target):
+                            coords = target(_lab_to_xyz50(l_num, a_axis, b_axis, clamp_l=False))
                         elif target in _RGB_LIKE_TARGETS:
                             coords = _xyz65_to_mix_space(_lab_to_xyz65(l_num, a_axis, b_axis, clamp_l=False), target)
                         elif target in ("oklch", "hsl", "hwb"):
@@ -4048,7 +4167,7 @@ def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False, current_
                             )
                         else:
                             coords = _lab_to_srgb_float(l_num, a_axis, b_axis, clamp_l=False)
-                    except OverflowError:
+                    except (OverflowError, ValueError):
                         return None
                     if not all(c is None or math.isfinite(c) for c in coords):
                         return None
@@ -4068,6 +4187,11 @@ def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False, current_
             radians = math.radians(hue)
             if target == "xyz-d50":
                 return (*_lab_to_xyz50(l_val, c_val * math.cos(radians), c_val * math.sin(radians), clamp_l=not computed), alpha)
+            if callable(target):
+                try:
+                    return (*target(_lab_to_xyz50(l_val, c_val * math.cos(radians), c_val * math.sin(radians), clamp_l=not computed)), alpha)
+                except (OverflowError, ValueError):
+                    return None
             if target in _RGB_LIKE_TARGETS:
                 return (*_xyz65_to_mix_space(_lab_to_xyz65(l_val, c_val * math.cos(radians), c_val * math.sin(radians), clamp_l=not computed), target), alpha)
             if target == "lch":
@@ -4115,7 +4239,7 @@ def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False, current_
             head_tokens = _split_top_level_ws(sides[0]) if len(sides) <= 2 else None
             if head_tokens and head_tokens[0].lower() == "from":
                 parsed_rel = _parse_relative_oklab(
-                    sides, head_tokens, depth=depth + 1, current_color=current_color, scheme=scheme, used_current=used_current
+                    sides, head_tokens, depth=depth + 1, current_color=current_color, scheme=scheme, used_current=used_current, profiles=profiles
                 )
                 if parsed_rel is None:
                     return None
@@ -4136,7 +4260,7 @@ def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False, current_
             try:
                 if all_missing:
                     return None, None, None, alpha
-                if target in _RGB_LIKE_TARGETS or target == "hwb":
+                if callable(target) or target in _RGB_LIKE_TARGETS or target == "hwb":
                     return (*_xyz65_to_mix_space(_oklab_to_xyz65(l_val, *ab_values, clamp_l=not computed), target), alpha)
                 if target in ("lch", "hsl"):
                     light, chroma, hue = _xyz65_to_mix_space(_oklab_to_xyz65(l_val, *ab_values, clamp_l=not computed), target)
@@ -4157,7 +4281,7 @@ def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False, current_
                     )
                 r, g, b = _oklab_to_srgb_float(l_val, ab_values[0], ab_values[1], clamp_l=not computed)
                 return r, g, b, alpha
-            except OverflowError:
+            except (OverflowError, ValueError):
                 return None
 
         if lower.startswith("oklch("):
@@ -4170,7 +4294,7 @@ def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False, current_
             head_tokens = _split_top_level_ws(sides[0]) if len(sides) <= 2 else None
             if head_tokens and head_tokens[0].lower() == "from":
                 parsed = _parse_relative_oklch(
-                    sides, head_tokens, depth=depth + 1, current_color=current_color, scheme=scheme, used_current=used_current
+                    sides, head_tokens, depth=depth + 1, current_color=current_color, scheme=scheme, used_current=used_current, profiles=profiles
                 )
                 # 相対色の結果は計算値なので、L の指定値の切り詰めをしない。
                 computed = True
@@ -4211,7 +4335,7 @@ def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False, current_
                 radians = math.radians(hue)
                 if target != "srgb":
                     okl, oka, okb = l_val, c_val * math.cos(radians), c_val * math.sin(radians)
-                    if target in _RGB_LIKE_TARGETS:
+                    if callable(target) or target in _RGB_LIKE_TARGETS:
                         return (*_xyz65_to_mix_space(_oklab_to_xyz65(okl, oka, okb, clamp_l=not computed), target), alpha)
                     if target == "lab":
                         okl, oka, okb = _xyz65_to_lab(*_oklab_to_xyz65(okl, oka, okb, clamp_l=not computed))
@@ -4222,7 +4346,7 @@ def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False, current_
                     return okl, oka, okb, alpha
                 r, g, b = _oklab_to_srgb_float(l_val, c_val * math.cos(radians), c_val * math.sin(radians), clamp_l=not computed)
                 return r, g, b, alpha
-            except OverflowError:
+            except (OverflowError, ValueError):
                 return None
 
         if lower.startswith("color("):
@@ -4235,7 +4359,7 @@ def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False, current_
             head_tokens = _split_top_level_ws(sides[0]) if len(sides) <= 2 else None
             if head_tokens and head_tokens[0].lower() == "from":
                 parsed_rel = _parse_relative_color(
-                    sides, head_tokens, depth=depth + 1, current_color=current_color, scheme=scheme, used_current=used_current
+                    sides, head_tokens, depth=depth + 1, current_color=current_color, scheme=scheme, used_current=used_current, profiles=profiles
                 )
                 if parsed_rel is None:
                     return None
@@ -4264,7 +4388,7 @@ def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False, current_
                     elif space == "xyz":
                         coords = _xyz65_to_mix_space(raw_channels, target)
                     elif space == "xyz-d50":
-                        coords = _xyz65_to_mix_space(_xyz50_to_xyz65(*raw_channels), target)
+                        coords = target(raw_channels) if callable(target) else _xyz65_to_mix_space(_xyz50_to_xyz65(*raw_channels), target)
                     elif space == "srgb-linear":
                         if target in ("hsl", "hwb"):
                             coords = _srgb_to_mix_space(*_linear_srgb_to_srgb_float(*raw_channels, saturate=not computed), target)
@@ -4288,11 +4412,11 @@ def _parse_color_to_srgb(value, target="srgb", depth=1, computed=False, current_
                             coords = _srgb_to_mix_space(*_linear_srgb_to_srgb_float(*lin_srgb, saturate=not computed), target)
                         else:
                             coords = _xyz65_to_mix_space(_linear_srgb_to_xyz65(*lin_srgb), target)
-                except OverflowError:
+                except (OverflowError, ValueError):
                     return None
                 if not all(c is None or math.isfinite(c) for c in coords):
                     return None
-                if target in _RGB_LIKE_TARGETS:
+                if callable(target) or target in _RGB_LIKE_TARGETS:
                     coords = [None if missing else v for missing, v in zip(missing_flags, coords)]
                 return (*coords, alpha)
             try:
@@ -4429,8 +4553,8 @@ def _interpolate_mix_pair(c1, c2, w1, w2, space, hue_method):
     return out[0], out[1], out[2], a_interp
 
 
-def _mix_colors(value, depth, current_color=None, used_current=None, scheme="light"):
-    # 段6fx〜6gs: CSS Color 5 の color-mix()（1色以上）を補間色空間の値まで計算する（省略時は既定 oklab）。
+def _mix_colors(value, depth, current_color=None, used_current=None, scheme="light", profiles=None):
+    # 段6fx〜6gs・6ih: CSS Color 5 の color-mix()（1色以上）を補間色空間の値まで計算する（省略時は既定 oklab）。
     # 戻り値は (補間色空間, 3成分, アルファ（欠落は None）, 成分ごとの欠落, 描画用アルファ)。無効は None。
     if depth > MAX_COLOR_MIX_DEPTH:
         return None
@@ -4441,35 +4565,54 @@ def _mix_colors(value, depth, current_color=None, used_current=None, scheme="lig
     if parts is None or not parts:
         return None
     hue_method = "shorter"
-    method_tokens = parts[0].lower().split()
-    if method_tokens and method_tokens[0] == "in":
+    custom_forward = None
+    custom_inverse = None
+    method_tokens = parts[0].split()
+    if method_tokens and method_tokens[0].lower() == "in":
         if len(parts) < 2 or len(method_tokens) not in (2, 4):
             return None
-        space = method_tokens[1]
-        if len(method_tokens) == 4:
-            # CSS Color 4 §12.4: 色相補間法は極座標の補間色空間にだけ指定できる。
-            hue_method = method_tokens[2]
-            if (space not in _POLAR_TARGETS or method_tokens[3] != "hue"
-                    or hue_method not in ("shorter", "longer", "increasing", "decreasing")):
+        raw_space = method_tokens[1]
+        if raw_space.startswith("--"):
+            # CSS Color 5 §9.1: <custom-color-space> は大文字小文字を区別し、色相補間法は付けられない。
+            if len(method_tokens) != 2 or not profiles:
                 return None
-        if space == "xyz-d65":
-            space = "xyz"  # CSS Color 4: xyz は xyz-d65 の別名。
-        if space not in (
-            "srgb", "srgb-linear", "oklab", "oklch", "lab", "lch", "hsl", "hwb", "xyz", "xyz-d50",
-            "display-p3", "display-p3-linear", "a98-rgb", "prophoto-rgb", "rec2020",
-        ):
-            return None
+            try:
+                _, custom_forward, custom_inverse = profiles[custom_name(raw_space)]
+            except (KeyError, ValueError):
+                return None
+            if custom_inverse is None:
+                return None
+            space = raw_space
+        else:
+            space = raw_space.lower()
+            if len(method_tokens) == 4:
+                # CSS Color 4 §12.4: 色相補間法は極座標の補間色空間にだけ指定できる。
+                hue_method = method_tokens[2].lower()
+                if (space not in _POLAR_TARGETS or method_tokens[3].lower() != "hue"
+                        or hue_method not in ("shorter", "longer", "increasing", "decreasing")):
+                    return None
+            if space == "xyz-d65":
+                space = "xyz"  # CSS Color 4: xyz は xyz-d65 の別名。
+            if space not in (
+                "srgb", "srgb-linear", "oklab", "oklch", "lab", "lch", "hsl", "hwb", "xyz", "xyz-d50",
+                "display-p3", "display-p3-linear", "a98-rgb", "prophoto-rgb", "rec2020",
+            ):
+                return None
         color_parts = parts[1:]
     else:
         space = "oklab"
         color_parts = parts
     target = (
-        space
-        if space in (
-            "oklab", "oklch", "lab", "lch", "hsl", "hwb", "xyz", "xyz-d50",
-            "display-p3", "display-p3-linear", "a98-rgb", "prophoto-rgb", "rec2020",
+        custom_inverse
+        if custom_inverse is not None
+        else (
+            space
+            if space in (
+                "oklab", "oklch", "lab", "lch", "hsl", "hwb", "xyz", "xyz-d50",
+                "display-p3", "display-p3-linear", "a98-rgb", "prophoto-rgb", "rec2020",
+            )
+            else "srgb"
         )
-        else "srgb"
     )
     items = []
     for part in color_parts:
@@ -4480,7 +4623,7 @@ def _mix_colors(value, depth, current_color=None, used_current=None, scheme="lig
             return None
         if len(tokens) == 1:
             color = _parse_color_to_srgb(
-                tokens[0], target=target, depth=depth, current_color=current_color, scheme=scheme, used_current=used_current
+                tokens[0], target=target, depth=depth, current_color=current_color, scheme=scheme, used_current=used_current, profiles=profiles
             )
             if color is None:
                 return None
@@ -4492,12 +4635,12 @@ def _mix_colors(value, depth, current_color=None, used_current=None, scheme="lig
                 return None
             if p0 is not None:
                 color = _parse_color_to_srgb(
-                    tokens[1], target=target, depth=depth, current_color=current_color, scheme=scheme, used_current=used_current
+                    tokens[1], target=target, depth=depth, current_color=current_color, scheme=scheme, used_current=used_current, profiles=profiles
                 )
                 pct = p0
             else:
                 color = _parse_color_to_srgb(
-                    tokens[0], target=target, depth=depth, current_color=current_color, scheme=scheme, used_current=used_current
+                    tokens[0], target=target, depth=depth, current_color=current_color, scheme=scheme, used_current=used_current, profiles=profiles
                 )
                 pct = p1
             if color is None:
@@ -4541,6 +4684,14 @@ def _mix_colors(value, depth, current_color=None, used_current=None, scheme="lig
         return None
     missing = (r is None, g is None, b is None)
     out_rgb = [0.0 if v is None else v for v in (r, g, b)]
+    if custom_forward is not None:
+        if not all(missing):
+            try:
+                out_rgb = custom_forward(out_rgb)
+            except (OverflowError, ValueError):
+                return None
+            missing = (False, False, False)
+        space = "xyz-d50"
     if a_interp is None:
         alpha = None
         a_out = 0.0
@@ -4551,13 +4702,13 @@ def _mix_colors(value, depth, current_color=None, used_current=None, scheme="lig
     return space, out_rgb, alpha, missing, a_out
 
 
-def _parse_color_mix(value, current_color=None, scheme="light"):
+def _parse_color_mix(value, current_color=None, scheme="light", profiles=None):
     used_current = [False]
-    mixed = _mix_colors(value, 1, current_color=current_color, scheme=scheme, used_current=used_current)
+    mixed = _mix_colors(value, 1, current_color=current_color, scheme=scheme, used_current=used_current, profiles=profiles)
     if mixed is None:
         return None
     if current_color is None and used_current[0]:
-        return CurrentColorMix(value)
+        return CurrentColorMix(value, profiles)
     space, out_rgb, _, _, a_out = mixed
     if space == "srgb-linear":
         out_rgb = _linear_srgb_to_srgb_float(*out_rgb)
@@ -7213,7 +7364,7 @@ def parse_value(name, value, profiles=None):
                 result[name] = family.strip()
                 break
     elif match := BOX_PROPERTY.fullmatch(name):
-        words = [w if profiles and CUSTOM_COLOR.search(w) else w.lower()
+        words = [w if profiles and (CUSTOM_COLOR.search(w) or ("--" in w and "color-mix(" in w.lower())) else w.lower()
                  for w in box_words(original)]
         box_declaration(result, match, words, profiles)
     return result
@@ -8485,12 +8636,12 @@ class Stylesheet:
                         self.profile_count += 1
                         try:
                             name = custom_name(profile[1])
-                            convert = _embedded_profile(block)
+                            convert, inverse = _embedded_profile(block)
                         except (KeyError, ValueError, OverflowError, struct.error):
                             continue
                         order = layer + (LAYER_TOP,)
                         if name not in self.profiles or order >= self.profiles[name][0]:
-                            self.profiles[name] = order, convert
+                            self.profiles[name] = order, convert, inverse
                             self.ready = False
                     continue
                 if depth >= MEDIA_DEPTH:
@@ -8506,7 +8657,7 @@ class Stylesheet:
                     self.add(block, depth + 1, conditional, queries + (query,), layer)
                 continue
             # 後続の style にも定義があり得るので参照候補は compile まで保留する。
-            if values := (block if "--" in block and "color(" in block.lower() else declarations(block)):
+            if values := (block if "--" in block and ("color(" in block.lower() or "color-mix(" in block.lower()) else declarations(block)):
                 for specificity, chain, pseudo in selectors(selector):
                     self.rules.append((specificity, chain, values, conditional, pseudo, queries, layer + (LAYER_TOP,)))
                     self.ready = False
