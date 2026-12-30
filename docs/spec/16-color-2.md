@@ -964,3 +964,11 @@
 - 上限と信頼境界（外部 URL 取得なし・復号後 24,576 バイト・URL 32,768 文字・タグ 128 個）は変更しない。CLUT の大きさも既存の復号後バイト上限内で検証する。回帰試験は `test_stage6ip.py`。
 - ICC.1:2022 の目次で節番号（§10.13）を確認した。本文 PDF は大きいため §10.13 本文の直接取得はできず、既存の `mAB`（段6io）・`mft1`・`mft2`（段6im・6in）実装および二次資料と照合した。
 - 未対応は `A2B1`・`A2B2`・`B2A1`・`B2A2` と `rendering-intent` 切替、`RGB`・`CMYK`・`GRAY` 以外の色空間、厳密なガマットマッピング、背景画像、複数の半透明祖先を含む厳密なグループ合成。
+
+## 段6iq　rendering-intent による ICC タグ選択
+
+- CSS Color 5 [§5.3](https://drafts.csswg.org/css-color-5/#at-profile) に従い、`@color-profile` の `rendering-intent` は最後の有効な指定を採用する。不正値は無視し、省略時は `relative-colorimetric` とする。
+- 登録時に `perceptual` は A2B0／B2A0、`relative-colorimetric` と `absolute-colorimetric` は A2B1／B2A1、`saturation` は A2B2／B2A2 を選ぶ。absolute 固有の媒体白色点補正は未実装。RGB・CMYK・GRAY の mft1・mft2・mAB（順）・mBA（逆）に共通で、行列型と kTRC 型は従来の単一変換を使う。
+- 順逆それぞれで指定タグがなければ 0 番を使う。タグディレクトリの検証は従来どおり。選んだ表の破損・形の不一致は順表なら登録無効、逆表なら順変換だけを残す。
+- `color()`、カスタム色空間での `color-mix()`、カスタム色空間を結果とする相対色で登録済みの変換を共有する。外部取得なし・隔離・各上限は維持。回帰試験は `test_stage6iq.py`。
+- RGB・CMYK・GRAY 以外の装置色空間、厳密なガマットマッピング、背景画像、複数の半透明祖先を含む厳密なグループ合成は未対応。
