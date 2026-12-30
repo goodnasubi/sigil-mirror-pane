@@ -91,8 +91,8 @@ class CustomColorCompositeTests(unittest.TestCase):
             "light-dark(color(--undefined 1 0 0), blue)",
             "color-mix(in srgb, color(--test color(--test 1 0 0) 0 0), blue)",
             "color-mix(in srgb, color(--test 1 0), blue)",
-            # 段6igの対象外: カスタム色空間での補間と、結果がカスタム色空間の相対色。
-            "color-mix(in --test, red, blue)",
+            # カスタム色空間への色相補間法指定と、結果がカスタム色空間の相対色（対象外）は無効。
+            "color-mix(in --test shorter hue, red, blue)",
             "color(from red --test r g b)",
         ]
         self.assertEqual(rows(values, profiles=PROFILES + broken), [FALLBACK] * len(values))

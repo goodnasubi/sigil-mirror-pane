@@ -104,7 +104,7 @@ class ProfileTests(unittest.TestCase):
         self.assertEqual(colors("@color-profile --test {src:url(data:;base64,???)}"), ["#000080"] * 2)
         bad = ["color(--test 1 0)", "color(--test 1 0 0 0)", "color(--test 1,0,0)",
                "color(--test 1 0 0 / x)", "color(from red --test r g b)",
-               "color-mix(in --test, red, blue)"]
+               "color-mix(in --test shorter hue, red, blue)"]
         html = f"<style>{rule(profile())}</style>" + "".join(
             f'<p style="color:blue;color:{value}">{i}</p>' for i, value in enumerate(bad))
         self.assertEqual([r["color"] for r in layout(html.encode(), 320) if r["text"].strip()],
