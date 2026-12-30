@@ -92,7 +92,7 @@ class OtherDeviceLutTests(unittest.TestCase):
 
     def test_unsupported(self):
         # 多色・ICC.2・非 ICC の署名と、LUT を持たない行列型は従来どおり登録しない。
-        for space in (b"3CLR", b"MCH3", b"LMS "):
+        for space in (b"1CLR", b"MCH3", b"LMS "):
             with self.subTest(space=space):
                 self.assertEqual(rows(["color(--x 1 0 0)"], rule(lut(space=space), "--x")), [FALLBACK])
         for space in SPACES:

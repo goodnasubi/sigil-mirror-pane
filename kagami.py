@@ -1443,10 +1443,13 @@ def _icc_table(tag, inputs, outputs):
 
 _ICC_IDENTITY = (65536, 0, 0, 0, 65536, 0, 0, 0, 65536)
 
-# LUT 型で受理する装置色空間の署名と成分数。段6iv: nCLR（多色）・LMS（ICC.2）は含めない。
+# LUT 型で受理する装置色空間の署名と成分数。LMS（ICC.2）と MCHn は含めない。
+# 段6iw: ICC.1:2022 表19 の nCLR（2CLR〜9CLR・ACLR〜FCLR）は先頭の16進1桁が成分数。
+# 13色以上は順方向の格子が ICC_BYTE_LIMIT に収まらず、長さの照合で登録されない。
 _ICC_DEVICE_CHANNELS = {
     b"GRAY": 1, b"RGB ": 3, b"CMYK": 4, b"Lab ": 3, b"XYZ ": 3,
     b"CMY ": 3, b"Luv ": 3, b"Yxy ": 3, b"YCbr": 3, b"HSV ": 3, b"HLS ": 3,
+    **{f"{n:X}CLR".encode(): n for n in range(2, 16)},
 }
 
 
