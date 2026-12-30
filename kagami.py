@@ -1364,11 +1364,10 @@ def _icc_curve(tag):
     return piecewise, inv_piecewise
 
 
-def _icc_matrix(data):
+def _icc_tags(data):
     if not 132 <= len(data) <= ICC_BYTE_LIMIT or struct.unpack_from(">I", data)[0] != len(data):
         raise ValueError
-    if (data[36:40] != b"acsp" or data[16:24] != b"RGB XYZ "
-            or data[12:16] not in (b"scnr", b"mntr", b"prtr", b"spac")):
+    if data[36:40] != b"acsp" or data[12:16] not in (b"scnr", b"mntr", b"prtr", b"spac"):
         raise ValueError
     count, = struct.unpack_from(">I", data, 128)
     end = 132 + 12 * count
@@ -1377,8 +1376,7 @@ def _icc_matrix(data):
     tags = {}
     spans = set()
     for name, start, size in struct.iter_unpack(">4sII", data[132:end]):
-        if (name in tags or name[:3] in (b"A2B", b"B2A", b"D2B", b"B2D")
-                or start < end or start % 4 or size < 8 or start + size > len(data)):
+        if (name in tags or start < end or start % 4 or size < 8 or start + size > len(data)):
             raise ValueError
         spans.add((start, start + size))
         tags[name] = memoryview(data)[start:start + size]
@@ -1387,6 +1385,86 @@ def _icc_matrix(data):
         if start < end:
             raise ValueError
         end = stop
+    return tags
+
+
+def _icc_lut(data, tags):
+    # 段6ij: ICC.1 の lut8Type（mft1）・lut16Type（mft2）の A2B0。入力表 → 格子の多重線形補間
+    # → 出力表の順に適用し、PCS（XYZ か Lab）を XYZ D50 にする。表は展開せず必要な点だけ読む。
+    channels = {b"RGB ": 3, b"CMYK": 4}[data[16:20]]
+    pcs = data[20:24]
+    tag = tags[b"A2B0"]
+    if len(tag) < 48 or tag[:4] not in (b"mft1", b"mft2") or any(tag[4:8]):
+        raise ValueError
+    wide = tag[:4] == b"mft2"
+    inputs, outputs, grid, padding = tag[8:12]
+    # 8 ビットの PCSXYZ は定義が無い。行列は入力が XYZ の時だけ使うので、恒等に限る。
+    if (inputs != channels or outputs != 3 or grid < 2 or padding
+            or pcs not in (b"XYZ ", b"Lab ") or (pcs == b"XYZ " and not wide)
+            or struct.unpack_from(">9i", tag, 12) != (65536, 0, 0, 0, 65536, 0, 0, 0, 65536)):
+        raise ValueError
+    if wide:
+        if len(tag) < 52:
+            raise ValueError
+        entries, out_entries = struct.unpack_from(">HH", tag, 48)
+        if not (2 <= entries <= 4096 and 2 <= out_entries <= 4096):
+            raise ValueError
+        offset, size, full, code = 52, 2, 65535, ">H"
+    else:
+        entries = out_entries = 256
+        offset, size, full, code = 48, 1, 255, ">B"
+    clut = offset + inputs * entries * size
+    out_table = clut + grid ** inputs * outputs * size
+    if len(tag) != out_table + outputs * out_entries * size:
+        raise ValueError
+
+    def at(start):
+        return struct.unpack_from(code, tag, start)[0] / full
+
+    def sample(start, count, x):
+        pos = x * (count - 1)
+        i = min(int(pos), count - 2)
+        low = at(start + i * size)
+        return low + (pos - i) * (at(start + (i + 1) * size) - low)
+
+    def convert(values):
+        corners = [(0, 1.0)]  # (格子点の番号, 重み)
+        for channel, x in enumerate(values):
+            y = sample(offset + channel * entries * size, entries, min(1.0, max(0.0, x)))
+            pos = y * (grid - 1)
+            i = min(int(pos), grid - 2)
+            # 最初の入力チャンネルが最も遅く変化する。
+            stride = grid ** (inputs - 1 - channel)
+            corners = [(node + (i + step) * stride, weight * part) for node, weight in corners
+                       for step, part in ((0, 1.0 - (pos - i)), (1, pos - i))]
+        raw = []
+        for channel in range(outputs):
+            y = sum(weight * at(clut + (node * outputs + channel) * size) for node, weight in corners)
+            raw.append(sample(out_table + channel * out_entries * size, out_entries, min(1.0, y)) * full)
+        if pcs == b"XYZ ":
+            return [v / 32768 for v in raw]
+        # lut16Type の Lab は旧来の符号化（L* = 100 が 0xFF00、a*・b* = 0 が 0x8000）。
+        if wide:
+            lab = raw[0] * 100 / 0xff00, raw[1] / 256 - 128, raw[2] / 256 - 128
+        else:
+            lab = raw[0] * 100 / 255, raw[1] - 128, raw[2] - 128
+        return list(_lab_to_xyz50(*lab, clamp_l=False))
+
+    convert.channels = channels
+    return convert
+
+
+def _icc_profile(data):
+    tags = _icc_tags(data)
+    # LUT は行列・TRC より優先する。逆変換は持たない。
+    if b"A2B0" in tags:
+        return _icc_lut(data, tags), None
+    return _icc_matrix(data, tags)
+
+
+def _icc_matrix(data, tags):
+    if data[16:24] != b"RGB XYZ " or any(name[:3] in (b"A2B", b"B2A", b"D2B", b"B2D") for name in tags):
+        raise ValueError
     columns = []
     curves = []
     inv_curves = []
@@ -1471,7 +1549,7 @@ def _embedded_profile(block):
     raw = re.sub(rb"%([0-9a-fA-F]{2})", lambda m: bytes([int(m[1], 16)]), payload.encode("ascii"))
     if header.lower().endswith(";base64"):
         raw = base64.b64decode(raw, validate=True)
-    return (*_icc_matrix(raw), components)
+    return (*_icc_profile(raw), components)
 
 
 CUSTOM_COLOR = re.compile(r"(?<![\w-])color\(\s*(?=--)", re.I)
@@ -1863,7 +1941,7 @@ def _parse_absolute_color(sides, profiles=None, raw_custom=False):
     if len(sides) > 2 or any(_has_top_level_comma(side) for side in sides):
         return None
     tokens = _split_top_level_ws(sides[0])
-    if not tokens or len(tokens) != 4:
+    if not tokens or len(tokens) < 2:
         return None
     name = tokens.pop(0)
     space = name.lower()
@@ -1882,7 +1960,14 @@ def _parse_absolute_color(sides, profiles=None, raw_custom=False):
         alpha = _split_top_level_ws(sides[1])
         if not alpha or len(alpha) != 1:
             return None
-        tokens.append(alpha[0])
+    else:
+        alpha = []
+    # 段6ij: LUT 型は CSS Color 5 §5 どおり、不足した成分を 0 とし、余りは検証して無視する。
+    channels = getattr(convert, "channels", None)
+    count = len(tokens)
+    if channels is None and count != 3:
+        return None
+    tokens += alpha[:1]
 
     values = []
     for index, token in enumerate(tokens):
@@ -1892,7 +1977,7 @@ def _parse_absolute_color(sides, profiles=None, raw_custom=False):
         math_fn = _split_color_math_token(token)
         if math_fn is not None:
             result = _eval_color_calc(
-                math_fn[1], {}, (), basis=1.0, unbounded=index < 3, strict_tokens=True, fn=math_fn[0]
+                math_fn[1], {}, (), basis=1.0, unbounded=index < count, strict_tokens=True, fn=math_fn[0]
             )
             if result is None:
                 return None
@@ -1907,15 +1992,17 @@ def _parse_absolute_color(sides, profiles=None, raw_custom=False):
             value /= 100.0
         if not math.isfinite(value):
             return None
-        if index == 3:
+        if index == count:
             value = max(0.0, min(1.0, value))
         values.append(value)
+    components = values[:count]
     if convert and not raw_custom:
+        channels = channels or 3
         try:
-            values[:3] = convert([v or 0 for v in values[:3]])
+            components = convert([v or 0 for v in (components + [0.0] * channels)[:channels]])
         except (ValueError, OverflowError):
             return None
-    return space, values[:3], values[3] if len(values) == 4 else 1.0
+    return space, components, values[count] if len(values) > count else 1.0
 
 
 def _parse_absolute_rgb(sides):
