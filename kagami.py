@@ -1681,6 +1681,20 @@ def _icc_multi_lut(tag, inputs, outputs, reverse=False):
     return apply
 
 
+def _icc_mpet_matrix(tag, inputs, outputs):
+    # 段6jc: matf 1 個の A2B・B2A。行列は行優先で、出力は M × 入力 + 定数（定数省略は 0）。
+    values = _icc_single_matrix(tag, inputs, outputs)
+    if values is None:
+        raise ValueError
+    rows = [values[i * inputs:(i + 1) * inputs] for i in range(outputs)]
+    constants = values[inputs * outputs:] or (0.0,) * outputs
+
+    def apply(source):
+        return [sum(k * v for k, v in zip(row, source)) + bias for row, bias in zip(rows, constants)]
+
+    return apply
+
+
 def _icc_lut(data, tag):
     # 段6ij・6io: A2Bn。PCS（XYZ か Lab）を XYZ D50 にする。
     # 段6iu・6iv: CSS の装置成分は署名の意味（Lab・色相など）に依らず LUT の正規化値。PCS の復号とは独立。
@@ -1689,6 +1703,21 @@ def _icc_lut(data, tag):
     pcs = data[20:24]
     if pcs not in (b"XYZ ", b"Lab "):
         raise ValueError
+    if tag[:4] == b"mpet":
+        # 段6jc: mpet の PCS は符号化しない実数値（iccDEV の CIccXformMpe::Apply）。
+        # 13 色以上は段6iw・6iy と同じく対象外（行列は小さく、上限だけでは除けない）。
+        if channels > 12:
+            raise ValueError
+        matf = _icc_mpet_matrix(tag, channels, 3)
+
+        def convert_mpet(values):
+            out = matf([_icc_clamp01(v) for v in values])
+            if pcs == b"XYZ ":
+                return out
+            return list(_lab_to_xyz50(*out, clamp_l=False))
+
+        convert_mpet.channels = channels
+        return convert_mpet
     if tag[:4] == b"mAB ":
         apply = _icc_multi_lut(tag, channels, 3, reverse=False)
 
@@ -1731,6 +1760,20 @@ def _icc_lut(data, tag):
 def _icc_lut_inverse(data, tag, channels):
     # 段6im・6ip: B2An。XYZ D50 を A2Bn と同じ PCS の符号化にして表を適用し、装置の成分を得る。
     pcs = data[20:24]
+    if tag[:4] == b"mpet":
+        matf = _icc_mpet_matrix(tag, 3, channels)
+
+        def inverse_mpet(xyz):
+            if not all(math.isfinite(v) for v in xyz):
+                raise ValueError
+            if pcs != b"XYZ ":
+                fx, fy, fz = (_cbrt(t) if t > LAB_EPSILON else (LAB_KAPPA * t + 16.0) / 116.0
+                              for t in (v / white for v, white in zip(xyz, LAB_D50)))
+                xyz = 116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz)
+            # matf 自体は切り詰めないので、装置の成分は他の逆変換と同じく 0〜1 に収める。
+            return tuple(_icc_clamp01(v) for v in matf(xyz))
+
+        return inverse_mpet
     if tag[:4] == b"mBA ":
         apply = _icc_multi_lut(tag, 3, channels, reverse=True)
 
@@ -1788,7 +1831,7 @@ def _icc_profile(data, intent="relative-colorimetric"):
     device = data[16:20]
     if (device == b"LMS " or device[:2] == b"nc") and not _icc_standard_v5(data, tags, intent):
         raise ValueError
-    convert, inverse = _icc_transforms(data, tags, _ICC_INTENTS[intent])
+    convert, inverse = _icc_transforms(data, tags, intent)
     if intent != "absolute-colorimetric" or b"wtpt" not in tags:
         return convert, inverse
 
@@ -1817,15 +1860,26 @@ def _icc_profile(data, intent="relative-colorimetric"):
     return absolute, to_device
 
 
-def _icc_transforms(data, tags, suffix):
+def _icc_transforms(data, tags, intent):
+    suffix = _ICC_INTENTS[intent]
+
+    def readable(tag, absolute_name):
+        # 段6jc: mpet は版5・標準接続条件に限る。iccDEV は A2B3・B2A3 を absolute で、
+        # また relative の代替として使うので、これらを持つ方向の mpet は接続しない。
+        return tag[:4] != b"mpet" or (absolute_name not in tags and _icc_standard_v5(data, tags, intent))
+
     # 順逆別に、指定表が欠落したときだけ perceptual に戻す。
     forward = tags.get(b"A2B" + suffix, tags.get(b"A2B0"))
     if forward is not None:
+        if not readable(forward, b"A2B3"):
+            raise ValueError
         convert = _icc_lut(data, forward)
         # 逆表の不備は順方向の登録に影響させない。
         try:
             reverse = tags.get(b"B2A" + suffix, tags.get(b"B2A0"))
-            inverse = _icc_lut_inverse(data, reverse, convert.channels) if reverse is not None else None
+            inverse = None
+            if reverse is not None and readable(reverse, b"B2A3"):
+                inverse = _icc_lut_inverse(data, reverse, convert.channels)
         except (KeyError, ValueError, OverflowError, struct.error):
             inverse = None
         return convert, inverse
