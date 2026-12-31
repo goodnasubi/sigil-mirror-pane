@@ -1520,9 +1520,13 @@ def _icc_matf_chain(tag, inputs, outputs):
     return chain
 
 
+_ICC_PCC_MAX_ELEMENTS = 32
+_ICC_PCC_MAX_BITS = 2048
+
+
 def _icc_identity_pcc(tag):
     chain = _icc_matf_chain(tag, 3, 3)
-    if chain is None:
+    if chain is None or len(chain) > _ICC_PCC_MAX_ELEMENTS:
         return False
     # 各行は元の XYZ の係数と定数。float32 の値を正確に保ち、丸めで
     # 小さな非恒等項が消えないようにする。標準接続ではこの変換は実行しない。
@@ -1537,7 +1541,9 @@ def _icc_identity_pcc(tag):
             weights = matrix[i * source:(i + 1) * source]
             row = [sum(w * v for w, v in zip(weights, column)) for column in columns]
             row[3] += constant
-            if any(abs(v) > sys.float_info.max for v in row):
+            if any(v.numerator.bit_length() > _ICC_PCC_MAX_BITS
+                   or v.denominator.bit_length() > _ICC_PCC_MAX_BITS
+                   or abs(v) > sys.float_info.max for v in row):
                 return False
             rows.append(tuple(row))
     return rows == identity

@@ -30,6 +30,13 @@ class ConnectionChainTests(unittest.TestCase):
             expected = FALLBACK if name == b"c2sp" and tag == CHAIN else "#bbbcbc"
             self.assertEqual(rows(["color(--c2sp2 0.5 0.5 0.5)"], css), [expected])
 
+    def test_pcc_chain_limit(self):
+        for count, expected in [(32, "#bbbcbc"), (33, FALLBACK)]:
+            tag = mpet(3, 3, *([element(IDENTITY)] * count))
+            for name in (b"c2sp", b"s2cp"):
+                css = rule(lms(extra=[(name, tag)]), "--c2sp2")
+                self.assertEqual(rows(["color(--c2sp2 0.5 0.5 0.5)"], css), [expected])
+
     def test_both_directions(self):
         # 未使用の 4→3 と 3→4 は非恒等。実際の変換には既存の LUT を使う。
         d = mpet(4, 3, NARROW, FIRST)
