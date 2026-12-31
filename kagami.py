@@ -1620,40 +1620,119 @@ def _icc_mpet_chain(tag, inputs, outputs):
 
 _ICC_PCC_MAX_ELEMENTS = 32
 _ICC_PCC_MAX_BITS = 2048
+_ICC_PCC_MAX_DEGREE = 9
+_ICC_PCC_MAX_TERMS = 64
+_ICC_PCC_MAX_OPS = 2048
+
+
+def _icc_poly_valid(poly):
+    return len(poly) <= _ICC_PCC_MAX_TERMS and all(
+        v.numerator.bit_length() <= _ICC_PCC_MAX_BITS
+        and v.denominator.bit_length() <= _ICC_PCC_MAX_BITS
+        and abs(v) <= sys.float_info.max for v in poly.values())
+
+
+def _icc_poly_mul(left, right):
+    if not left or not right:
+        return {}
+    out = {}
+    for (x1, y1, z1), c1 in left.items():
+        for (x2, y2, z2), c2 in right.items():
+            key = (x1 + x2, y1 + y2, z1 + z2)
+            value = out.get(key, Fraction(0)) + c1 * c2
+            if value:
+                out[key] = value
+            elif key in out:
+                del out[key]
+    return out if _icc_poly_valid(out) else None
 
 
 def _icc_identity_pcc(tag):
     chain = _icc_mpet_chain(tag, 3, 3)
     if chain is None or len(chain) > _ICC_PCC_MAX_ELEMENTS:
         return False
-    # 各行は元の XYZ の係数と定数。float32 の値を正確に保ち、丸めで
-    # 小さな非恒等項が消えないようにする。標準接続ではこの変換は実行しない。
-    identity = [(1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0)]
-    rows = identity
+    # 段6jk: matf と cvst（g=1・2・3）の合成は Q[X, Y, Z] の多項式写像になる。
+    # float32 の格納値を有理数のまま厳密に展開し、実数全域で恒等かを係数一致で証明する。
+    # 標準接続ではこの変換は実行しない。
+    identity = [{(1, 0, 0): Fraction(1)}, {(0, 1, 0): Fraction(1)}, {(0, 0, 1): Fraction(1)}]
+    polys = identity
+    ops = 0
     for kind, source, target, values in chain:
+        next_polys = []
         if kind == b"matf":
             matrix = list(map(Fraction, values))
-        elif kind == b"cvst" and all(g == 1 for g, _, _, _ in values):
-            # 段6jj: g=1（b=c=0）の曲線は倍率なので、対角行列として正確に合成できる。
-            matrix = [Fraction(values[i][1]) if i == j else 0
-                      for i in range(target) for j in range(source)]
+            constants = matrix[source * target:] or [Fraction(0)] * target
+            for i, constant in enumerate(constants):
+                acc = {}
+                if constant:
+                    acc[(0, 0, 0)] = constant
+                for weight, poly in zip(matrix[i * source:(i + 1) * source], polys):
+                    ops += len(poly) if weight else 1
+                    if ops > _ICC_PCC_MAX_OPS:
+                        return False
+                    if not weight:
+                        continue
+                    for mon, coeff in poly.items():
+                        value = acc.get(mon, Fraction(0)) + weight * coeff
+                        if value:
+                            acc[mon] = value
+                        elif mon in acc:
+                            del acc[mon]
+                if not _icc_poly_valid(acc):
+                    return False
+                next_polys.append(acc)
+        elif kind == b"cvst":
+            for poly, (g, a, b, c) in zip(polys, values):
+                fa, fb, fc = Fraction(a), Fraction(b), Fraction(c)
+                ops += len(poly) if fa else 1
+                if ops > _ICC_PCC_MAX_OPS:
+                    return False
+                if g == 1:
+                    # _icc_cvst で b=c=0 が保証されている。
+                    acc = {mon: coeff * fa for mon, coeff in poly.items()} if fa else {}
+                    if not _icc_poly_valid(acc):
+                        return False
+                    next_polys.append(acc)
+                    continue
+                base = {mon: coeff * fa for mon, coeff in poly.items()} if fa else {}
+                if fb:
+                    value = base.get((0, 0, 0), Fraction(0)) + fb
+                    if value:
+                        base[(0, 0, 0)] = value
+                    elif (0, 0, 0) in base:
+                        del base[(0, 0, 0)]
+                if not _icc_poly_valid(base):
+                    return False
+                degree = max((x + y + z for x, y, z in base), default=0)
+                if degree * int(g) > _ICC_PCC_MAX_DEGREE:
+                    return False
+                ops += len(base) * len(base)
+                if ops > _ICC_PCC_MAX_OPS:
+                    return False
+                acc = _icc_poly_mul(base, base)
+                if acc is None:
+                    return False
+                if g == 3:
+                    ops += len(acc) * len(base)
+                    if ops > _ICC_PCC_MAX_OPS:
+                        return False
+                    acc = _icc_poly_mul(acc, base)
+                    if acc is None:
+                        return False
+                if fc:
+                    value = acc.get((0, 0, 0), Fraction(0)) + fc
+                    if value:
+                        acc[(0, 0, 0)] = value
+                    elif (0, 0, 0) in acc:
+                        del acc[(0, 0, 0)]
+                    if not _icc_poly_valid(acc):
+                        return False
+                next_polys.append(acc)
         else:
-            # clut・xclt は入力を 0〜1 に切り詰めるので、実数の PCS 全体では恒等に
-            # ならない。二乗・三乗の曲線はアフィンでなく、判定しない。
+            # clut・xclt は入力を 0〜1 に切り詰めるので、実数の PCS 全体では恒等にならない。
             return False
-        constants = matrix[source * target:] or [0] * target
-        columns = list(zip(*rows))
-        rows = []
-        for i, constant in enumerate(constants):
-            weights = matrix[i * source:(i + 1) * source]
-            row = [sum(w * v for w, v in zip(weights, column)) for column in columns]
-            row[3] += constant
-            if any(v.numerator.bit_length() > _ICC_PCC_MAX_BITS
-                   or v.denominator.bit_length() > _ICC_PCC_MAX_BITS
-                   or abs(v) > sys.float_info.max for v in row):
-                return False
-            rows.append(tuple(row))
-    return rows == identity
+        polys = next_polys
+    return polys == identity
 
 
 def _icc_unused_d_tags(tags, channels, intent):
