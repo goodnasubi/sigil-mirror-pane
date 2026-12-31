@@ -113,12 +113,11 @@ class MpetClutTests(unittest.TestCase):
         for name in (b"c2sp", b"s2cp", b"A2B3"):
             with self.subTest(name=name):
                 self.rejected(profile(GRAY, extra=[(name, mpet(3, 3, PASS))]))
-        # 段6jj: 未使用の D2B2・B2D2 は形式を確認できれば受理し、saturation では拒否する。
+        # 段6jj・6jl: D2B2・B2D2 は形式を確認できれば受理し、saturation では実行する。
         for name in (b"D2B2", b"B2D2"):
             data = profile(GRAY, extra=[(name, mpet(3, 3, PASS))])
             _icc_profile(data)
-            with self.assertRaises(ValueError):
-                _icc_profile(data, "saturation")
+            _icc_profile(data, "saturation")
         for data in (v5(profile(GRAY), spectral=b"rs00"), v5(profile(GRAY), version=4),
                      profile(GRAY, extra=[(b"svcn", bytes(60))])):
             self.rejected(data)

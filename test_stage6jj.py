@@ -93,7 +93,6 @@ class MixedIdentityTests(unittest.TestCase):
                 self.assertEqual(forward([0, 0, 0, 1]), expected_forward([0, 0, 0, 1]))
                 xyz = [0.5 * s for s in (SCALE if intent == ABS else (1, 1, 1))]
                 self.assertEqual(back(xyz), expected_back(xyz))
-        self.rejected(data, "saturation")
 
     def test_unused_d_tags_invalid(self):
         def patch(body, pos, value):

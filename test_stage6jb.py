@@ -34,7 +34,9 @@ class UnusedTransformTests(unittest.TestCase):
         css = with_components(data, "--lms", "l, m, s")
         self.assertEqual(rows(["color(--lms 1)", "color(from color(xyz-d50 .5 .25 .125) --lms m l s)"],
                               css), ["#ff0000", "#638947"])
-        self.assertEqual(rows(["color(--lms 1)"], css.replace("perceptual", "saturation")), [FALLBACK])
+        # 段6jl: saturation では恒等な D2B2 を実行し、(1, 0, 0) は XYZ の X になる。
+        self.assertEqual(rows(["color(--lms 1)"], css.replace("perceptual", "saturation")),
+                         rows(["color(xyz-d50 1 0 0)"], css))
 
     def test_luts_and_white(self):
         for n, build in [(3, lms), (4, lambda **kw: nc_lut(4, **kw))]:
@@ -52,8 +54,11 @@ class UnusedTransformTests(unittest.TestCase):
                     expected = [x * 32768 / 65535 for x in xyz] + [0] * (n - 3)
                     for got, want in zip(actual, expected, strict=True):
                         self.assertAlmostEqual(got, want, places=4)
-                with self.assertRaises(ValueError):
-                    _icc_profile(data, "saturation")
+                # 段6jl: saturation では全出力が 0 の表を、ある方向だけ実行する。
+                forward, back = _icc_profile(data, "saturation")
+                names = [name for name, _ in extra]
+                self.assertEqual(forward([1] * n) == [0, 0, 0], b"D2B2" in names)
+                self.assertEqual(list(back((.5, .25, .125))) == [0] * n, b"B2D2" in names)
 
     def test_selected_unknown_or_broken(self):
         for prefix in (b"D2B", b"B2D"):

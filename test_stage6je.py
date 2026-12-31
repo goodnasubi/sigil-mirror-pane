@@ -52,8 +52,8 @@ class ConnectionChainTests(unittest.TestCase):
             for got, want in zip(actual, [x * 32768 / 65535 for x in xyz] + [0], strict=True):
                 self.assertAlmostEqual(got, want, places=4)
         for name, tag in [(b"D2B2", d), (b"B2D2", b)]:
-            with self.assertRaises(ValueError):
-                _icc_profile(nc_lut(4, extra=[(name, tag)]), "saturation")
+            # 段6jl: saturation では実行する。
+            _icc_profile(nc_lut(4, extra=[(name, tag)]), "saturation")
             with self.assertRaises(ValueError):
                 _icc_profile(nc_lut(4, extra=[(name, CHAIN)]))
 
