@@ -1062,3 +1062,12 @@
 - 成分の符号化と範囲、`components`、順逆の LUT、`rendering-intent`、absolute の媒体白色点補正は段6iz と同じ。回帰試験は `test_stage6ja.py`。
 - 分光 PCS、非標準接続条件の変換、`D2B*`・`B2D*`、多要素変換一般、MCS、13色以上の nCLR・nc、厳密なガマットマッピング、背景画像、複数の半透明祖先の厳密なグループ合成は未対応。
 
+
+## 段6jb　使用しない D2B2・B2D2 を持つ ICC.2 LUT
+
+- 段6ja の一律除外を、版5の LMS・nc に限り更新する。分光 PCS がゼロ、PCS 照明が D50 近似、任意の `svcn` が標準、任意の `c2sp`・`s2cp` が恒等という条件は維持する。他の装置色空間、行列型、kTRC 型の登録条件は変えない。
+- [iccDEV の IccCmm.cpp](https://github.com/InternationalColorConsortium/iccDEV/blob/master/IccProfLib/IccCmm.cpp) の通常の色変換で D2B タグ使用が有効な場合、版5では分光 PCS がゼロでも装置→PCS の D2B、PCS→装置の B2D が A2B・B2A に先行し得る。両方向とも指定番号（知覚的 0、相対 1、彩度 2、絶対 3）を探す。順方向では 1 と 3 の相互代替もあり、両方向で 0、1、3 が代替候補になる。したがって 0・1・3 は片側だけでも登録しない。単位行列でも既存 LUT と等価とは限らない。
+- 2 は他の intent の代替にならない。`saturation` 以外で D2B2・B2D2 の一方または両方だけなら、内容を検証して既存 LUT を使う。`saturation` でいずれかがあれば拒否する。未知の番号、破損、未検証の形式も登録しない。
+- ICC.2:2019 PDF は取得できず（403）、[iccDEV](https://github.com/InternationalColorConsortium/iccDEV/tree/master/IccProfLib) の IccTagMPE.cpp と IccMpeBasic.cpp の Read で照合した。段6ja と同じビッグエンディアンの `mpet` 内に `matf` 1 個、入力 i・出力 o は D2B2 で装置成分数→3、B2D2 でその逆。両ヘッダの成分数、予約域ゼロ、位置24、要素長、総長 36 + 4io（定数ありならさらに 4o）を照合し、行列・定数は有限の float32 に限る。未使用なので行列の値は適用しない。
+- [CSS Color 5 原稿](https://github.com/w3c/csswg-drafts/blob/main/css-color-5/Overview.bs) の `@color-profile` に従い既定は relative-colorimetric。成分値の符号化・範囲と `components` は従来どおり。A2B・B2A は順逆独立に相対・絶対で 1、知覚的で 0、欠落時に 0 を使い、絶対では媒体白色点で順逆に補正する。`test_stage6jb.py` で検証する。
+- D2B・B2D 自体の実行、分光 PCS、非標準接続条件、一般の mpet、MCS、13色以上の nCLR・nc、厳密なガマットマッピング、背景画像、複数の半透明祖先の厳密なグループ合成は対象外。

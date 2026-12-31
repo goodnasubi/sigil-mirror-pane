@@ -1485,29 +1485,50 @@ def _icc_standard_svcn(tag):
     return d50(x, y, z) and ((sx == sy == sz == 0) or (sy <= y and d50(sx, sy, sz)))
 
 
-def _icc_identity_pcc(tag):
-    # 段6ja: c2sp・s2cp は multiProcessElementType。3→3 で恒等の行列要素 1 個だけなら
-    # 接続条件の変換は要らない。定数項は省略できる。ほかの要素や値は判定せず受理しない。
-    if len(tag) not in (72, 84):
-        return False
+def _icc_single_matrix(tag, inputs, outputs):
+    # mpet の要素が matf 1 個で、定数項が全て揃うか省略された場合だけ読む。
+    size = 36 + 4 * inputs * outputs
+    if len(tag) not in (size, size + 4 * outputs):
+        return None
     head = struct.unpack_from(">4sIHHIII4sIHH", tag)
-    if head != (b"mpet", 0, 3, 3, 1, 24, len(tag) - 24, b"matf", 0, 3, 3):
-        return False
+    if head != (b"mpet", 0, inputs, outputs, 1, 24, len(tag) - 24,
+                b"matf", 0, inputs, outputs):
+        return None
     values = struct.unpack_from(f">{(len(tag) - 36) // 4}f", tag, 36)
-    return values[:9] == (1, 0, 0, 0, 1, 0, 0, 0, 1) and not any(values[9:])
+    return values if all(map(math.isfinite, values)) else None
 
 
-def _icc_standard_v5(data, tags):
+def _icc_identity_pcc(tag):
+    values = _icc_single_matrix(tag, 3, 3)
+    return (values is not None and values[:9] == (1, 0, 0, 0, 1, 0, 0, 0, 1)
+            and not any(values[9:]))
+
+
+def _icc_unused_d_tags(tags, channels, intent):
+    # 段6jb: iccDEV の版5では 0・1・3 は他の intent からも参照される。
+    # 2 だけは saturation 専用。未使用でも方向と形式を確認できなければ拒否する。
+    for name, tag in tags.items():
+        if name[:3] not in (b"D2B", b"B2D"):
+            continue
+        if name[3:] != b"2" or intent == "saturation":
+            return False
+        inputs, outputs = (channels, 3) if name == b"D2B2" else (3, channels)
+        if _icc_single_matrix(tag, inputs, outputs) is None:
+            return False
+    return True
+
+
+def _icc_standard_v5(data, tags, intent):
     # 段6ix・6iy: 'LMS ' と 'nc' N チャンネルは ICC.2（版5）にしかない。ICC.2 固有の処理が
     # 要らないもの、つまり分光 PCS を持たず、接続条件が標準（D50・2度視野）で、
-    # c2sp・s2cp があれば恒等で、D2B・B2D の無いプロファイルに限る。
+    # c2sp・s2cp があれば恒等で、D2B・B2D を使わないプロファイルに限る。
     return (data[8] == 5 and not any(data[100:104])
             # D50 の近似値（Z = 0.8251 など）を認める。許容差は iccDEV の icIsIllumD50Approx と同じ。
             and all(abs(v / 65536 - d) < 0.0004
                     for v, d in zip(struct.unpack_from(">iii", data, 68), (0.9642, 1.0, 0.8249)))
             and (b"svcn" not in tags or _icc_standard_svcn(tags[b"svcn"]))
             and all(_icc_identity_pcc(tags[name]) for name in (b"c2sp", b"s2cp") if name in tags)
-            and not any(name[:3] in (b"D2B", b"B2D") for name in tags))
+            and _icc_unused_d_tags(tags, _icc_device_channels(data[16:20]), intent))
 
 
 def _icc_clamp01(value):
@@ -1765,7 +1786,7 @@ _ICC_INTENTS = {
 def _icc_profile(data, intent="relative-colorimetric"):
     tags = _icc_tags(data)
     device = data[16:20]
-    if (device == b"LMS " or device[:2] == b"nc") and not _icc_standard_v5(data, tags):
+    if (device == b"LMS " or device[:2] == b"nc") and not _icc_standard_v5(data, tags, intent):
         raise ValueError
     convert, inverse = _icc_transforms(data, tags, _ICC_INTENTS[intent])
     if intent != "absolute-colorimetric" or b"wtpt" not in tags:
