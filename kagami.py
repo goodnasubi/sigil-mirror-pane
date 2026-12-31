@@ -1563,8 +1563,8 @@ def _icc_interpolate(grids, values, outputs, point):
             for channel in range(outputs)]
 
 
-def _icc_mpet_chain(tag, inputs, outputs, *, transform=False):
-    # 接続条件の恒等判定・未使用 D タグの検証は従来どおり matf 限定。
+def _icc_mpet_chain(tag, inputs, outputs):
+    # 段6jj: 変換・恒等判定・未使用 D タグの検証で同じ形式だけを受理する。
     if len(tag) < 16:
         return None
     head = struct.unpack_from(">4sIHHI", tag)
@@ -1582,15 +1582,15 @@ def _icc_mpet_chain(tag, inputs, outputs, *, transform=False):
         # 255 は iccDEV の CIccMpeMatrix::Read の上限。
         if reserved or source != channels or not 1 <= target <= 255:
             return None
-        if kind == b"cvst" and transform and source == target:
+        if kind == b"cvst" and source == target:
             values = _icc_cvst(tag[offset:offset + size], source)
             if values is None:
                 return None
-        elif kind == b"clut" and transform:
+        elif kind == b"clut":
             values = _icc_mpet_clut(tag[offset:offset + size], source, target)
             if values is None:
                 return None
-        elif kind == b"xclt" and transform:
+        elif kind == b"xclt":
             values = _icc_mpet_xclt(tag[offset:offset + size], source, target)
             if values is None:
                 return None
@@ -1630,8 +1630,17 @@ def _icc_identity_pcc(tag):
     # 小さな非恒等項が消えないようにする。標準接続ではこの変換は実行しない。
     identity = [(1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0)]
     rows = identity
-    for _, source, target, values in chain:
-        matrix = list(map(Fraction, values))
+    for kind, source, target, values in chain:
+        if kind == b"matf":
+            matrix = list(map(Fraction, values))
+        elif kind == b"cvst" and all(g == 1 for g, _, _, _ in values):
+            # 段6jj: g=1（b=c=0）の曲線は倍率なので、対角行列として正確に合成できる。
+            matrix = [Fraction(values[i][1]) if i == j else 0
+                      for i in range(target) for j in range(source)]
+        else:
+            # clut・xclt は入力を 0〜1 に切り詰めるので、実数の PCS 全体では恒等に
+            # ならない。二乗・三乗の曲線はアフィンでなく、判定しない。
+            return False
         constants = matrix[source * target:] or [0] * target
         columns = list(zip(*rows))
         rows = []
@@ -1825,7 +1834,7 @@ def _icc_multi_lut(tag, inputs, outputs, reverse=False):
 
 
 def _icc_mpet_transform(tag, inputs, outputs):
-    chain = _icc_mpet_chain(tag, inputs, outputs, transform=True)
+    chain = _icc_mpet_chain(tag, inputs, outputs)
     if chain is None:
         raise ValueError
     steps = []

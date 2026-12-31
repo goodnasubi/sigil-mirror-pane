@@ -183,9 +183,15 @@ class MpetXclutTests(unittest.TestCase):
         self.check_vector(back([0.5 * s for s in SCALE]), [0.25] * 3)
 
     def test_conditions(self):
-        for name in (b"c2sp", b"s2cp", b"D2B2", b"B2D2", b"A2B3"):
+        for name in (b"c2sp", b"s2cp", b"A2B3"):
             with self.subTest(name=name):
                 self.rejected(profile(GRAY, extra=[(name, mpet(3, 3, PASS))]))
+        # 段6jj: 未使用の D2B2・B2D2 は形式を確認できれば受理し、saturation では拒否する。
+        for name in (b"D2B2", b"B2D2"):
+            data = profile(GRAY, extra=[(name, mpet(3, 3, PASS))])
+            _icc_profile(data)
+            with self.assertRaises(ValueError):
+                _icc_profile(data, "saturation")
         for data in (v5(profile(GRAY), spectral=b"rs00"), v5(profile(GRAY), version=4),
                      profile(GRAY, extra=[(b"svcn", bytes(60))])):
             self.rejected(data)
