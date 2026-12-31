@@ -308,3 +308,4 @@
 | 段6jf　mpet 内の曲線集合 `cvst` と行列 `matf` の混在 | [16-color-2.md](16-color-2.md) |
 | 段6jg　mpet 内の `clut` 要素と `matf`・曲線要素の混在 | [16-color-2.md](16-color-2.md) |
 | 段6jh　mpet 内の `xclt` 要素と `clut`・`matf`・曲線要素の混在 | [16-color-2.md](16-color-2.md) |
+| 段6ji　MCS 署名の装置色空間への指定は未対応 | [16-color-2.md](16-color-2.md) |

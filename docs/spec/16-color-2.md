@@ -1134,3 +1134,10 @@
 - 格子値の数は復号後 24,576 バイトの上限で抑えられる（uint8 なら最大で約 2 万 4 千個）。隔離・各上限は変更しない。
 - `calc` などの他の要素、D2B・B2D 実行、分光 PCS、非標準接続条件の変換、MCS、13色以上の nCLR・nc、厳密なガマットマッピング、背景画像、複数半透明祖先の厳密なグループ合成は未対応。
 - `test_stage6jh.py` で、本段の前は `#000080` へフォールバックする `xclt` + `matf` の灰色（0.5 → 0.25 → `#898989`）、4 つの型の復号と順逆、軸の順と多重線形補間、切り詰めの位置、詰め物、`clut`・曲線・行列との混在、成分数、Lab PCS、タグ選択と破損時の挙動を検証する。
+
+## 段6ji　MCS 署名の装置色空間への指定は未対応
+
+- ICC.2:2019・2023 の PDF は取得できなかった（HTTP 403）。代わりに [iccDEV のヘッダ検証](https://github.com/InternationalColorConsortium/iccDEV/blob/bf613a44133550401e77782e22398467c379201c/IccProfLib/IccProfile.cpp#L1948-L2077) と同版の [IccUtil.cpp](https://github.com/InternationalColorConsortium/iccDEV/blob/bf613a44133550401e77782e22398467c379201c/IccProfLib/IccUtil.cpp#L1500)・[icProfileHeader.h](https://github.com/InternationalColorConsortium/iccDEV/blob/bf613a44133550401e77782e22398467c379201c/IccProfLib/icProfileHeader.h#L2213) を照合した。
+- 版5 の MCS（Multiplex Connection Space）欄はバイト 116〜119。署名は小文字の `mc`（0x6d63）とビッグエンディアンの下位16ビットで、`icGetSpaceSamples` は成分数を取り出せる（正数の表現範囲 1〜65535、0 は成分なし）。装置色空間欄（16〜19）を検証する `IsValidSpace` は `nc` を認めるが `mc` を認めず、分光の例外にも該当しない。iccDEV が引用する ICC.2 §7.2.8 では MultiplexLink・MultiplexVisualization の装置色空間欄はゼロ。両クラスは Kagami の登録対象外。
+- [CSS Color 5 の color()](https://drafts.csswg.org/css-color-5/#color-function) の成分順・0〜1 への制限だけでは、MCS の各成分を同順の正規化装置値として扱う根拠がない。版5・分光 PCS ゼロ・D50 近似・標準 svcn・恒等 c2sp/s2cp・未使用 D2B2/B2D2 の検証は既存の `_icc_standard_v5` のまま維持する。装置欄の `mc` はタグ選択前に拒否する。mft1・mft2・mAB・mBA・mpet・行列型・kTRC 型のいずれにも接続しない。
+- `test_stage6ji.py` で最小例の代替色 #000080 と、同じ順逆表を持つ nc との違いを固定。既存署名の intent 別選択、absolute 白色点補正、順表破損時の拒否と逆表破損時の順方向維持、隔離・各上限は変更しない。段6jh の範囲外項目も引き続き対象外。
