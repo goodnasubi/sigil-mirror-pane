@@ -299,3 +299,4 @@
 | 段6iw　nCLR（多色・可変成分数）の LUT 型 ICC | [16-color-2.md](16-color-2.md) |
 | 段6ix　LMS 装置色空間の LUT 型 ICC | [16-color-2.md](16-color-2.md) |
 | 段6iy　ICC.2 `nc` N チャンネル装置色空間の LUT 型 ICC | [16-color-2.md](16-color-2.md) |
+| 段6iz　標準接続条件の `svcn` を持つ ICC.2 LUT | [16-color-2.md](16-color-2.md) |

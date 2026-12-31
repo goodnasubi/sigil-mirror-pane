@@ -1467,6 +1467,24 @@ def _icc_device_channels(device):
     raise ValueError
 
 
+def _icc_standard_svcn(tag):
+    # 段6iz: 分光データを省略した固定長形式だけを照合する。
+    if len(tag) != 60:
+        return False
+    kind, reserved, observer, cmf, light, cct, spd, x, y, z, sx, sy, sz = struct.unpack(
+        ">4sII8sIf8s6f", tag)
+    # cmf・spd は各々、波長範囲・点数・予約域。標準観察者と光源を列挙値で指定。
+    if (kind != b"svcn" or reserved or observer != 1 or light != 1
+            or cmf != bytes(8) or spd != bytes(8) or cct not in (5000, 5003)):
+        return False
+
+    def d50(a, b, c):
+        return (math.isfinite(b) and b > 0 and abs(a / b - 0.9642) < 0.0004
+                and abs(c / b - 0.8249) < 0.0004)
+
+    return d50(x, y, z) and ((sx == sy == sz == 0) or (sy <= y and d50(sx, sy, sz)))
+
+
 def _icc_standard_v5(data, tags):
     # 段6ix・6iy: 'LMS ' と 'nc' N チャンネルは ICC.2（版5）にしかない。ICC.2 固有の処理が
     # 要らないもの、つまり分光 PCS を持たず、接続条件が標準（D50・2度視野）で、
@@ -1475,7 +1493,8 @@ def _icc_standard_v5(data, tags):
             # D50 の近似値（Z = 0.8251 など）を認める。許容差は iccDEV の icIsIllumD50Approx と同じ。
             and all(abs(v / 65536 - d) < 0.0004
                     for v, d in zip(struct.unpack_from(">iii", data, 68), (0.9642, 1.0, 0.8249)))
-            and not any(name in (b"svcn", b"c2sp", b"s2cp") or name[:3] in (b"D2B", b"B2D")
+            and (b"svcn" not in tags or _icc_standard_svcn(tags[b"svcn"]))
+            and not any(name in (b"c2sp", b"s2cp") or name[:3] in (b"D2B", b"B2D")
                         for name in tags))
 
 

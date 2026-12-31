@@ -1040,3 +1040,13 @@
 - 復号後 24,576 バイトの上限は変えないため、段6iw の nCLR と同じく CLUT を使う順方向で登録できるのは `mft2`・16 ビット `mAB` が 1〜11 成分、8 ビットの `mft1`（PCSLAB のみ）・`mAB` が 1〜12 成分まで。13〜65,535 成分は順表が上限に収まらないので登録されない（`mAB` の CLUT ヘッダは 16 成分超を即座に拒否し、256 成分以上はタグの 1 バイト成分数照合で即座に拒否するため巨大な格子を確保しない）。
 - PCS（XYZ・Lab）の復号、`rendering-intent` による A2B/B2A の選択、absolute の XYZ D50 境界での媒体白色点補正、順表破損時は登録無効・逆表だけの破損時は順変換維持、順方向の `mft1`・`mft2` の行列は恒等に限る、はいずれも段6iu〜6ix と同じ。
 - 回帰試験は `test_stage6iy.py`。`test_stage6ix.py` の未対応代表例 `nc\x00\x03` は未対応のままの `mc\x00\x03`（Multiplex Connection Space）へ差し替えた。外部取得なし・隔離・各上限は維持。13 色以上の nCLR・`nc`、分光 PCS、非標準の接続条件、多要素変換、MCS（`mc`）、ICC の署名でない `MCH3` 等、厳密なガマットマッピング、背景画像、複数の半透明祖先の厳密なグループ合成は未対応。
+
+## 段6iz　標準接続条件の `svcn` を持つ ICC.2 LUT
+
+- 段6ix・6iy の `svcn` 一律除外を更新する。対象は既に `_icc_standard_v5` を通る `LMS ` と `nc` のみ。他の装置署名に判定を広げると既存の登録結果が変わるため、RGB 行列型・GRAY の kTRC 型を含め従来のまま。
+- [ICC.2:2019 本文](https://archive.color.org/specification/ICC.2-2019.pdf) は取得時に HTTP 403。代わりに ICC の [iccDEV](https://github.com/InternationalColorConsortium/iccDEV/tree/master/IccProfLib) の `icProfileHeader.h`、`IccTagBasic.cpp` の `CIccTagSpectralViewingConditions`（初期値・Read・Write）、`IccPcc.cpp` の `isStandardPcc` を照合した。標準接続条件の判断は CIE 1931 2度視野（1）かつ D50（1）。
+- Kagami では分光配列を省いた60バイトに限る。ビッグエンディアンで位置0に型 `svcn`、4に予約4バイト、8に観察者 uint32、12に観察者の範囲、20に光源 uint32、24に色温度 float32、28に光源の範囲、36と48に照明・周囲の XYZ（各 float32 × 3）。両範囲は開始・終了・点数・予約（各2バイト）で、予約域を含め全てゼロ。点数があると観察者は3倍、光源は等倍の float32 配列が各範囲の直後に入るが、標準値との一致を検証しないため登録しない。
+- 以下は矛盾や照合不能を除くための実装上の限定。色温度は iccDEV 初期値の5000 K または D50 の相関色温度の丸め値5003 K。照明は正の有限な Y で正規化し、X/Y・Z/Y が 0.9642・0.8249 と各差 0.0004 未満（ヘッダと同じ許容差）。周囲は全ゼロか、照明以下の Y で同じ D50 判定を満たすもの。未知値、非有限値、長さ不一致、破損は登録せず宣言をフォールバックする。
+- 版5、ヘッダの D50 近似、分光 PCS がゼロ、`c2sp`・`s2cp`・`D2B*`・`B2D*` なしは引き続き必須。接続条件の変換や多要素変換を省略できない場合を除く。
+- [CSS Color 5 原文](https://github.com/w3c/csswg-drafts/blob/main/css-color-5/Overview.bs) のカスタム色に従い装置値は署名順で 0〜1（100% = 1、不足は0、余りは無視）。相対色の `components` は成分数分の異なる名前。順逆の LUT 符号化、`rendering-intent` の選表、absolute の XYZ D50 境界での媒体白色点補正、逆表のみ破損時の順変換維持は段6ix・6iy と同じ。
+- 回帰試験は `test_stage6iz.py`。外部取得なし・隔離・各上限を維持。分光 PCS、非標準接続条件と `c2sp`・`s2cp` の変換、mpet、MCS、13色以上の nCLR・nc、厳密なガマットマッピング、背景画像、複数半透明祖先の厳密なグループ合成は未対応。
