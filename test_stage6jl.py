@@ -115,7 +115,7 @@ class SaturationTransformTests(unittest.TestCase):
                 with self.subTest(name=name, bad=bad):
                     # mpet の表しか無ければ登録しない。
                     self.rejected(profile(GRAY, extra=[(name, bad)]))
-        for number in (b"0", b"1", b"3"):
+        for number in (b"4", b"x"):
             self.rejected(profile(GRAY, extra=[*D, (b"D2B" + number, QUARTER)]))
         data = profile(GRAY, extra=D)
         for bad in (v5(data, version=4), v5(data, spectral=b"rs00"),

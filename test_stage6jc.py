@@ -167,7 +167,7 @@ class MpetMatrixTests(unittest.TestCase):
         for invalid in [v5(data, version=4), v5(data, version=2), v5(data, spectral=b"rs00"),
                         v5(data, illuminant=(0, 65536, 0)), profile(extra=[(b"svcn", bytes(60))]),
                         profile(extra=[(b"c2sp", moved)]), profile(extra=[(b"s2cp", moved)]),
-                        profile(extra=[(b"D2B0", pcc())]), profile(extra=[(b"B2D1", pcc())])]:
+                        profile(extra=[(b"D2B4", pcc())]), profile(extra=[(b"B2D4", pcc())])]:
             self.rejected(invalid)
 
     def test_css(self):

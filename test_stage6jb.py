@@ -26,9 +26,12 @@ D = [(b"D2B2", pcc()), (b"B2D2", pcc())]
 
 class UnusedTransformTests(unittest.TestCase):
     def test_default_and_components(self):
-        for number, expected in [(b"0", FALLBACK), (b"2", "#bbbcbc")]:
+        # 段6jm: relative では 0 番を代替に使う（恒等なので装置値がそのまま XYZ になる）。2 番は使わない。
+        for number, expected in [(b"0", None), (b"2", "#bbbcbc")]:
             data = lms(extra=[(prefix + number, pcc()) for prefix in (b"D2B", b"B2D")])
             css = rule(data, "--lms").replace("; rendering-intent: perceptual", "")
+            if expected is None:
+                expected = rows(["color(xyz-d50 0.5 0.5 0.5)"], css)[0]
             self.assertEqual(rows(["color(--lms 0.5 0.5 0.5)"], css), [expected])
         data = lms(extra=[*D, (b"B2A0", b2a_passthrough(3))])
         css = with_components(data, "--lms", "l, m, s")
@@ -62,7 +65,7 @@ class UnusedTransformTests(unittest.TestCase):
 
     def test_selected_unknown_or_broken(self):
         for prefix in (b"D2B", b"B2D"):
-            for number in (b"0", b"1", b"3", b"4", b"x"):
+            for number in (b"4", b"x"):
                 with self.assertRaises(ValueError):
                     _icc_profile(lms(extra=[*D, (prefix + number, pcc())]))
             for bad in [pcc()[:71], pcc()[:-1], pcc() + bytes(4), patched(4, ">I", 1),

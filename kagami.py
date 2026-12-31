@@ -1736,14 +1736,13 @@ def _icc_identity_pcc(tag):
 
 
 def _icc_d_tags_valid(tags, channels):
-    # 段6jb: iccDEV の版5では 0・1・3 は他の intent からも参照されるので受理しない。
-    # 2 は saturation 専用。使わない intent でも方向と形式を確認できなければ拒否する。
+    # 段6jm: 番号は 0〜3 だけ。使わない intent の表でも方向と形式を確認できなければ拒否する。
     for name, tag in tags.items():
         if name[:3] not in (b"D2B", b"B2D"):
             continue
-        if name[3:] != b"2":
+        if name[3:] not in (b"0", b"1", b"2", b"3"):
             return False
-        inputs, outputs = (channels, 3) if name == b"D2B2" else (3, channels)
+        inputs, outputs = (channels, 3) if name[:3] == b"D2B" else (3, channels)
         if _icc_mpet_chain(tag, inputs, outputs) is None:
             return False
     return True
@@ -1752,7 +1751,7 @@ def _icc_d_tags_valid(tags, channels):
 def _icc_standard_v5(data, tags):
     # 段6ix・6iy: 'LMS ' と 'nc' N チャンネルは ICC.2（版5）にしかない。ICC.2 固有の処理が
     # 要らないもの、つまり分光 PCS を持たず、接続条件が標準（D50・2度視野）で、
-    # c2sp・s2cp があれば恒等で、D2B・B2D は saturation 専用の 2 番だけのプロファイルに限る。
+    # c2sp・s2cp があれば恒等で、D2B・B2D は 0〜3 の形式を確認できるプロファイルに限る。
     return (data[8] == 5 and not any(data[100:104])
             # D50 の近似値（Z = 0.8251 など）を認める。許容差は iccDEV の icIsIllumD50Approx と同じ。
             and all(abs(v / 65536 - d) < 0.0004
@@ -2072,6 +2071,23 @@ _ICC_INTENTS = {
 }
 
 
+# 段6jm: 版5 の iccDEV が D2B・B2D を探す番号の順（IccCmm.cpp）。入力側と出力側で違う。
+_ICC_D_ORDER = {
+    b"D2B": {"perceptual": (b"0", b"1", b"3"), "relative-colorimetric": (b"1", b"3", b"0"),
+             "absolute-colorimetric": (b"3", b"1", b"0"), "saturation": (b"2", b"0", b"1", b"3")},
+    b"B2D": {"perceptual": (b"0", b"1", b"3"), "relative-colorimetric": (b"1", b"0", b"3"),
+             "absolute-colorimetric": (b"3", b"0", b"1"), "saturation": (b"2", b"0", b"1", b"3")},
+}
+
+
+def _icc_unit_media_white(data, tags):
+    # 段6jm: iccDEV は番号 3 の表を、absolute では相対値、他の intent では絶対値として
+    # 扱う。媒体白色点の倍率が 1 のときだけ両者が一致する。
+    d50 = struct.pack(">iii", 0xf6d6, 0x10000, 0xd32d)
+    tag = tags.get(b"wtpt")
+    return tag is None or (tag == b"XYZ " + bytes(4) + d50 and data[68:80] == d50)
+
+
 def _icc_profile(data, intent="relative-colorimetric"):
     tags = _icc_tags(data)
     device = data[16:20]
@@ -2118,12 +2134,16 @@ def _icc_transforms(data, tags, intent):
         # また relative の代替として使うので、これらを持つ方向の mpet は接続しない。
         return tag[:4] != b"mpet" or (absolute_name not in tags and _icc_standard_v5(data, tags))
 
-    # 段6jl: 版5の saturation では、iccDEV は D2B2・B2D2 を方向ごとに A2B・B2A より
-    # 先に使う。標準接続条件を満たさないプロファイルは、従来どおりの表を使う。
-    d2b = b2d = None
-    if (intent == "saturation" and (b"D2B2" in tags or b"B2D2" in tags)
-            and _icc_standard_v5(data, tags)):
-        d2b, b2d = tags.get(b"D2B2"), tags.get(b"B2D2")
+    # 段6jl・6jm: 版5の iccDEV は、D2B・B2D を方向ごとに A2B・B2A より先に使う。
+    # 標準接続条件を満たさないプロファイルは、従来どおりの表を使う。
+    d_names = {b"D2B": None, b"B2D": None}
+    if any(name[:3] in d_names for name in tags) and _icc_standard_v5(data, tags):
+        for prefix in d_names:
+            d_names[prefix] = next((prefix + n for n in _ICC_D_ORDER[prefix][intent]
+                                    if prefix + n in tags), None)
+    d2b, b2d = tags.get(d_names[b"D2B"]), tags.get(d_names[b"B2D"])
+    if d_names[b"D2B"] == b"D2B3" and not _icc_unit_media_white(data, tags):
+        raise ValueError
 
     # 順逆別に、指定表が欠落したときだけ perceptual に戻す。
     forward = tags.get(b"A2B" + suffix, tags.get(b"A2B0")) if d2b is None else d2b
@@ -2135,7 +2155,9 @@ def _icc_transforms(data, tags, intent):
         try:
             reverse = tags.get(b"B2A" + suffix, tags.get(b"B2A0"))
             inverse = None
-            if b2d is not None:
+            if d_names[b"B2D"] == b"B2D3" and not _icc_unit_media_white(data, tags):
+                inverse = None
+            elif b2d is not None:
                 inverse = _icc_lut_inverse(data, b2d, convert.channels)
             elif reverse is not None and readable(reverse, b"B2A3"):
                 inverse = _icc_lut_inverse(data, reverse, convert.channels)

@@ -106,7 +106,7 @@ class MixedIdentityTests(unittest.TestCase):
                     self.rejected(profile(GRAY, extra=[(name, mpet(3, 3, bad))]))
         # 成分数の向きが違う。
         self.rejected(nc_lut(4, extra=[(b"D2B2", mpet(3, 3, PASS))]))
-        for number in (b"0", b"1", b"3"):
+        for number in (b"4", b"x"):
             self.rejected(profile(GRAY, extra=[(b"D2B" + number, mpet(3, 3, PASS))]))
 
     def test_nonstandard(self):
