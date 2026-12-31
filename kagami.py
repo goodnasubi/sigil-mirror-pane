@@ -1622,6 +1622,7 @@ _ICC_PCC_MAX_ELEMENTS = 32
 _ICC_PCC_MAX_BITS = 2048
 _ICC_PCC_MAX_DEGREE = 9
 _ICC_PCC_MAX_TERMS = 64
+_ICC_PCC_MAX_OPS = 2048
 
 
 def _icc_poly_valid(poly):
@@ -1655,6 +1656,7 @@ def _icc_identity_pcc(tag):
     # 標準接続ではこの変換は実行しない。
     identity = [{(1, 0, 0): Fraction(1)}, {(0, 1, 0): Fraction(1)}, {(0, 0, 1): Fraction(1)}]
     polys = identity
+    ops = 0
     for kind, source, target, values in chain:
         next_polys = []
         if kind == b"matf":
@@ -1665,6 +1667,9 @@ def _icc_identity_pcc(tag):
                 if constant:
                     acc[(0, 0, 0)] = constant
                 for weight, poly in zip(matrix[i * source:(i + 1) * source], polys):
+                    ops += len(poly) if weight else 1
+                    if ops > _ICC_PCC_MAX_OPS:
+                        return False
                     if not weight:
                         continue
                     for mon, coeff in poly.items():
@@ -1679,6 +1684,9 @@ def _icc_identity_pcc(tag):
         elif kind == b"cvst":
             for poly, (g, a, b, c) in zip(polys, values):
                 fa, fb, fc = Fraction(a), Fraction(b), Fraction(c)
+                ops += len(poly) if fa else 1
+                if ops > _ICC_PCC_MAX_OPS:
+                    return False
                 if g == 1:
                     # _icc_cvst で b=c=0 が保証されている。
                     acc = {mon: coeff * fa for mon, coeff in poly.items()} if fa else {}
@@ -1698,10 +1706,16 @@ def _icc_identity_pcc(tag):
                 degree = max((x + y + z for x, y, z in base), default=0)
                 if degree * int(g) > _ICC_PCC_MAX_DEGREE:
                     return False
+                ops += len(base) * len(base)
+                if ops > _ICC_PCC_MAX_OPS:
+                    return False
                 acc = _icc_poly_mul(base, base)
                 if acc is None:
                     return False
                 if g == 3:
+                    ops += len(acc) * len(base)
+                    if ops > _ICC_PCC_MAX_OPS:
+                        return False
                     acc = _icc_poly_mul(acc, base)
                     if acc is None:
                         return False

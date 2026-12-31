@@ -167,6 +167,22 @@ class PolynomialIdentityTests(unittest.TestCase):
             curves(ONE, ONE, ONE, (2, 1, 0, 0)),
             NARROW,
         )
+        # 総演算回数上限超過（_ICC_PCC_MAX_OPS = 2048）:
+        # 4 番目チャネルで 20 項の 3 次式を作り 255 成分へ広げてから破棄（数学上は恒等）。
+        widen_255 = element((
+            (1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0),
+            *([(0, 0, 0, 1)] * 252),
+        ))
+        narrow_255 = element(tuple(
+            tuple(1 if j == i else 0 for j in range(255)) for i in range(3)
+        ))
+        over_ops = mpet(
+            3, 3,
+            element((*IDENTITY, (1, 1, 1)), (0, 0, 0, 1)),
+            curves(ONE, ONE, ONE, (3, 1, 0, 0)),
+            widen_255,
+            narrow_255,
+        )
         # 非整数指数（g=0.5, g=1/3）は _icc_cvst の形式で拒否する。
         half_pow = mpet(3, 3, curves(*[(2, 1, 0, 0)] * 3), curves(*[(0.5, 1, 0, 0)] * 3))
         third_pow = mpet(3, 3, curves(*[(3, 1, 0, 0)] * 3), curves(*[(1 / 3, 1, 0, 0)] * 3))
@@ -180,6 +196,7 @@ class PolynomialIdentityTests(unittest.TestCase):
             over_terms,
             over_float,
             over_elements,
+            over_ops,
             half_pow,
             third_pow,
             mpet(3, 3, WIDEN, curves(ONE, ONE, ONE, (2, 1, 0, 0)), NARROW, PASS),
@@ -188,6 +205,13 @@ class PolynomialIdentityTests(unittest.TestCase):
             for name in (b"c2sp", b"s2cp"):
                 with self.subTest(name=name, tag=tag):
                     self.rejected(profile(GRAY, extra=[(name, tag)]))
+
+        # 総演算回数超過の細工鎖は時間切れにならずフォールバックする。
+        self.assertEqual(
+            rows(["color(--g23 0.5 0.5 0.5)"],
+                 rule(profile(GRAY, extra=[(b"c2sp", over_ops), (b"s2cp", over_ops)]), "--g23")),
+            [FALLBACK],
+        )
 
         # 要素数ちょうど 32（g=2 曲線を含む）は受理する。
         exact_elements = mpet(
