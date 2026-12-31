@@ -1162,3 +1162,14 @@
 - **`clut`・`xclt` を含む `c2sp`・`s2cp` は引き続き未対応**（入力の 0〜1 切り詰めにより実数全域で恒等にならない）。未使用の `D2B2`・`B2D2` の検証、タグ選択、`rendering-intent`、`A2B3`・`B2A3`、absolute 白色点補正、隔離・各上限は変更しない。
 - 回帰試験は `test_stage6jk.py`。既存試験（`test_stage6jf.py`・`test_stage6jj.py`）の `g = 2・3` 拒否例はいずれも非恒等（`X^2`・`X^3`）のため差し替え不要。`calc` などの他要素、D2B・B2D 実行、分光 PCS、非標準接続条件の変換、MCS、13色以上の nCLR・nc、厳密なガマットマッピング、背景画像、複数半透明祖先の厳密なグループ合成は引き続き未対応。
 
+## 段6jl　saturation で `D2B2`・`B2D2` を実行
+
+- ICC.2:2019・2023 の本文はこの環境から取得できないため、[iccDEV](https://github.com/InternationalColorConsortium/iccDEV/tree/master/IccProfLib) の `IccCmm.cpp`（`CIccXform::Create` のタグ選択、`CIccXformMpe::Begin`・`Apply`）を照合先にした。`D2B*`・`B2D*` の使用は既定で有効。版5の入力側は `D2B0 + intent`、出力側は `B2D0 + intent` を `A2B`・`B2A` より先に探すので、saturation（2）では `D2B2`・`B2D2` があれば使う。無ければ `D2B0`・`1`・`3` を経て `A2B`・`B2A` へ進むが、Kagami は 0・1・3 を持つプロファイルを受理しない。`mpet` の PCS は実数値で、`A2B`・`B2A` の `mpet` と同じ扱いになる。CSS Color 5 の `rendering-intent: saturation` をこの選択に対応させる。
+- 条件は `_icc_standard_v5`（版5、分光 PCS ゼロ、D50 近似、`svcn` 標準、`c2sp`・`s2cp` 恒等、D タグは 2 番だけ）。`D2B2`・`B2D2` は段6jj と同じ形式（`matf`・`cvst`・`clut`・`xclt` の混在、装置→3 と 3→装置）を確認してから実行する。
+- 方向ごとに独立して選ぶ。`D2B2` だけなら順方向が `D2B2`、逆方向は `B2A2`（無ければ `B2A0`）。`B2D2` だけならその逆。`D2B2` を使うときは `A2B` の表を読まないので、`A2B2`・`A2B3` の有無は影響しない。`B2D2` を使うときも同じく `B2A`・`B2A3` は影響しない。`A2B` が無くても `D2B2` があれば順方向を接続する（他の intent は従来どおり拒否）。
+- 装置の入力は 0〜1 に収め、装置への出力も 0〜1 に収める。PCS と要素間の値は切り詰めない。結果が非有限値なら変換を失敗させる。absolute の白色点補正は saturation には適用しない。
+- 計算量は、要素が隙間なく並ぶ形式と復号後 24,576 バイトの上限で抑えられる（`A2B`・`B2A` の `mpet` と同じ）。
+- 他の intent では実行せず、形式の検証だけを行う（段6jb・6jj と同じ）。
+- **限界:** 標準接続条件を満たさないプロファイル（版4以下、非標準の `svcn` や照明など）と、壊れた `D2B2`・`B2D2` を持つプロファイルは、従来の扱いのまま。`mpet` の表しか無いもの、`LMS `・`nc` は登録せず、`RGB ` などの LUT 型（mft・mAB）は `A2B`・`B2A` を使う。壊れたタグは iccDEV でも読めず `A2B` に進むが、版4や非標準接続条件では iccDEV は D タグを使い得るため、ここには差が残る。
+- 回帰試験は `test_stage6jl.py`。段6jb・6je〜6jh・6jj の「saturation では D タグを持つと拒否」の例は、実行の確認に差し替えた。`calc` などの他の要素、`D2B0`・`1`・`3` の実行、分光 PCS、非標準接続条件の変換、MCS、13色以上の nCLR・nc、厳密なガマットマッピング、背景画像、複数半透明祖先の厳密なグループ合成は未対応。
+

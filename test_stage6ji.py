@@ -21,7 +21,7 @@ class McDeviceTests(unittest.TestCase):
         for space, expected in ((MC3, "#000080"), (ncsig(3), "#bbbcbc")):
             data = v5(lut(space=space, nodes=primaries))
             if space == ncsig(3):
-                self.assertTrue(_icc_standard_v5(data, _icc_tags(data), "relative-colorimetric"))
+                self.assertTrue(_icc_standard_v5(data, _icc_tags(data)))
             self.assertEqual(rows(["color(--mcs 0.5 0.5 0.5)"], rule(data, "--mcs")), [expected])
 
     def test_matching_tables_do_not_make_mc_a_device_space(self):
