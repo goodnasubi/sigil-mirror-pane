@@ -137,17 +137,13 @@ class MpetMatrixTests(unittest.TestCase):
 
     def test_damaged(self):
         good = matf(3, 3, FORWARD, OFFSET)
-        element = good[24:]
-        two = struct.pack(">4sIHHIIIII", b"mpet", 0, 3, 3, 2,
-                          32, len(element), 32 + len(element), len(element)) + element * 2
-
         def patched(offset, fmt, value):
             tag = bytearray(good)
             struct.pack_into(fmt, tag, offset, value)
             return bytes(tag)
 
         bad = [good[:i] for i in range(8, len(good)) if i != len(good) - 12]
-        bad += [good + bytes(4), two, matf(4, 3, [[0] * 4] * 3), matf(3, 4, [[0] * 3] * 4)]
+        bad += [good + bytes(4), matf(4, 3, [[0] * 4] * 3), matf(3, 4, [[0] * 3] * 4)]
         bad += [matf(3, 3, FORWARD, (float(v), 0, 0)) for v in ("nan", "inf")]
         bad += [patched(offset, fmt, value) for offset, fmt, value in [
             (4, ">I", 1), (8, ">H", 4), (10, ">H", 4), (12, ">I", 0), (12, ">I", 2),

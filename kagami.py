@@ -1485,17 +1485,44 @@ def _icc_standard_svcn(tag):
     return d50(x, y, z) and ((sx == sy == sz == 0) or (sy <= y and d50(sx, sy, sz)))
 
 
+def _icc_matf_chain(tag, inputs, outputs):
+    # mpet の要素がすべて matf で、要素表の順に隙間も重なりもなく並び、成分数が
+    # つながる場合だけ [(入力数, 出力数, 値), …] を返す。定数項は要素ごとに省略できる。
+    if len(tag) < 16:
+        return None
+    head = struct.unpack_from(">4sIHHI", tag)
+    count = head[4]
+    position = 16 + 8 * count
+    if head[:4] != (b"mpet", 0, inputs, outputs) or not count or position > len(tag):
+        return None
+    chain = []
+    channels = inputs
+    for index in range(count):
+        offset, size = struct.unpack_from(">II", tag, 16 + 8 * index)
+        if offset != position or size < 12 or offset + size > len(tag):
+            return None
+        kind, reserved, source, target = struct.unpack_from(">4sIHH", tag, offset)
+        # 255 は iccDEV の CIccMpeMatrix::Read の上限。
+        if kind != b"matf" or reserved or source != channels or not 1 <= target <= 255:
+            return None
+        matrix_size = 12 + 4 * source * target
+        if size not in (matrix_size, matrix_size + 4 * target):
+            return None
+        values = struct.unpack_from(f">{(size - 12) // 4}f", tag, offset + 12)
+        if not all(map(math.isfinite, values)):
+            return None
+        chain.append((source, target, values))
+        channels = target
+        position += size
+    if channels != outputs or position != len(tag):
+        return None
+    return chain
+
+
 def _icc_single_matrix(tag, inputs, outputs):
-    # mpet の要素が matf 1 個で、定数項が全て揃うか省略された場合だけ読む。
-    size = 36 + 4 * inputs * outputs
-    if len(tag) not in (size, size + 4 * outputs):
-        return None
-    head = struct.unpack_from(">4sIHHIII4sIHH", tag)
-    if head != (b"mpet", 0, inputs, outputs, 1, 24, len(tag) - 24,
-                b"matf", 0, inputs, outputs):
-        return None
-    values = struct.unpack_from(f">{(len(tag) - 36) // 4}f", tag, 36)
-    return values if all(map(math.isfinite, values)) else None
+    # c2sp・s2cp と未使用の D2B2・B2D2 は、従来どおり matf 1 個だけを読む。
+    chain = _icc_matf_chain(tag, inputs, outputs)
+    return chain[0][2] if chain is not None and len(chain) == 1 else None
 
 
 def _icc_identity_pcc(tag):
@@ -1682,15 +1709,22 @@ def _icc_multi_lut(tag, inputs, outputs, reverse=False):
 
 
 def _icc_mpet_matrix(tag, inputs, outputs):
-    # 段6jc: matf 1 個の A2B・B2A。行列は行優先で、出力は M × 入力 + 定数（定数省略は 0）。
-    values = _icc_single_matrix(tag, inputs, outputs)
-    if values is None:
+    # 段6jc・6jd: matf だけの A2B・B2A を順に適用する。行列は行優先で、
+    # 出力は M × 入力 + 定数（定数省略は 0）。途中の値は切り詰めない。
+    chain = _icc_matf_chain(tag, inputs, outputs)
+    if chain is None:
         raise ValueError
-    rows = [values[i * inputs:(i + 1) * inputs] for i in range(outputs)]
-    constants = values[inputs * outputs:] or (0.0,) * outputs
+    steps = [([values[i * source:(i + 1) * source] for i in range(target)],
+              values[source * target:] or (0.0,) * target)
+             for source, target, values in chain]
 
     def apply(source):
-        return [sum(k * v for k, v in zip(row, source)) + bias for row, bias in zip(rows, constants)]
+        for rows, constants in steps:
+            source = [sum(k * v for k, v in zip(row, source)) + bias
+                      for row, bias in zip(rows, constants)]
+        if not all(map(math.isfinite, source)):
+            raise ValueError
+        return source
 
     return apply
 
