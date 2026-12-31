@@ -1122,3 +1122,15 @@
 - `c2sp`・`s2cp` の恒等判定と未使用 `D2B2`・`B2D2` の検証は `matf` 限定を維持し、`clut` を含めば登録しない。格子の恒等性の証明と D タグの受理範囲の拡張は行わない。
 - `xclt`・`calc` などの他の要素、D2B・B2D 実行、分光 PCS、非標準接続条件の変換、MCS、13色以上の nCLR・nc、厳密なガマットマッピング、背景画像、複数半透明祖先の厳密なグループ合成は未対応。隔離・上限は従来どおり。
 - `test_stage6jg.py` で、各軸が (0, 0.25, 1) の格子の後に D50 行列を通す灰色（0.5 → 0.25 → `#898989`、本段の前は `#000080` へフォールバック）、軸の順と多重線形補間、切り詰めの位置、曲線・行列との混在と順逆、成分数、Lab PCS、タグ選択と破損時の挙動を検証する。
+
+## 段6jh　mpet 内の xclt 要素と clut・matf・曲線要素の混在
+
+- ICC.2 本文（ICC.2:2023・ICC.2:2019 の PDF）はこの環境から取得できなかった（403）。代わりに [iccDEV の IccProfLib](https://github.com/InternationalColorConsortium/iccDEV/tree/master/IccProfLib) を照合先にした。`icProfileHeader.h` の `icSigExtCLutElemType`・`icValueEncodingType`、`IccMpeBasic.cpp` の CIccMpeExtCLUT の Read・Write と継承元 CIccMpeCLUT の Begin・Apply、`IccIO.cpp` の ReadUInt8Float・ReadUInt16Float・ReadFloat16Float、`IccUtil.cpp` の icF16toF・icGetStorageTypeBytes、`IccTagMPE.cpp` の CIccTagMultiProcessElement の Read・Write を読んだ。
+- 版5・標準接続条件の A2B・B2A に限り、段6jd の表順に `xclt`・`clut`・`cvst`・`matf` を任意に連ねる。`xclt` はビッグエンディアンで、署名、ゼロの予約域 4 バイト、uint16 の入力数・出力数・格子値の型、ゼロの予約域 2 バイト、16 バイトの格子点数、格子値（格子点数の積 × 出力数）。型は 0 が float32、1 が float16、2 が uint16（65535 で割る）、3 が uint8（255 で割る）。要素長は 32 + 型のバイト数 × 値の数に一致し、値はすべて有限に限る。入力数・出力数・格子点数の条件は段6jg の `clut` と同じ。
+- 補間・値の順・切り詰めは `clut` と同じ（iccDEV も同じ CIccCLUT を使う）。入力だけ 0〜1 に切り詰め、格子値と要素の出力は切り詰めない。
+- 長さが 4 の倍数でない `xclt` の後は、次の 4 バイト境界まで 0 の詰め物を必須にする（iccDEV の Write は要素長に含めず Align32 する）。末尾の要素は詰め物の無いタグも受理する。0 以外の詰め物、過不足、他の要素の後の隙間や末尾余りは拒否する。
+- ICC.2 は予約域の 8 バイト目を補間の指定に使う（iccDEV の Validate の注記）。`clut` と同じく 0 以外は拒否し、多重線形だけを使う。iccDEV の Read は予約域・未使用の格子点数バイト・末尾の余りを検査しないが、Kagami は拒否する。
+- タグ選択、rendering-intent、`A2B3`・`B2A3` がある方向の除外、absolute の白色点補正、順表の不備は登録拒否・逆表だけの不備は逆変換なし、という扱いは段6jg と同じ。`c2sp`・`s2cp` の恒等判定と未使用 `D2B2`・`B2D2` の検証は `matf` 限定を維持し、`xclt` を含めば登録しない。
+- 格子値の数は復号後 24,576 バイトの上限で抑えられる（uint8 なら最大で約 2 万 4 千個）。隔離・各上限は変更しない。
+- `calc` などの他の要素、D2B・B2D 実行、分光 PCS、非標準接続条件の変換、MCS、13色以上の nCLR・nc、厳密なガマットマッピング、背景画像、複数半透明祖先の厳密なグループ合成は未対応。
+- `test_stage6jh.py` で、本段の前は `#000080` へフォールバックする `xclt` + `matf` の灰色（0.5 → 0.25 → `#898989`）、4 つの型の復号と順逆、軸の順と多重線形補間、切り詰めの位置、詰め物、`clut`・曲線・行列との混在、成分数、Lab PCS、タグ選択と破損時の挙動を検証する。

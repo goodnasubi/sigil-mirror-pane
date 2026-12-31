@@ -1525,6 +1525,32 @@ def _icc_mpet_clut(body, inputs, outputs):
     return grids, values
 
 
+# 段6jh: xclt の格子値の型（iccDEV の icValueEncodingType）。(符号, バイト数, 除数)。
+_ICC_XCLT_STORAGE = (("f", 4, 1), ("e", 2, 1), ("H", 2, 65535), ("B", 1, 255))
+
+
+def _icc_mpet_xclt(body, inputs, outputs):
+    # 段6jh: 12 バイトのヘッダ、uint16 の格子値の型と予約域、16 バイトの格子点数、格子値。
+    # 型と長さ以外は clut と同じ。整数型は最大値で割って 0〜1 にする。
+    if inputs > 16 or len(body) < 32:
+        return None
+    storage, reserved = struct.unpack_from(">HH", body, 12)
+    grids = tuple(body[16:16 + inputs])
+    if (storage >= len(_ICC_XCLT_STORAGE) or reserved or any(body[16 + inputs:32])
+            or any(g < 2 for g in grids)):
+        return None
+    code, width, full = _ICC_XCLT_STORAGE[storage]
+    count = math.prod(grids) * outputs
+    if len(body) != 32 + width * count:
+        return None
+    values = struct.unpack_from(f">{count}{code}", body, 32)
+    if full != 1:
+        values = tuple(v / full for v in values)
+    if not all(map(math.isfinite, values)):
+        return None
+    return grids, values
+
+
 def _icc_interpolate(grids, values, outputs, point):
     # 多重線形補間。最初の入力が最も遅く変化する。入力は格子の範囲 0〜1 に収める。
     corners = [(0, 1.0)]  # (格子点の番号, 重み)
@@ -1564,6 +1590,10 @@ def _icc_mpet_chain(tag, inputs, outputs, *, transform=False):
             values = _icc_mpet_clut(tag[offset:offset + size], source, target)
             if values is None:
                 return None
+        elif kind == b"xclt" and transform:
+            values = _icc_mpet_xclt(tag[offset:offset + size], source, target)
+            if values is None:
+                return None
         elif kind == b"matf":
             matrix_size = 12 + 4 * source * target
             if size not in (matrix_size, matrix_size + 4 * target):
@@ -1576,6 +1606,13 @@ def _icc_mpet_chain(tag, inputs, outputs, *, transform=False):
         chain.append((kind, source, target, values))
         channels = target
         position += size
+        # 段6jh: 整数型・float16 の xclt だけは長さが4の倍数にならない。iccDEV の Write は
+        # 要素長に含めない 0 で次の境界まで埋める。末尾の要素は埋めないタグも認める。
+        if size % 4 and not (index == count - 1 and position == len(tag)):
+            padding = tag[position:position + 4 - size % 4]
+            if len(padding) != 4 - size % 4 or any(padding):
+                return None
+            position += len(padding)
     if channels != outputs or position != len(tag):
         return None
     return chain
@@ -1799,12 +1836,12 @@ def _icc_mpet_transform(tag, inputs, outputs):
         steps.append((kind, target, values))
 
     def apply(point):
-        # 要素間では切り詰めない（clut の入力だけは格子の範囲に収める）。
+        # 要素間では切り詰めない（clut・xclt の入力だけは格子の範囲に収める）。
         # 定数省略の行列にも上でゼロを補ってある。
         for kind, target, values in steps:
             if kind == b"cvst":
                 point = [(a * v + b) ** g + c for v, (g, a, b, c) in zip(point, values)]
-            elif kind == b"clut":
+            elif kind in (b"clut", b"xclt"):
                 point = _icc_interpolate(*values, target, point)
             else:
                 point = [sum(k * v for k, v in zip(row, point)) + bias
