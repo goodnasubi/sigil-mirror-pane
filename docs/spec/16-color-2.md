@@ -1076,9 +1076,20 @@
 
 - `A2Bn`・`B2An` が `multiProcessElementsType`（`mpet`）で、要素が `matf` 1 個だけのプロファイルを登録する。対象は `_icc_standard_v5` を通るもの（版 5、分光 PCS がゼロ、ヘッダの PCS 照明が D50 近似、任意の `svcn` が標準、任意の `c2sp`・`s2cp` が恒等、`D2B*`・`B2D*` は段6jb の使われない形だけ）に限る。版 2・4 と非標準の接続条件は、従来どおり順方向は登録せず、逆表は使わない。
 - 装置色空間はこれまで受理している署名（`GRAY`・`RGB `・`CMYK`・`Lab `・`XYZ ` などの 3 成分、`LMS `、`2CLR`〜`CCLR`、`nc`）のうち成分数 1〜12。[iccDEV](https://github.com/InternationalColorConsortium/iccDEV) の `CIccXformMpe::Apply`（`IccProfLib/IccCmm.cpp`）は入力プロファイルの装置値を署名に依らず変換せず要素へ渡すので、LMS・nc に限らず広げた。13 色以上は行列なら復号後の上限に収まるが、段6iw・6iy と同じく対象外として成分数で拒否する。
-- 形式は段6ja と同じで、`IccMpeBasic.cpp` の `CIccMpeMatrix::Read`・`Apply` と照合した。ビッグエンディアンの `mpet`（予約 0、入力数・出力数、要素数 1、要素の位置 24 と長さ）と `matf`（予約 0、入力数・出力数）、float32 の行列（行優先、出力数 × 入力数）と定数（出力数、省略は 0）。総長は 36 + 4io、定数ありならさらに 4o。A2B は入力が装置の成分数・出力 3、B2A はその逆。値が有限でないもの、長さ・位置・成分数の不一致、`matf` 以外の要素、要素が 0 個や 2 個以上は判定せず登録しない。
+- 形式は段6ja と同じで、`IccMpeBasic.cpp` の `CIccMpeMatrix::Read`・`Apply` と照合した。ビッグエンディアンの `mpet`（予約 0、入力数・出力数、要素数 1、要素の位置 24 と長さ）と `matf`（予約 0、入力数・出力数）、float32 の行列（行優先、出力数 × 入力数）と定数（出力数、省略は 0）。総長は 36 + 4io、定数ありならさらに 4o。A2B は入力が装置の成分数・出力 3、B2A はその逆。値が有限でないもの、長さ・位置・成分数の不一致、`matf` 以外の要素、要素が 0 個は判定せず登録しない（`matf` の複数個は段6jd）。
 - PCS は符号化しない実数値（`CIccXformMpe::Apply` が内部の PCS 符号化と `icXyzFromPcs`・`icLabFromPcs`・`icXyzToPcs`・`icLabToPcs` で相互変換する）。XYZ は D50 の Y = 1 の値、Lab は L* 0〜100 と a*・b* の値で、LUT 型の u1Fixed15・PCSLAB 符号化は掛けない。
 - 装置の成分は CSS の値を 0〜1（100% = 1）に収めて渡す（[CSS Color 5](https://github.com/w3c/csswg-drafts/blob/main/css-color-5/Overview.bs) の Custom Color Spaces）。`matf` は結果を切り詰めないので、B2A の出力は他の逆変換と同じく 0〜1 に収め、A2B の出力は切り詰めずに後段の色計算へ渡す。`components`・成分の不足と余りは従来どおり。
 - タグの選択と absolute の媒体白色点補正（XYZ D50 の境界）は LUT 型と同じ。iccDEV の版 5 は `A2B3`・`B2A3` を absolute で使い、relative の代替にも使う場合があるため、`A2B3` があれば `mpet` の順方向は登録せず、`B2A3` があれば `mpet` の逆表は使わない。順逆の一方だけが `mpet` で他方が LUT 型の組も接続する。逆表だけの不備は順変換を残す。
 - [ICC.2:2019 本文](https://archive.color.org/specification/ICC.2-2019.pdf) はこの環境から取得できず（403）、上記の iccDEV（2026-12-31 時点の master `f5d80b5`）で照合した。
-- 回帰試験は `test_stage6jc.py`。外部取得なし・隔離・各上限は維持。`matf` 以外の要素と複数要素の `mpet`、`D2B*`・`B2D*` の実行、分光 PCS、非標準接続条件の変換、MCS、13色以上の nCLR・nc、厳密なガマットマッピング、背景画像、複数の半透明祖先の厳密なグループ合成は未対応。
+- 回帰試験は `test_stage6jc.py`。外部取得なし・隔離・各上限は維持。`matf` 以外の要素を含む `mpet`、`D2B*`・`B2D*` の実行、分光 PCS、非標準接続条件の変換、MCS、13色以上の nCLR・nc、厳密なガマットマッピング、背景画像、複数の半透明祖先の厳密なグループ合成は未対応。
+
+## 段6jd　`mpet` 内の `matf` 複数個の連鎖
+
+- 段6jc を広げ、要素がすべて `matf` の `A2Bn`・`B2An` は 2 個以上でも登録する。[iccDEV](https://github.com/InternationalColorConsortium/iccDEV) の `CIccTagMultiProcessElement::Read`・`Begin`・`Apply`（`IccProfLib/IccTagMPE.cpp`）と照合した。要素は要素表の順に適用し、先頭の入力数はタグの入力数、各要素の入力数は前の要素の出力数、最後の出力数はタグの出力数と一致する必要がある。途中の値は切り詰めない。
+- タグは型 `mpet`、予約 0、入力数・出力数、要素数 n（uint32）、n 組の位置と長さ（各 uint32、タグ先頭から）、要素の本体の順。位置は `16 + 8n` から表の順に隙間なく並び、最後の要素の終わりがタグの長さと一致するものに限る。共有、重なり、逆順、隙間、範囲外は登録しない。iccDEV は同じ位置の共有などを許すが、Kagami は受理しない（受理方針）。
+- 各要素は段6jc の `matf`（定数は要素ごとに省略可）。中間の成分数は 1〜255（`CIccMpeMatrix::Read` の上限）で、装置や PCS の成分数と違ってよい。要素数に独自の上限は設けない。要素が隙間なく並ぶため、行列の係数の総数はタグの長さ（復号後 24,576 バイトの上限）で抑えられる。
+- 行列を重ねると値が非有限になり得る。結果に非有限値があれば変換を失敗させ、その宣言はフォールバックする。iccDEV は float32 で計算するが、Kagami は倍精度で計算する。
+- `c2sp`・`s2cp` の恒等判定（段6ja）と未使用の `D2B2`・`B2D2`（段6jb）は `matf` 1 個のまま。PCS の実数値、版 5 と標準接続条件、装置 1〜12 成分、タグの選択、`A2B3`・`B2A3` の扱い、absolute の白色点補正、逆表だけの不備で順変換を残す扱いは段6jc と同じ。
+- [ICC.2:2019 本文](https://archive.color.org/specification/ICC.2-2019.pdf) はこの環境から取得できず（403）、iccDEV（master `f5d80b5`）で照合した。
+- 回帰試験は `test_stage6jd.py`。段6jc の試験の「`matf` 2 個は拒否」の例は、本段の対象になるため外した。`matf` 以外の要素を含む `mpet`、`D2B*`・`B2D*` の実行、分光 PCS、非標準接続条件の変換、MCS、13色以上の nCLR・nc、厳密なガマットマッピング、背景画像、複数の半透明祖先の厳密なグループ合成は未対応。
+
