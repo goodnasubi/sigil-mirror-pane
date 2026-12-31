@@ -87,7 +87,7 @@ class IdentityPccTests(unittest.TestCase):
         data = lms(extra=BOTH)
         for invalid in [v5(data, version=4), v5(data, spectral=b"rs00"),
                         v5(data, illuminant=(0, 65536, 0)), lms(extra=[*BOTH, (b"svcn", bytes(60))]),
-                        lms(extra=[*BOTH, (b"D2B0", pcc())]), lms(extra=[*BOTH, (b"B2D0", pcc())])]:
+                        lms(extra=[*BOTH, (b"D2B4", pcc())]), lms(extra=[*BOTH, (b"B2D4", pcc())])]:
             with self.assertRaises(ValueError):
                 _icc_profile(invalid)
 
