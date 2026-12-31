@@ -1508,7 +1508,36 @@ def _icc_cvst(body, channels):
     return curves
 
 
-def _icc_mpet_chain(tag, inputs, outputs, *, allow_curves=False):
+def _icc_mpet_clut(body, inputs, outputs):
+    # 段6jg: 12 バイトのヘッダ、16 バイトの格子点数、float32 の格子値。
+    # 入力数 16 は iccDEV の CIccMpeCLUT::Read の上限。格子点数の積は長さの一致で抑える。
+    if inputs > 16 or len(body) < 28:
+        return None
+    grids = tuple(body[12:12 + inputs])
+    if any(body[12 + inputs:28]) or any(g < 2 for g in grids):
+        return None
+    count = math.prod(grids) * outputs
+    if len(body) != 28 + 4 * count:
+        return None
+    values = struct.unpack_from(f">{count}f", body, 28)
+    if not all(map(math.isfinite, values)):
+        return None
+    return grids, values
+
+
+def _icc_interpolate(grids, values, outputs, point):
+    # 多重線形補間。最初の入力が最も遅く変化する。入力は格子の範囲 0〜1 に収める。
+    corners = [(0, 1.0)]  # (格子点の番号, 重み)
+    for grid, x in zip(grids, point):
+        pos = _icc_clamp01(x) * (grid - 1)
+        i = min(int(pos), grid - 2)
+        corners = [(node * grid + i + step, weight * part) for node, weight in corners
+                   for step, part in ((0, 1.0 - (pos - i)), (1, pos - i))]
+    return [sum(weight * values[node * outputs + channel] for node, weight in corners)
+            for channel in range(outputs)]
+
+
+def _icc_mpet_chain(tag, inputs, outputs, *, transform=False):
     # 接続条件の恒等判定・未使用 D タグの検証は従来どおり matf 限定。
     if len(tag) < 16:
         return None
@@ -1527,8 +1556,12 @@ def _icc_mpet_chain(tag, inputs, outputs, *, allow_curves=False):
         # 255 は iccDEV の CIccMpeMatrix::Read の上限。
         if reserved or source != channels or not 1 <= target <= 255:
             return None
-        if kind == b"cvst" and allow_curves and source == target:
+        if kind == b"cvst" and transform and source == target:
             values = _icc_cvst(tag[offset:offset + size], source)
+            if values is None:
+                return None
+        elif kind == b"clut" and transform:
+            values = _icc_mpet_clut(tag[offset:offset + size], source, target)
             if values is None:
                 return None
         elif kind == b"matf":
@@ -1755,28 +1788,30 @@ def _icc_multi_lut(tag, inputs, outputs, reverse=False):
 
 
 def _icc_mpet_transform(tag, inputs, outputs):
-    chain = _icc_mpet_chain(tag, inputs, outputs, allow_curves=True)
+    chain = _icc_mpet_chain(tag, inputs, outputs, transform=True)
     if chain is None:
         raise ValueError
     steps = []
     for kind, source, target, values in chain:
-        if kind == b"cvst":
-            steps.append((values, None))
-        else:
+        if kind == b"matf":
             rows = [values[i * source:(i + 1) * source] for i in range(target)]
-            steps.append((rows, values[source * target:] or (0.0,) * target))
+            values = rows, values[source * target:] or (0.0,) * target
+        steps.append((kind, target, values))
 
-    def apply(source):
-        # 要素間では切り詰めない。定数省略の行列にも上でゼロを補ってある。
-        for rows, constants in steps:
-            if constants is None:
-                source = [(a * v + b) ** g + c for v, (g, a, b, c) in zip(source, rows)]
+    def apply(point):
+        # 要素間では切り詰めない（clut の入力だけは格子の範囲に収める）。
+        # 定数省略の行列にも上でゼロを補ってある。
+        for kind, target, values in steps:
+            if kind == b"cvst":
+                point = [(a * v + b) ** g + c for v, (g, a, b, c) in zip(point, values)]
+            elif kind == b"clut":
+                point = _icc_interpolate(*values, target, point)
             else:
-                source = [sum(k * v for k, v in zip(row, source)) + bias
-                          for row, bias in zip(rows, constants)]
-        if not all(map(math.isfinite, source)):
+                point = [sum(k * v for k, v in zip(row, point)) + bias
+                         for row, bias in zip(*values)]
+        if not all(map(math.isfinite, point)):
             raise ValueError
-        return source
+        return point
 
     return apply
 

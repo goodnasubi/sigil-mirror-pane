@@ -1110,3 +1110,15 @@
 - [CSS Color 5 原稿](https://github.com/w3c/csswg-drafts/blob/main/css-color-5/Overview.bs) の `@color-profile` の rendering-intent（初期値 relative-colorimetric）、iccDEV の `IccCmm.cpp` と現行のタグ選択を照合した。perceptual は 0、relative と absolute は 1、saturation は 2。順逆別に欠落時だけ 0 に戻し、absolute は従来の媒体白色点補正を使う。iccDEV では版5で専用表や代替表が選ばれ得るため、A2B3・B2A3 がある方向の mpet は接続しない。順表の不備は登録拒否、逆表だけの不備は逆変換なし。
 - `c2sp`・`s2cp` の厳密な恒等判定と未使用 `D2B2`・`B2D2` の形式検証は段6je の行列限定を維持する。曲線を含む恒等性の証明や D タグの受理範囲の拡張は行わない。他の曲線形式・指数・複数区間、曲線と行列以外の要素、D2B・B2D 実行、分光 PCS、非標準接続条件の変換、MCS、13色以上の nCLR・nc、厳密なガマットマッピング、背景画像、複数半透明祖先の厳密なグループ合成は未対応。隔離・上限は従来どおり。
 - `test_stage6jf.py` で二乗後に D50 行列を通す灰色（0.5 → 0.25 → `#898989`）、順逆の適用順・成分数・範囲外の中間値、タグ選択と破損時の挙動を検証する。
+
+## 段6jg　mpet 内の clut 要素と matf・曲線要素の混在
+
+- ICC.2 本文（[ICC.2:2023](https://www.color.org/specification/ICC.2-2023.pdf)）は段6jf で取得できなかったため、今回は [iccDEV の IccProfLib](https://github.com/InternationalColorConsortium/iccDEV/tree/master/IccProfLib) を照合先にした。`icProfileHeader.h` の署名、`IccMpeBasic.cpp` の CIccMpeCLUT の Read・Begin・Apply、`IccTagLut.cpp` の CIccCLUT の Init・Interp1d〜InterpND と icClutGridClamp、`IccTagMPE.cpp` の CIccTagMultiProcessElement::Begin、`IccCmm.cpp` の CIccXformMpe::Begin を読んだ。
+- 版5・標準接続条件の A2B・B2A に限り、段6jd の表順に `clut`・`cvst`・`matf` を任意に連ねる。`clut` はビッグエンディアンで、署名、ゼロの予約域、uint16 の入力数・出力数、16 バイトの格子点数、float32 の格子値（格子点数の積 × 出力数）。入力数は前の要素の出力数と一致する 1〜16（iccDEV の上限）、出力数は段6jd と同じ 1〜255。使う格子点数は 2 以上、残りの 16 バイトまではゼロ、要素長は 28 + 4 × 値の数に一致し、値はすべて有限に限る。iccDEV は未使用の格子点数バイトや末尾の余りを検査しないが、Kagami は拒否する。
+- 値は最初の入力が最も遅く、出力成分が最も速く変化する順。補間は多重線形とする。iccDEV は 3 入力で四面体補間も選べるが、`CIccCmm` の既定は線形で、CSS Color 5 は指定しないため、段6ij の LUT と同じ多重線形にした。
+- 各 `clut` の入力は格子の範囲 0〜1 に切り詰める（icClutGridClamp と同じ位置）。格子値、要素の出力、実数 PCS は切り詰めない。このため B2A の先頭が `clut` だと実数の PCS は 0〜1 に切り詰められる（iccDEV と同じ）。前段が非有限値を出した場合は、iccDEV のように格子の端へ丸めず、宣言をフォールバックする。
+- 格子値の数は復号後 24,576 バイトの上限で抑えられ、1 回の評価で読む値の総数もそれを超えないため、格子点数や要素数の独自の上限は設けない。
+- タグ選択、rendering-intent、`A2B3`・`B2A3` がある方向の除外、absolute の白色点補正、順表の不備は登録拒否・逆表だけの不備は逆変換なし、という扱いは段6jf と同じ。
+- `c2sp`・`s2cp` の恒等判定と未使用 `D2B2`・`B2D2` の検証は `matf` 限定を維持し、`clut` を含めば登録しない。格子の恒等性の証明と D タグの受理範囲の拡張は行わない。
+- `xclt`・`calc` などの他の要素、D2B・B2D 実行、分光 PCS、非標準接続条件の変換、MCS、13色以上の nCLR・nc、厳密なガマットマッピング、背景画像、複数半透明祖先の厳密なグループ合成は未対応。隔離・上限は従来どおり。
+- `test_stage6jg.py` で、各軸が (0, 0.25, 1) の格子の後に D50 行列を通す灰色（0.5 → 0.25 → `#898989`、本段の前は `#000080` へフォールバック）、軸の順と多重線形補間、切り詰めの位置、曲線・行列との混在と順逆、成分数、Lab PCS、タグ選択と破損時の挙動を検証する。
