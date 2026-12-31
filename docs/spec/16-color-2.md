@@ -1050,3 +1050,15 @@
 - 版5、ヘッダの D50 近似、分光 PCS がゼロ、`c2sp`・`s2cp`・`D2B*`・`B2D*` なしは引き続き必須。接続条件の変換や多要素変換を省略できない場合を除く。
 - [CSS Color 5 原文](https://github.com/w3c/csswg-drafts/blob/main/css-color-5/Overview.bs) のカスタム色に従い装置値は署名順で 0〜1（100% = 1、不足は0、余りは無視）。相対色の `components` は成分数分の異なる名前。順逆の LUT 符号化、`rendering-intent` の選表、absolute の XYZ D50 境界での媒体白色点補正、逆表のみ破損時の順変換維持は段6ix・6iy と同じ。
 - 回帰試験は `test_stage6iz.py`。外部取得なし・隔離・各上限を維持。分光 PCS、非標準接続条件と `c2sp`・`s2cp` の変換、mpet、MCS、13色以上の nCLR・nc、厳密なガマットマッピング、背景画像、複数半透明祖先の厳密なグループ合成は未対応。
+
+## 段6ja　恒等変換の `c2sp`・`s2cp` を持つ ICC.2 LUT
+
+- 段6ix〜6iz の `c2sp`・`s2cp` 一律除外を更新する。対象は `_icc_standard_v5` を通る `LMS ` と `nc` だけで、他の装置署名の受理条件は変えない。
+- [iccDEV](https://github.com/InternationalColorConsortium/iccDEV/tree/master/IccProfLib) の `IccCmm.cpp`（`pushXYZConvert`）は、接続条件が標準（D50・1931 2度視野）でない側にだけ `c2sp`・`s2cp` を適用する。Kagami が受理するのは標準の場合だけなので、この参照実装では両タグは使われない。それでも中身が変換を求めるプロファイルは接続しないよう、恒等と確認できた場合だけ受理する（Kagami の受理方針）。
+- 形式は `IccTagMPE.cpp` の `CIccTagMultiProcessElement::Read` と `IccMpeBasic.cpp` の `CIccMpeMatrix::Read` で照合した。ビッグエンディアンで、型 `mpet`、予約4バイト（0）、入力数・出力数（uint16、3と3）、要素数（uint32、1）、要素の位置（タグ先頭から24）と長さ。要素は型 `matf`、予約4バイト（0）、入力数・出力数（3と3）、float32 の行列9個（行優先）と定数3個。定数は省略できる。長さは72または84バイトに限る。
+- 行列が単位行列で定数が0の場合だけ受理する。片方だけでも同じ条件で受理する。要素が0個や2個以上の場合、`matf` 以外の要素（曲線や `calc` 等）、恒等でない値、非有限値、長さや位置の不一致は、判定せず登録しない（宣言はフォールバックする）。
+- `svcn` の条件（段6iz）、版5、ヘッダの D50 近似、分光 PCS がゼロ、`D2B*`・`B2D*` なしは変えない。`devicePccTag`（`dpcc`）による置き換えは abstract クラスだけの機能で、Kagami はこのクラスを受理しない。
+- [ICC.2:2019 本文](https://archive.color.org/specification/ICC.2-2019.pdf) はこの環境から取得できず（通信許可外）、上記の iccDEV で照合した。
+- 成分の符号化と範囲、`components`、順逆の LUT、`rendering-intent`、absolute の媒体白色点補正は段6iz と同じ。回帰試験は `test_stage6ja.py`。
+- 分光 PCS、非標準接続条件の変換、`D2B*`・`B2D*`、多要素変換一般、MCS、13色以上の nCLR・nc、厳密なガマットマッピング、背景画像、複数の半透明祖先の厳密なグループ合成は未対応。
+
