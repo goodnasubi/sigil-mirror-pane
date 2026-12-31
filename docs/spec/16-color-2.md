@@ -1101,3 +1101,12 @@
 - 段6ja の pushXYZConvert の照合どおり、標準接続では `c2sp`・`s2cp` を実行しない。版5、分光 PCS ゼロ、ヘッダの D50 近似（各差 0.0004 未満）、任意の `svcn` が標準（段6iz、D50・2度視野）という条件を維持する。各タグは独立に 3→3 とし、初期値 (I, 0) に各要素 (A, b) を表順に (M, t) → (AM, At + b) と合成する。省略した定数はゼロ。Kagami の受理方針として、格納値を有理数で扱い、各段の結果の絶対値が倍精度の最大有限値以下で、最終結果が (I, 0) と厳密に一致する場合に限る（許容差ゼロ）。丸めで非恒等項が消えるのを防ぐ。合成の計算量を抑えるため、各タグは最大32要素、各段の係数と定数の分子・分母はそれぞれ最大2048ビットとし、超過時はフォールバックする。
 - 段6jb のとおり、`D2B2` は装置成分数→3、`B2D2` は 3→装置成分数。2 は他の intent の代替にならないため、既定の relative-colorimetric、perceptual、absolute-colorimetric では構造のみ検証し、合成も実行もしない。saturation では拒否し、代替候補の 0・1・3 や未知の番号も拒否する。順逆の LUT 選択と absolute 白色点補正は維持する。
 - `test_stage6je.py` で LMS と nc の登録、順逆と拒否条件を検証する。他の装置色空間・行列型・kTRC 型の既存条件、隔離と既存の各上限は変更しない。段6jd 末尾の未対応事項（他要素を含む mpet、D2B・B2D 実行、分光 PCS、非標準接続条件、MCS、13色以上の nCLR・nc、厳密なガマットマッピング、背景画像、複数半透明祖先の厳密なグループ合成）は引き続き対象外。
+
+## 段6jf　mpet 内の曲線集合 cvst と行列 matf の混在
+
+- [ICC.2:2023 本文](https://www.color.org/specification/ICC.2-2023.pdf) は取得できなかった（403）。代わりに [iccDEV の IccProfLib](https://github.com/InternationalColorConsortium/iccDEV/tree/master/IccProfLib) の `icProfileHeader.h` の署名、`IccMpeBasic.cpp` の CIccMpeCurveSet・CIccSegmentedCurve・CIccFormulaCurveSegment の Read・Begin・Apply と icFormulaPow、`IccTagMPE.cpp` の CIccTagMultiProcessElement::Apply をソースで照合した。
+- 版5・標準接続条件の A2B・B2A に限り、段6jd の表順に `cvst` と `matf` を任意に連ねる。中間成分数は隣接要素間で一致する 1〜255。ビッグエンディアンの `cvst` は入出力とも n 成分、各成分に独立した曲線を1本持つ。12 バイトのヘッダに続く n 組の uint32 位置・長さは要素先頭基準で、先頭は 12 + 8n、以後は各 40 バイト。内外の表とも共有・重なり・隙間・範囲外・切り詰め・末尾余りを拒否し、予約域はゼロに限る。
+- 曲線は単一区間の `curf`（12 バイト）に `parf` 型0（12 バイトのヘッダと有限の float32 の g, a, b, c）を置く。各入力 X に対し (aX+b)^g+c を倍精度で求める。負の底を含む実数域で扱える二乗・三乗と、g=1 かつ b=c=0 の倍率だけに限定する。g=1 で微小な加数を省略する iccDEV の近似判定に依存しないため。要素間や実数 PCS は切り詰めず、順入力・逆出力の装置値だけ 0〜1 に収める。計算のオーバーフローや非有限結果は宣言をフォールバックする。
+- [CSS Color 5 原稿](https://github.com/w3c/csswg-drafts/blob/main/css-color-5/Overview.bs) の `@color-profile` の rendering-intent（初期値 relative-colorimetric）、iccDEV の `IccCmm.cpp` と現行のタグ選択を照合した。perceptual は 0、relative と absolute は 1、saturation は 2。順逆別に欠落時だけ 0 に戻し、absolute は従来の媒体白色点補正を使う。iccDEV では版5で専用表や代替表が選ばれ得るため、A2B3・B2A3 がある方向の mpet は接続しない。順表の不備は登録拒否、逆表だけの不備は逆変換なし。
+- `c2sp`・`s2cp` の厳密な恒等判定と未使用 `D2B2`・`B2D2` の形式検証は段6je の行列限定を維持する。曲線を含む恒等性の証明や D タグの受理範囲の拡張は行わない。他の曲線形式・指数・複数区間、曲線と行列以外の要素、D2B・B2D 実行、分光 PCS、非標準接続条件の変換、MCS、13色以上の nCLR・nc、厳密なガマットマッピング、背景画像、複数半透明祖先の厳密なグループ合成は未対応。隔離・上限は従来どおり。
+- `test_stage6jf.py` で二乗後に D50 行列を通す灰色（0.5 → 0.25 → `#898989`）、順逆の適用順・成分数・範囲外の中間値、タグ選択と破損時の挙動を検証する。
