@@ -1987,6 +1987,10 @@ _ICC_INTENTS = {
 def _icc_profile(data, intent="relative-colorimetric"):
     tags = _icc_tags(data)
     device = data[16:20]
+    # 段6ji: mc は別欄（116:120）の MCS 署名。装置色空間としては
+    # iccDEV のヘッダ検証を通らず、成分数が LUT と一致しても nc として扱えない。
+    if device[:2] == b"mc":
+        raise ValueError
     if (device == b"LMS " or device[:2] == b"nc") and not _icc_standard_v5(data, tags, intent):
         raise ValueError
     convert, inverse = _icc_transforms(data, tags, intent)
