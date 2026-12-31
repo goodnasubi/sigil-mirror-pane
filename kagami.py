@@ -7,6 +7,7 @@ from collections import Counter, namedtuple
 from email.message import Message
 import itertools
 import json
+from fractions import Fraction
 from functools import lru_cache
 import math
 import os
@@ -1519,16 +1520,33 @@ def _icc_matf_chain(tag, inputs, outputs):
     return chain
 
 
-def _icc_single_matrix(tag, inputs, outputs):
-    # c2sp・s2cp と未使用の D2B2・B2D2 は、従来どおり matf 1 個だけを読む。
-    chain = _icc_matf_chain(tag, inputs, outputs)
-    return chain[0][2] if chain is not None and len(chain) == 1 else None
+_ICC_PCC_MAX_ELEMENTS = 32
+_ICC_PCC_MAX_BITS = 2048
 
 
 def _icc_identity_pcc(tag):
-    values = _icc_single_matrix(tag, 3, 3)
-    return (values is not None and values[:9] == (1, 0, 0, 0, 1, 0, 0, 0, 1)
-            and not any(values[9:]))
+    chain = _icc_matf_chain(tag, 3, 3)
+    if chain is None or len(chain) > _ICC_PCC_MAX_ELEMENTS:
+        return False
+    # 各行は元の XYZ の係数と定数。float32 の値を正確に保ち、丸めで
+    # 小さな非恒等項が消えないようにする。標準接続ではこの変換は実行しない。
+    identity = [(1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0)]
+    rows = identity
+    for source, target, values in chain:
+        matrix = list(map(Fraction, values))
+        constants = matrix[source * target:] or [0] * target
+        columns = list(zip(*rows))
+        rows = []
+        for i, constant in enumerate(constants):
+            weights = matrix[i * source:(i + 1) * source]
+            row = [sum(w * v for w, v in zip(weights, column)) for column in columns]
+            row[3] += constant
+            if any(v.numerator.bit_length() > _ICC_PCC_MAX_BITS
+                   or v.denominator.bit_length() > _ICC_PCC_MAX_BITS
+                   or abs(v) > sys.float_info.max for v in row):
+                return False
+            rows.append(tuple(row))
+    return rows == identity
 
 
 def _icc_unused_d_tags(tags, channels, intent):
@@ -1540,7 +1558,7 @@ def _icc_unused_d_tags(tags, channels, intent):
         if name[3:] != b"2" or intent == "saturation":
             return False
         inputs, outputs = (channels, 3) if name == b"D2B2" else (3, channels)
-        if _icc_single_matrix(tag, inputs, outputs) is None:
+        if _icc_matf_chain(tag, inputs, outputs) is None:
             return False
     return True
 
