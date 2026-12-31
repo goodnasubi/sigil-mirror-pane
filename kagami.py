@@ -1443,14 +1443,27 @@ def _icc_table(tag, inputs, outputs):
 
 _ICC_IDENTITY = (65536, 0, 0, 0, 65536, 0, 0, 0, 65536)
 
-# LUT 型で受理する装置色空間の署名と成分数。LMS（ICC.2）と MCHn は含めない。
+# LUT 型で受理する装置色空間の署名と成分数。MCHn は含めない。
 # 段6iw: ICC.1:2022 表19 の nCLR（2CLR〜9CLR・ACLR〜FCLR）は先頭の16進1桁が成分数。
 # 13色以上は順方向の格子が ICC_BYTE_LIMIT に収まらず、長さの照合で登録されない。
+# 段6ix: 'LMS ' は ICC.2:2019 表15 の署名（3成分）。_icc_standard_v5 を満たすものだけ受理する。
 _ICC_DEVICE_CHANNELS = {
     b"GRAY": 1, b"RGB ": 3, b"CMYK": 4, b"Lab ": 3, b"XYZ ": 3,
     b"CMY ": 3, b"Luv ": 3, b"Yxy ": 3, b"YCbr": 3, b"HSV ": 3, b"HLS ": 3,
+    b"LMS ": 3,
     **{f"{n:X}CLR".encode(): n for n in range(2, 16)},
 }
+
+
+def _icc_standard_v5(data, tags):
+    # 段6ix: 'LMS ' は ICC.2（版5）にしかない。ICC.2 固有の処理が要らないもの、つまり分光 PCS を
+    # 持たず、接続条件が標準（D50・2度視野）で、多要素変換タグの無いプロファイルに限る。
+    return (data[8] == 5 and not any(data[100:104])
+            # D50 の近似値（Z = 0.8251 など）を認める。許容差は iccDEV の icIsIllumD50Approx と同じ。
+            and all(abs(v / 65536 - d) < 0.0004
+                    for v, d in zip(struct.unpack_from(">iii", data, 68), (0.9642, 1.0, 0.8249)))
+            and not any(name in (b"svcn", b"c2sp", b"s2cp") or name[:3] in (b"D2B", b"B2D")
+                        for name in tags))
 
 
 def _icc_clamp01(value):
@@ -1707,6 +1720,8 @@ _ICC_INTENTS = {
 
 def _icc_profile(data, intent="relative-colorimetric"):
     tags = _icc_tags(data)
+    if data[16:20] == b"LMS " and not _icc_standard_v5(data, tags):
+        raise ValueError
     convert, inverse = _icc_transforms(data, tags, _ICC_INTENTS[intent])
     if intent != "absolute-colorimetric" or b"wtpt" not in tags:
         return convert, inverse

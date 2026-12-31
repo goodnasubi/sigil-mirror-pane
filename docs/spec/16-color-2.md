@@ -1022,3 +1022,12 @@
 - 1色の変換は節点数（2 点格子で 2 の成分数乗）に比例して重くなる。手元の計測では 11 色で約 2 ミリ秒、12 色で約 3 ミリ秒。子プロセスの既存の時間上限は変えない。
 - [CSS Color 5 の Custom Color Spaces](https://drafts.csswg.org/css-color-5/) は、数値の範囲を 0.0〜1.0 とし、`components` の名前をプロファイルの成分順に対応づける（7 成分の CMYKOGV の例がある）。パーセントと欠落成分の扱いは段6iu・6ivの記録を引き継ぐ。
 - 回帰試験は `test_stage6iw.py`。`test_stage6iv.py` の未対応代表例 `3CLR` は `1CLR` へ差し替えた。外部取得なし・隔離・各上限は維持。13 色以上、ICC.2 専用の `LMS `、ICC の署名でない `MCH3` 等、厳密なガマットマッピング、背景画像、複数の半透明祖先の厳密なグループ合成は未対応。
+
+## 段6ix　LMS 装置色空間の LUT 型 ICC
+
+- ヘッダの装置色空間が `LMS ` の LUT 型（`mft1`・`mft2`・`mAB`・`mBA`）を登録する。`LMS ` は [ICC.2:2019](https://archive.color.org/specification/ICC.2-2019.pdf) 表15 の署名（`4C4D5320h`）で、[ICC.1:2022](https://archive.color.org/specification/ICC.1-2022-05.pdf) 表19 には無い。成分数3は [iccDEV](https://github.com/InternationalColorConsortium/iccDEV) の `icGetSpaceSamples`（`IccProfLib/IccUtil.cpp`）と照合した。Little CMS の `lcms2.h` にこの署名の定義は無い。
+- ICC.2 固有の処理が要らないプロファイルに限る。条件は、版が 5、分光 PCS（ヘッダの 100〜103 バイト）が 0、ヘッダの PCS 照明が D50（各成分の差が 0.0004 未満。iccDEV の `icIsIllumD50Approx` の許容差で、同関数の注記によれば ICC.2:2023 7.2.18 は Z = 0.8251 などの近似値を認める）、`svcn`・`c2sp`・`s2cp`・`D2B*`・`B2D*` タグが無いこと。どれかに当たるプロファイルは、接続条件の変換や多要素変換を省くと色が変わりうるので登録しない（タグの中身は読まないので、標準の条件を書いた `svcn` を持つものも登録しない）。版 2・4 の `LMS ` は ICC.1 に無い署名として登録しない。
+- `A2Bn`・`B2An` が `multiProcessElementsType`（`mpet`）のプロファイルは、従来どおり表として読めないので登録しない。LUT を持たない行列型・`kTRC` 型も登録しない。
+- `color(--名前 …)` の数値は段6iu〜6iwと同じく 0〜1 に収め（100% = 1）、L・M・S の順でそのまま LUT の装置側の座標へ渡す。逆表の出力も 0〜1。錐体応答などの物理量への換算はしない。装置値と色の対応はプロファイルの表が定めるためで、これは Kagami の写像方針。`components` 記述子は異なる3つの名前。
+- PCS は XYZ か Lab。`mft2` の Lab は旧来の符号化、`mAB`・`mBA` は v4 の符号化で、版 5 でも表の型で決まる（iccDEV の `UseLegacyPCS` と一致）。`rendering-intent` による表の選択、absolute の媒体白色点補正、破損時の扱いは段6iuと同じ。順方向の `mft1`・`mft2` の行列は恒等に限る。
+- 回帰試験は `test_stage6ix.py`。外部取得なし・隔離・各上限は維持。13 色以上の nCLR、ICC.2 の `nc` N チャンネル、分光 PCS、非標準の接続条件、多要素変換、ICC の署名でない `MCH3` 等、厳密なガマットマッピング、背景画像、複数の半透明祖先の厳密なグループ合成は未対応。
