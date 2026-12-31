@@ -159,7 +159,7 @@ class LmsLutTests(unittest.TestCase):
             "matrix": lms(matrix=matrix),
             "long": lms(pad=bytes(4)),
             "matrix-profile": v5(profile()[:16] + b"LMS " + profile()[20:]),
-            "nchannel": v5(lut(space=b"nc\x00\x03", nodes=zeros)),
+            "mcs": v5(lut(space=b"mc\x00\x03", nodes=zeros)),
         }
         for name, data in cases.items():
             with self.subTest(name=name):

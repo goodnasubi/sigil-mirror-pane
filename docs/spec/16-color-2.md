@@ -1031,3 +1031,12 @@
 - `color(--名前 …)` の数値は段6iu〜6iwと同じく 0〜1 に収め（100% = 1）、L・M・S の順でそのまま LUT の装置側の座標へ渡す。逆表の出力も 0〜1。錐体応答などの物理量への換算はしない。装置値と色の対応はプロファイルの表が定めるためで、これは Kagami の写像方針。`components` 記述子は異なる3つの名前。
 - PCS は XYZ か Lab。`mft2` の Lab は旧来の符号化、`mAB`・`mBA` は v4 の符号化で、版 5 でも表の型で決まる（iccDEV の `UseLegacyPCS` と一致）。`rendering-intent` による表の選択、absolute の媒体白色点補正、破損時の扱いは段6iuと同じ。順方向の `mft1`・`mft2` の行列は恒等に限る。
 - 回帰試験は `test_stage6ix.py`。外部取得なし・隔離・各上限は維持。13 色以上の nCLR、ICC.2 の `nc` N チャンネル、分光 PCS、非標準の接続条件、多要素変換、ICC の署名でない `MCH3` 等、厳密なガマットマッピング、背景画像、複数の半透明祖先の厳密なグループ合成は未対応。
+
+## 段6iy　ICC.2 `nc` N チャンネル装置色空間の LUT 型 ICC
+
+- ヘッダの装置色空間が ICC.2 の N チャンネル署名（上位 16 ビットが `nc` = `6e63h`、下位 16 ビットがビッグエンディアンの成分数 `1〜65535` = `6e630001h`〜`6e63FFFFh`）の LUT 型（`mft1`・`mft2`・`mAB`・`mBA`）を登録する。仕様は [ICC.2:2019](https://archive.color.org/specification/ICC.2-2019.pdf) §6.2（表9）・§7.2.8（表15）本文と直接照合し、[iccDEV](https://github.com/InternationalColorConsortium/iccDEV) の `icSigNChannelData`・`icNumColorSpaceChannels`（`IccProfLib/icProfileHeader.h`）および `icGetSpaceSamples`（`IccProfLib/IccUtil.cpp`）とも一致することを確認した。成分数 0（`6e630000h`）や大文字（`NC` 等）は無効。
+- ICC.1 には無い署名のため、段6ix の `LMS ` と同じく ICC.2 固有の処理が要らないプロファイル（`_icc_standard_v5`: 版が 5、分光 PCS が 0、ヘッダの PCS 照明が D50 近似（各成分の差 0.0004 未満）、`svcn`・`c2sp`・`s2cp`・`D2B*`・`B2D*` タグが無い）に限る。版 2・4、非標準の接続条件、`mpet`、行列型・`kTRC` 型は登録しない。
+- `color(--名前 …)` の数値は段6iu〜6ix と同じく 0〜1 に収め（100% = 1）、署名の成分順でそのまま LUT の装置側の座標へ渡す。逆表の出力も 0〜1。不足は末尾を 0 で補い、余りは無視し、成分なしは無効（[CSS Color 5](https://github.com/w3c/csswg-drafts/blob/main/css-color-5/Overview.bs) の Custom Color Spaces）。`components` 記述子は成分数と同じ数の異なる名前が必要で、数が合わなければ相対色の結果指定だけが無効になり順方向 `color(--名前 …)` は使える。
+- 復号後 24,576 バイトの上限は変えないため、段6iw の nCLR と同じく CLUT を使う順方向で登録できるのは `mft2`・16 ビット `mAB` が 1〜11 成分、8 ビットの `mft1`（PCSLAB のみ）・`mAB` が 1〜12 成分まで。13〜65,535 成分は順表が上限に収まらないので登録されない（`mAB` の CLUT ヘッダは 16 成分超を即座に拒否し、256 成分以上はタグの 1 バイト成分数照合で即座に拒否するため巨大な格子を確保しない）。
+- PCS（XYZ・Lab）の復号、`rendering-intent` による A2B/B2A の選択、absolute の XYZ D50 境界での媒体白色点補正、順表破損時は登録無効・逆表だけの破損時は順変換維持、順方向の `mft1`・`mft2` の行列は恒等に限る、はいずれも段6iu〜6ix と同じ。
+- 回帰試験は `test_stage6iy.py`。`test_stage6ix.py` の未対応代表例 `nc\x00\x03` は未対応のままの `mc\x00\x03`（Multiplex Connection Space）へ差し替えた。外部取得なし・隔離・各上限は維持。13 色以上の nCLR・`nc`、分光 PCS、非標準の接続条件、多要素変換、MCS（`mc`）、ICC の署名でない `MCH3` 等、厳密なガマットマッピング、背景画像、複数の半透明祖先の厳密なグループ合成は未対応。
