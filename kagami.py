@@ -1486,9 +1486,30 @@ def _icc_standard_svcn(tag):
     return d50(x, y, z) and ((sx == sy == sz == 0) or (sy <= y and d50(sx, sy, sz)))
 
 
-def _icc_matf_chain(tag, inputs, outputs):
-    # mpet の要素がすべて matf で、要素表の順に隙間も重なりもなく並び、成分数が
-    # つながる場合だけ [(入力数, 出力数, 値), …] を返す。定数項は要素ごとに省略できる。
+def _icc_cvst(body, channels):
+    # 段6jf: 各成分に単一区間の curf を1本。位置は cvst 先頭からのバイト数。
+    start = 12 + 8 * channels
+    if len(body) != start + 40 * channels:
+        return None
+    curves = []
+    for i in range(channels):
+        offset = start + 40 * i
+        if struct.unpack_from(">II", body, 12 + 8 * i) != (offset, 40):
+            return None
+        header = struct.unpack_from(">4sIHH4sIHH", body, offset)
+        if header != (b"curf", 0, 1, 0, b"parf", 0, 0, 0):
+            return None
+        params = struct.unpack_from(">4f", body, offset + 24)
+        g, a, b, c = params
+        # 負の中間値でも実数。iccDEV が微小な b・c を省く g=1 は倍率だけに限る。
+        if not all(map(math.isfinite, params)) or g not in (1, 2, 3) or (g == 1 and (b or c)):
+            return None
+        curves.append(params)
+    return curves
+
+
+def _icc_mpet_chain(tag, inputs, outputs, *, allow_curves=False):
+    # 接続条件の恒等判定・未使用 D タグの検証は従来どおり matf 限定。
     if len(tag) < 16:
         return None
     head = struct.unpack_from(">4sIHHI", tag)
@@ -1504,15 +1525,22 @@ def _icc_matf_chain(tag, inputs, outputs):
             return None
         kind, reserved, source, target = struct.unpack_from(">4sIHH", tag, offset)
         # 255 は iccDEV の CIccMpeMatrix::Read の上限。
-        if kind != b"matf" or reserved or source != channels or not 1 <= target <= 255:
+        if reserved or source != channels or not 1 <= target <= 255:
             return None
-        matrix_size = 12 + 4 * source * target
-        if size not in (matrix_size, matrix_size + 4 * target):
+        if kind == b"cvst" and allow_curves and source == target:
+            values = _icc_cvst(tag[offset:offset + size], source)
+            if values is None:
+                return None
+        elif kind == b"matf":
+            matrix_size = 12 + 4 * source * target
+            if size not in (matrix_size, matrix_size + 4 * target):
+                return None
+            values = struct.unpack_from(f">{(size - 12) // 4}f", tag, offset + 12)
+            if not all(map(math.isfinite, values)):
+                return None
+        else:
             return None
-        values = struct.unpack_from(f">{(size - 12) // 4}f", tag, offset + 12)
-        if not all(map(math.isfinite, values)):
-            return None
-        chain.append((source, target, values))
+        chain.append((kind, source, target, values))
         channels = target
         position += size
     if channels != outputs or position != len(tag):
@@ -1525,14 +1553,14 @@ _ICC_PCC_MAX_BITS = 2048
 
 
 def _icc_identity_pcc(tag):
-    chain = _icc_matf_chain(tag, 3, 3)
+    chain = _icc_mpet_chain(tag, 3, 3)
     if chain is None or len(chain) > _ICC_PCC_MAX_ELEMENTS:
         return False
     # 各行は元の XYZ の係数と定数。float32 の値を正確に保ち、丸めで
     # 小さな非恒等項が消えないようにする。標準接続ではこの変換は実行しない。
     identity = [(1, 0, 0, 0), (0, 1, 0, 0), (0, 0, 1, 0)]
     rows = identity
-    for source, target, values in chain:
+    for _, source, target, values in chain:
         matrix = list(map(Fraction, values))
         constants = matrix[source * target:] or [0] * target
         columns = list(zip(*rows))
@@ -1558,7 +1586,7 @@ def _icc_unused_d_tags(tags, channels, intent):
         if name[3:] != b"2" or intent == "saturation":
             return False
         inputs, outputs = (channels, 3) if name == b"D2B2" else (3, channels)
-        if _icc_matf_chain(tag, inputs, outputs) is None:
+        if _icc_mpet_chain(tag, inputs, outputs) is None:
             return False
     return True
 
@@ -1726,20 +1754,26 @@ def _icc_multi_lut(tag, inputs, outputs, reverse=False):
     return apply
 
 
-def _icc_mpet_matrix(tag, inputs, outputs):
-    # 段6jc・6jd: matf だけの A2B・B2A を順に適用する。行列は行優先で、
-    # 出力は M × 入力 + 定数（定数省略は 0）。途中の値は切り詰めない。
-    chain = _icc_matf_chain(tag, inputs, outputs)
+def _icc_mpet_transform(tag, inputs, outputs):
+    chain = _icc_mpet_chain(tag, inputs, outputs, allow_curves=True)
     if chain is None:
         raise ValueError
-    steps = [([values[i * source:(i + 1) * source] for i in range(target)],
-              values[source * target:] or (0.0,) * target)
-             for source, target, values in chain]
+    steps = []
+    for kind, source, target, values in chain:
+        if kind == b"cvst":
+            steps.append((values, None))
+        else:
+            rows = [values[i * source:(i + 1) * source] for i in range(target)]
+            steps.append((rows, values[source * target:] or (0.0,) * target))
 
     def apply(source):
+        # 要素間では切り詰めない。定数省略の行列にも上でゼロを補ってある。
         for rows, constants in steps:
-            source = [sum(k * v for k, v in zip(row, source)) + bias
-                      for row, bias in zip(rows, constants)]
+            if constants is None:
+                source = [(a * v + b) ** g + c for v, (g, a, b, c) in zip(source, rows)]
+            else:
+                source = [sum(k * v for k, v in zip(row, source)) + bias
+                          for row, bias in zip(rows, constants)]
         if not all(map(math.isfinite, source)):
             raise ValueError
         return source
@@ -1760,10 +1794,10 @@ def _icc_lut(data, tag):
         # 13 色以上は段6iw・6iy と同じく対象外（行列は小さく、上限だけでは除けない）。
         if channels > 12:
             raise ValueError
-        matf = _icc_mpet_matrix(tag, channels, 3)
+        transform = _icc_mpet_transform(tag, channels, 3)
 
         def convert_mpet(values):
-            out = matf([_icc_clamp01(v) for v in values])
+            out = transform([_icc_clamp01(v) for v in values])
             if pcs == b"XYZ ":
                 return out
             return list(_lab_to_xyz50(*out, clamp_l=False))
@@ -1813,7 +1847,7 @@ def _icc_lut_inverse(data, tag, channels):
     # 段6im・6ip: B2An。XYZ D50 を A2Bn と同じ PCS の符号化にして表を適用し、装置の成分を得る。
     pcs = data[20:24]
     if tag[:4] == b"mpet":
-        matf = _icc_mpet_matrix(tag, 3, channels)
+        transform = _icc_mpet_transform(tag, 3, channels)
 
         def inverse_mpet(xyz):
             if not all(math.isfinite(v) for v in xyz):
@@ -1822,8 +1856,8 @@ def _icc_lut_inverse(data, tag, channels):
                 fx, fy, fz = (_cbrt(t) if t > LAB_EPSILON else (LAB_KAPPA * t + 16.0) / 116.0
                               for t in (v / white for v, white in zip(xyz, LAB_D50)))
                 xyz = 116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz)
-            # matf 自体は切り詰めないので、装置の成分は他の逆変換と同じく 0〜1 に収める。
-            return tuple(_icc_clamp01(v) for v in matf(xyz))
+            # mpet の途中は切り詰めないので、装置の成分は他の逆変換と同じく 0〜1 に収める。
+            return tuple(_icc_clamp01(v) for v in transform(xyz))
 
         return inverse_mpet
     if tag[:4] == b"mBA ":
