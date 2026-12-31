@@ -1455,9 +1455,22 @@ _ICC_DEVICE_CHANNELS = {
 }
 
 
+def _icc_device_channels(device):
+    # 段6iy: ICC.2:2019 §6.2（表9）・§7.2.8（表15）の N チャンネル装置色空間は
+    # 上位 16 ビットが 'nc'（6e63h）、下位 16 ビットが 1〜65535 の成分数（0 は無効）。
+    if device in _ICC_DEVICE_CHANNELS:
+        return _ICC_DEVICE_CHANNELS[device]
+    if device[:2] == b"nc":
+        channels = int.from_bytes(device[2:4], "big")
+        if channels:
+            return channels
+    raise ValueError
+
+
 def _icc_standard_v5(data, tags):
-    # 段6ix: 'LMS ' は ICC.2（版5）にしかない。ICC.2 固有の処理が要らないもの、つまり分光 PCS を
-    # 持たず、接続条件が標準（D50・2度視野）で、多要素変換タグの無いプロファイルに限る。
+    # 段6ix・6iy: 'LMS ' と 'nc' N チャンネルは ICC.2（版5）にしかない。ICC.2 固有の処理が
+    # 要らないもの、つまり分光 PCS を持たず、接続条件が標準（D50・2度視野）で、
+    # 多要素変換タグの無いプロファイルに限る。
     return (data[8] == 5 and not any(data[100:104])
             # D50 の近似値（Z = 0.8251 など）を認める。許容差は iccDEV の icIsIllumD50Approx と同じ。
             and all(abs(v / 65536 - d) < 0.0004
@@ -1503,7 +1516,7 @@ def _icc_curve_set(tag, offset, count):
 
 
 def _icc_mab_clut(tag, offset, inputs, outputs):
-    if offset + 20 > len(tag):
+    if inputs > 16 or offset + 20 > len(tag):
         raise ValueError
     grids = tuple(tag[offset:offset + inputs])
     if any(tag[offset + inputs:offset + 16]) or any(g < 2 for g in grids):
@@ -1620,7 +1633,7 @@ def _icc_lut(data, tag):
     # 段6ij・6io: A2Bn。PCS（XYZ か Lab）を XYZ D50 にする。
     # 段6iu・6iv: CSS の装置成分は署名の意味（Lab・色相など）に依らず LUT の正規化値。PCS の復号とは独立。
     device = data[16:20]
-    channels = _ICC_DEVICE_CHANNELS[device]
+    channels = _icc_device_channels(device)
     pcs = data[20:24]
     if pcs not in (b"XYZ ", b"Lab "):
         raise ValueError
@@ -1720,7 +1733,8 @@ _ICC_INTENTS = {
 
 def _icc_profile(data, intent="relative-colorimetric"):
     tags = _icc_tags(data)
-    if data[16:20] == b"LMS " and not _icc_standard_v5(data, tags):
+    device = data[16:20]
+    if (device == b"LMS " or device[:2] == b"nc") and not _icc_standard_v5(data, tags):
         raise ValueError
     convert, inverse = _icc_transforms(data, tags, _ICC_INTENTS[intent])
     if intent != "absolute-colorimetric" or b"wtpt" not in tags:
