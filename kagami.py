@@ -10,6 +10,7 @@ import json
 from fractions import Fraction
 from functools import lru_cache
 import math
+import operator
 import os
 import copy
 import re
@@ -2080,12 +2081,42 @@ _ICC_D_ORDER = {
 }
 
 
-def _icc_unit_media_white(data, tags):
-    # 段6jm: iccDEV は番号 3 の表を、absolute では相対値、他の intent では絶対値として
-    # 扱う。媒体白色点の倍率が 1 のときだけ両者が一致する。
-    d50 = struct.pack(">iii", 0xf6d6, 0x10000, 0xd32d)
-    tag = tags.get(b"wtpt")
-    return tag is None or (tag == b"XYZ " + bytes(4) + d50 and data[68:80] == d50)
+def _icc_scale_output(convert, scale, op):
+    def scaled(values):
+        return [op(v, k) for v, k in zip(convert(values), scale)]
+
+    scaled.channels = getattr(convert, "channels", 3)
+    return scaled
+
+
+def _icc_scale_input(inverse, scale, op):
+    def scaled(xyz):
+        return inverse([op(v, k) for v, k in zip(xyz, scale)])
+
+    return scaled
+
+
+def _icc_media_white(tags):
+    tag = tags[b"wtpt"]
+    if len(tag) != 20 or tag[:8] != b"XYZ " + bytes(4):
+        raise ValueError
+    white = struct.unpack_from(">iii", tag, 8)
+    if min(white) <= 0:
+        raise ValueError
+    return white
+
+
+def _icc_absolute_d_scale(data, tags, intent):
+    # 段6jn: iccDEV は番号 3 の表を、absolute では 0・1 番と同じ相対値（_icc_profile の
+    # 倍率だけを使う）、他の intent が代替に使うときは絶対値として扱う。後者の
+    # 絶対 = 相対 × wtpt / PCS 照明の倍率を返す。倍率が要らなければ None。
+    if intent == "absolute-colorimetric" or b"wtpt" not in tags:
+        return None
+    # iccDEV の getNormIlluminantXYZ: 標準の svcn があれば D50、無ければヘッダの値。
+    d50 = (0xf6d6, 0x10000, 0xd32d)
+    illuminant = d50 if b"svcn" in tags else struct.unpack_from(">iii", data, 68)
+    scale = tuple(v / d for v, d in zip(_icc_media_white(tags), illuminant))
+    return None if scale == (1, 1, 1) else scale
 
 
 def _icc_profile(data, intent="relative-colorimetric"):
@@ -2102,28 +2133,16 @@ def _icc_profile(data, intent="relative-colorimetric"):
         return convert, inverse
 
     # 段6ir: ICC PCS D50 の s15Fixed16 値。Lab も XYZ に戻した境界で補正する。
-    tag = tags[b"wtpt"]
-    if len(tag) != 20 or tag[:8] != b"XYZ " + bytes(4):
-        raise ValueError
-    white = struct.unpack_from(">iii", tag, 8)
-    if min(white) <= 0:
-        raise ValueError
+    white = _icc_media_white(tags)
     # 段6is: 版 4 未満の表示用は wtpt に D65 等を書くものがあるため D50 とみなす（Little CMS と同じ）。
     if data[12:16] == b"mntr" and data[8:12] < b"\x04\x00\x00\x00":
         return convert, inverse
     scale = tuple(v / d for v, d in zip(white, (0xf6d6, 0x10000, 0xd32d)))
 
-    def absolute(values):
-        return [v * k for v, k in zip(convert(values), scale)]
-
-    absolute.channels = getattr(convert, "channels", 3)
+    absolute = _icc_scale_output(convert, scale, operator.mul)
     if inverse is None:
         return absolute, None
-
-    def to_device(xyz):
-        return inverse([v / k for v, k in zip(xyz, scale)])
-
-    return absolute, to_device
+    return absolute, _icc_scale_input(inverse, scale, operator.truediv)
 
 
 def _icc_transforms(data, tags, intent):
@@ -2142,23 +2161,26 @@ def _icc_transforms(data, tags, intent):
             d_names[prefix] = next((prefix + n for n in _ICC_D_ORDER[prefix][intent]
                                     if prefix + n in tags), None)
     d2b, b2d = tags.get(d_names[b"D2B"]), tags.get(d_names[b"B2D"])
-    if d_names[b"D2B"] == b"D2B3" and not _icc_unit_media_white(data, tags):
-        raise ValueError
-
     # 順逆別に、指定表が欠落したときだけ perceptual に戻す。
     forward = tags.get(b"A2B" + suffix, tags.get(b"A2B0")) if d2b is None else d2b
     if forward is not None:
         if d2b is None and not readable(forward, b"A2B3"):
             raise ValueError
         convert = _icc_lut(data, forward)
+        if d_names[b"D2B"] == b"D2B3":
+            scale = _icc_absolute_d_scale(data, tags, intent)
+            if scale is not None:
+                convert = _icc_scale_output(convert, scale, operator.truediv)
         # 逆表の不備は順方向の登録に影響させない。
         try:
             reverse = tags.get(b"B2A" + suffix, tags.get(b"B2A0"))
             inverse = None
-            if d_names[b"B2D"] == b"B2D3" and not _icc_unit_media_white(data, tags):
-                inverse = None
-            elif b2d is not None:
+            if b2d is not None:
                 inverse = _icc_lut_inverse(data, b2d, convert.channels)
+                if d_names[b"B2D"] == b"B2D3":
+                    scale = _icc_absolute_d_scale(data, tags, intent)
+                    if scale is not None:
+                        inverse = _icc_scale_input(inverse, scale, operator.mul)
             elif reverse is not None and readable(reverse, b"B2A3"):
                 inverse = _icc_lut_inverse(data, reverse, convert.channels)
         except (KeyError, ValueError, OverflowError, struct.error):
