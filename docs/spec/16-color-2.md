@@ -1220,3 +1220,12 @@
 - `wtpt` が無ければ倍率は掛けない。壊れた `wtpt`（型・長さの違い、0 以下の成分）は従来どおり absolute を登録しない。分母は D50 近似の範囲内の正の値なので 0 除算は起きない。`devicePccTag` による置き換えは扱わない。
 - 追加の計算は接続条件の確認だけで、復号後 24,576 バイトと恒等判定の既存の上限で抑えられる。隔離・各上限は変更しない。
 - 回帰試験は `test_stage6jo.py`。abstract クラス、型違いの `wtpt` の照明代用、`calc` などの他の要素、分光 PCS、非標準接続条件の変換、MCS、13色以上の nCLR・nc、厳密なガマットマッピング、背景画像、複数半透明祖先の厳密なグループ合成、`clut`・`xclt` を含む `c2sp`・`s2cp` の恒等受理は未対応。
+
+## 段6jp　Lab PCS の Lab⇔XYZ 変換の白色を PCS 照明にする
+
+- ICC.2:2023 本文は color.org が HTTP 403 で取得できず、[iccDEV の IccCmm.cpp](https://github.com/InternationalColorConsortium/iccDEV/blob/86731553a2be00eac28a16625a636d690d495e12/IccProfLib/IccCmm.cpp#L3368-L3429) と [IccProfile.cpp](https://github.com/InternationalColorConsortium/iccDEV/blob/86731553a2be00eac28a16625a636d690d495e12/IccProfLib/IccProfile.cpp#L4167-L4199) をソースで照合した。旧符号化を含め、CIccPcsXform の pushLabToXyz・pushXyzToLab は両方向とも getNormIlluminantXYZ を使う。
+- 版5・標準接続条件（段6jo と同じ _icc_standard_v5）かつ Lab PCS に限り、登録時に白色 W を決める。標準 svcn があれば ICC 固定 D50、無ければヘッダ照明の各成分を 65536 で割る（Y でもう一度正規化しない）。標準 svcn と固定 D50 ヘッダは同じ結果になる。固定値と iccDEV の float32 との差は段6jo と同じ。従来の CSS 白色とは固定 D50 でも微差がある。
+- 順方向は Lab から求めた相対 XYZ に W を掛け、逆方向は XYZ を W で割って Lab を求める。D2B・B2D の 0〜3 番、A2B・B2A（mpet、mAB・mBA、lut8・lut16）に共通で、表ごとの符号化・切り詰めと intent 別の選択・代替順は維持する。段6jn・6jo の倍率は順方向では変換後、逆方向では変換前の XYZ に適用する。Lab の kTRC は無彩色の順方向のみ。XYZ PCS（行列型と XYZ の kTRC を含む）にこの変換はない。
+- [CSS Color 4](https://drafts.csswg.org/css-color-4/#lab-colors) の lab()・lch() は引き続き LAB_D50。[CSS Color 5](https://drafts.csswg.org/css-color-5/#at-profile) の rendering-intent は意図を指定し、ICC 内部の白色の選択は定めない。
+- 版4以下・標準条件を確認できない場合は既存の受理条件と LAB_D50 を維持する。切り詰め等でタグ表が壊れれば登録せず、逆表だけの不備は逆変換なし。照明は D50 近似内の正値で、成分ごとの演算は定数時間。標準判定は登録ごとに一度で、恒等判定・隔離・URL 32,768 文字・復号後 24,576 バイト・候補16件・タグ128件の上限を維持する。
+- 回帰試験は test_stage6jp.py。段6jo の未対応事項（abstract・devicePccTag、型違い wtpt の代用、calc、分光・非標準条件、MCS、13色以上、厳密なガマットマッピング、背景画像、半透明祖先の厳密なグループ合成、clut・xclt を含む恒等判定）は引き続き対象外。
