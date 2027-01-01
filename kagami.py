@@ -2333,11 +2333,11 @@ def _embedded_profile(block):
                 url = next(v for v in match.groups() if v is not None)
     if not url or len(url) > ICC_URL_LIMIT or url[:5].lower() != "data:":
         raise ValueError
-    header, separator, payload = url.partition(",")
+    header, separator, payload = url[5:].partition("#")[0].partition(",")
     if not separator:
         raise ValueError
     raw = re.sub(rb"%([0-9a-fA-F]{2})", lambda m: bytes([int(m[1], 16)]), payload.encode("ascii"))
-    if header.lower().endswith(";base64"):
+    if re.search(r"; *base64$", header.strip(" \t\n\r\f"), re.I | re.ASCII):
         raw = base64.b64decode(raw, validate=True)
     try:
         convert, inverse = _icc_profile(raw, intent)

@@ -1,5 +1,6 @@
 """段6jy　ICC の構造破損と未対応機能を区別する。"""
 
+import base64
 import struct
 import unittest
 
@@ -18,6 +19,19 @@ def field(offset, value, data=GOOD):
 
 
 class BrokenProfileTests(unittest.TestCase):
+    def test_valid_data_urls(self):
+        encoded = base64.b64encode(GOOD).decode("ascii")
+        escaped = "".join(f"%{byte:02X}" for byte in GOOD)
+        for header, payload in (
+            ("application/vnd.iccprofile; base64", encoded),
+            (" application/vnd.iccprofile;  BASE64 ", encoded),
+            (";base64", encoded + "#profile"),
+            ("application/vnd.iccprofile", escaped + "#profile"),
+        ):
+            with self.subTest(header=header):
+                css = f'@color-profile --a {{src:url("data:{header},{payload}"); components:r,g,b; rendering-intent:perceptual}}'
+                self.assertEqual(rows(VALUES, css), ["#ff0000", "#bbbcbc"])
+
     def test_structure(self):
         first, = struct.unpack_from(">I", GOOD, 136)
         for kind, data in {
