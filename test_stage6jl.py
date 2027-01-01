@@ -7,14 +7,14 @@ A2B・B2A より先に使う。期待値は手計算できる行列・曲線・�
 import struct
 import unittest
 
-from kagami import LAB_D50, _icc_profile, _lab_to_xyz50
+from kagami import LAB_D50, _icc_profile
 from test_stage6if import rule
 from test_stage6ij import FALLBACK
 from test_stage6ik import rows
 from test_stage6is import ABS, SCALE, WTPT
 from test_stage6iw import weighted
 from test_stage6ix import lut, v5
-from test_stage6jc import WHITE, profile
+from test_stage6jc import WHITE, pcs_xyz, profile
 from test_stage6jd import IDENTITY, element, mpet
 from test_stage6jf import RGB
 from test_stage6jg import SQUARES
@@ -106,8 +106,8 @@ class SaturationTransformTests(unittest.TestCase):
         back = mpet(3, 3, element(((.02, 0, 0), (0, 0, 0), (0, 0, 0))))
         data = profile(lab, pcs=b"Lab ", extra=[(b"D2B2", lab), (b"B2D2", back)])
         forward, inverse = _icc_profile(data, "saturation")
-        self.check_vector(forward([2, 0, 0]), _lab_to_xyz50(100, 0, 0))
-        self.check_vector(inverse(_lab_to_xyz50(100, 0, 0)), [1, 0, 0])
+        self.check_vector(forward([2, 0, 0]), pcs_xyz(100, 0, 0))
+        self.check_vector(inverse(pcs_xyz(100, 0, 0)), [1, 0, 0])
 
     def test_broken_or_unsupported(self):
         for name in (b"D2B2", b"B2D2"):

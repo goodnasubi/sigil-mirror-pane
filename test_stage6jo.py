@@ -94,8 +94,8 @@ class PcsIlluminantDenominatorTests(unittest.TestCase):
         back = mpet(3, 3, element(((.01, 0, 0), (.01, 0, 0), (.01, 0, 0))))
         data = at(profile(lab, pcs=b"Lab ", extra=[(b"B2A0", back), WTPT]))
         forward, inverse = _icc_profile(data, ABS)
-        self.check_vector(forward([1] * 3), self.gray(1, BY_HEADER), places=6)
-        self.check_vector(inverse(self.gray(1, BY_HEADER)), [1] * 3, places=6)
+        self.check_vector(forward([1] * 3), [v / 65536 for v in MEDIA], places=6)
+        self.check_vector(inverse([v / 65536 for v in MEDIA]), [1] * 3, places=6)
 
     def test_standard_svcn_uses_d50(self):
         self.check_scale(at(profile(HALF, extra=[(b"B2A0", HALF), WTPT, svcn()])), SCALE)

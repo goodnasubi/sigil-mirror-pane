@@ -8,14 +8,14 @@ import itertools
 import struct
 import unittest
 
-from kagami import _icc_profile, _lab_to_xyz50
+from kagami import _icc_profile
 from test_stage6if import rule
 from test_stage6ij import FALLBACK
 from test_stage6ik import rows
 from test_stage6is import ABS, SCALE, WTPT
 from test_stage6ix import v5
 from test_stage6iy import ncsig
-from test_stage6jc import WHITE, profile
+from test_stage6jc import WHITE, pcs_xyz, profile
 from test_stage6jd import IDENTITY, element, mpet
 from test_stage6jf import RGB, curves
 
@@ -95,8 +95,8 @@ class MpetClutTests(unittest.TestCase):
         normalize = element(((1 / 128, 0, 0), (0, 1 / 256, 0), (0, 0, 1 / 256)), (0, 0.5, 0.5))
         forward, back = _icc_profile(profile(
             mpet(3, 3, lab), pcs=b"Lab ", extra=[(b"B2A0", mpet(3, 3, normalize, PASS))]))
-        self.check_vector(forward([0.5, 0.75, 0.25]), _lab_to_xyz50(50, 64, -64))
-        self.check_vector(back(_lab_to_xyz50(64, 64, -64)), [0.5, 0.75, 0.25], places=6)
+        self.check_vector(forward([0.5, 0.75, 0.25]), pcs_xyz(50, 64, -64))
+        self.check_vector(back(pcs_xyz(64, 64, -64)), [0.5, 0.75, 0.25], places=6)
 
     def test_intents(self):
         tag = mpet(3, 3, SQUARES)

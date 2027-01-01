@@ -11,7 +11,7 @@ L = .0625 → 71 (0x47)、.125 → 99 (0x63)、.25 → 137 (0x89)、.5 → 188 (
 import struct
 import unittest
 
-from kagami import ICC_BYTE_LIMIT, LAB_D50, _icc_profile
+from kagami import ICC_BYTE_LIMIT, _icc_profile
 from test_stage6if import profile, rule
 from test_stage6ij import FALLBACK, IDENTITY, lut, xyz
 from test_stage6ik import rows
@@ -20,7 +20,7 @@ from test_stage6io import IDENT_CURV, curve_set, icc_profile, mab_tag, make_clut
 from test_stage6ip import mba_tag, with_components
 from test_stage6is import ABS, SCALE, WTPT
 from test_stage6iw import b2a_passthrough, b2a_table, mab, primaries, weighted, zeros
-from test_stage6ix import v5
+from test_stage6ix import PCS_D50, v5
 
 
 def ncsig(n):
@@ -89,9 +89,9 @@ class NcNChannelLutTests(unittest.TestCase):
             for form, data in forms.items():
                 with self.subTest(n=n, form=form):
                     forward, _ = _icc_profile(data)
-                    self.check_vector(forward([0] * (n - 1) + [1]), LAB_D50)
+                    self.check_vector(forward([0] * (n - 1) + [1]), PCS_D50)
                     self.check_vector(forward([1] * (n - 1) + [0]), [0, 0, 0])
-                    self.check_vector(forward([0] * (n - 1) + [.5]), [w * (66 / 116) ** 3 for w in LAB_D50])
+                    self.check_vector(forward([0] * (n - 1) + [.5]), [w * (66 / 116) ** 3 for w in PCS_D50])
 
     def test_document_forward(self):
         for n in (1, 2, 3, 4, 7, 11):

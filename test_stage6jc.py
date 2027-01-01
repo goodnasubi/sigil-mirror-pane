@@ -15,7 +15,7 @@ from test_stage6io import icc_profile
 from test_stage6ip import with_components
 from test_stage6is import ABS, SCALE, WTPT
 from test_stage6iw import b2a_passthrough
-from test_stage6ix import v5
+from test_stage6ix import PCS_D50, v5
 from test_stage6iy import ncsig
 from test_stage6ja import pcc
 
@@ -24,6 +24,10 @@ def matf(inputs, outputs, matrix, constants=()):
     values = (*(v for row in matrix for v in row), *constants)
     element = struct.pack(f">4sIHH{len(values)}f", b"matf", 0, inputs, outputs, *values)
     return struct.pack(">4sIHHIII", b"mpet", 0, inputs, outputs, 1, 24, len(element)) + element
+
+
+def pcs_xyz(lightness, a, b):
+    return _lab_to_xyz50(lightness, a, b, white=PCS_D50)
 
 
 def profile(a2b0=None, space=b"RGB ", pcs=b"XYZ ", extra=()):
@@ -92,9 +96,9 @@ class MpetMatrixTests(unittest.TestCase):
         a2b = matf(3, 3, ((100, 0, 0), (0, 256, 0), (0, 0, 256)), (0, -128, -128))
         b2a = matf(3, 3, ((1 / 128, 0, 0), (0, 1 / 256, 0), (0, 0, 1 / 256)), (0, 0.5, 0.5))
         forward, back = _icc_profile(profile(a2b, pcs=b"Lab ", extra=[(b"B2A0", b2a)]))
-        self.check_vector(forward([0.5, 0.75, 0.25]), _lab_to_xyz50(50, 64, -64))
-        self.check_vector(back(_lab_to_xyz50(64, 64, -64)), [0.5, 0.75, 0.25])
-        self.check_vector(back(LAB_D50), [100 / 128, 0.5, 0.5])
+        self.check_vector(forward([0.5, 0.75, 0.25]), pcs_xyz(50, 64, -64))
+        self.check_vector(back(pcs_xyz(64, 64, -64)), [0.5, 0.75, 0.25])
+        self.check_vector(back(PCS_D50), [100 / 128, 0.5, 0.5])
 
     def test_intent_selection_and_white(self):
         def gray(level):

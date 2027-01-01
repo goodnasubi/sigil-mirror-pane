@@ -6,13 +6,13 @@
 import struct
 import unittest
 
-from kagami import LAB_D50, _icc_profile, _lab_to_xyz50
+from kagami import LAB_D50, _icc_profile
 from test_stage6if import rule
 from test_stage6ij import FALLBACK
 from test_stage6ik import rows
 from test_stage6ip import with_components
 from test_stage6is import ABS, SCALE, WTPT
-from test_stage6jc import WHITE, profile
+from test_stage6jc import WHITE, pcs_xyz, profile
 
 
 IDENTITY = ((1, 0, 0), (0, 1, 0), (0, 0, 1))
@@ -94,7 +94,7 @@ class MpetChainTests(unittest.TestCase):
         a2b = mpet(3, 3, element(((100, 0, 0), (0, 256, 0), (0, 0, 256))),
                    element(IDENTITY, (0, -128, -128)))
         forward, _ = _icc_profile(profile(a2b, pcs=b"Lab "))
-        self.check_vector(forward([0.5, 0.75, 0.25]), _lab_to_xyz50(50, 64, -64))
+        self.check_vector(forward([0.5, 0.75, 0.25]), pcs_xyz(50, 64, -64))
         data = profile(CHAIN, extra=[WTPT, (b"B2A0", mpet(3, 3, *[element(IDENTITY)] * 2))])
         forward, back = _icc_profile(data, ABS)
         self.check_vector(forward([1, 0.5, 0.25]),

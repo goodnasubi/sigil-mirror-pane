@@ -82,12 +82,14 @@ class NonD50AbsoluteTagTests(unittest.TestCase):
         lab = mpet(3, 3, element(((100, 0, 0), (0, 0, 0), (0, 0, 0))))
         back = mpet(3, 3, element(((.01, 0, 0), (.01, 0, 0), (.01, 0, 0))))
         data = profile(lab, pcs=b"Lab ", extra=[(b"D2B3", lab), (b"B2D3", back), WTPT])
+        white = [v / 65536 for v in D50]
+        relative = [w / s for w, s in zip(white, SCALE)]
         forward, _ = _icc_profile(data, ABS)
-        self.check_vector(forward([1] * 3), self.gray(1, SCALE), places=6)
+        self.check_vector(forward([1] * 3), [w * s for w, s in zip(white, SCALE)], places=6)
         forward, inverse = _icc_profile(data, RELATIVE)
-        self.check_vector(forward([1] * 3), self.gray(1, [1 / s for s in SCALE]), places=6)
+        self.check_vector(forward([1] * 3), relative, places=6)
         # 相対の白 / SCALE は、B2D3 の入口で絶対の白（L* = 100）になる。
-        self.check_vector(inverse(self.gray(1, [1 / s for s in SCALE])), [1] * 3, places=6)
+        self.check_vector(inverse(relative), [1] * 3, places=6)
 
     def test_document(self):
         data = profile(GRAY, extra=[*BOTH, WTPT])

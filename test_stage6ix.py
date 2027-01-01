@@ -10,7 +10,7 @@ L = .0625 → 71 (0x47)、.125 → 99 (0x63)、.25 → 137 (0x89)、.5 → 188 (
 import struct
 import unittest
 
-from kagami import LAB_D50, _icc_profile
+from kagami import _icc_profile
 from test_stage6if import profile, rule
 from test_stage6ij import FALLBACK, IDENTITY, lut, xyz
 from test_stage6ik import rows
@@ -20,6 +20,7 @@ from test_stage6is import ABS, SCALE, WTPT
 from test_stage6iw import b2a_passthrough, b2a_table, primaries, weighted, zeros
 
 D50 = (0xf6d6, 0x10000, 0xd32d)
+PCS_D50 = tuple(v / 65536 for v in D50)
 
 
 def v5(data, version=5, illuminant=D50, spectral=bytes(4)):
@@ -86,9 +87,9 @@ class LmsLutTests(unittest.TestCase):
         for form, data in forms.items():
             with self.subTest(form=form):
                 forward, _ = _icc_profile(data)
-                self.check_vector(forward([0, 0, 1]), LAB_D50)
+                self.check_vector(forward([0, 0, 1]), PCS_D50)
                 self.check_vector(forward([1, 1, 0]), [0, 0, 0])
-                self.check_vector(forward([0, 0, .5]), [w * (66 / 116) ** 3 for w in LAB_D50])
+                self.check_vector(forward([0, 0, .5]), [w * (66 / 116) ** 3 for w in PCS_D50])
 
     def test_document_forward(self):
         self.assertEqual(rows([

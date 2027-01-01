@@ -1183,7 +1183,7 @@ def _xyz65_to_rgb(x65, y65, z65):
     return _linear_srgb_to_rgb(lr, lg, lb)
 
 
-def _lab_to_xyz50(lightness, a_axis, b_axis, clamp_l=True):
+def _lab_to_xyz50(lightness, a_axis, b_axis, clamp_l=True, *, white=LAB_D50):
     l_clamped = max(0.0, min(100.0, lightness)) if clamp_l else lightness
     lightness116 = l_clamped / 116.0
     a500 = a_axis / 500.0
@@ -1196,7 +1196,7 @@ def _lab_to_xyz50(lightness, a_axis, b_axis, clamp_l=True):
     y_r = (min(l_clamped + 16.0, 1e92) / 116.0) ** 3 if l_clamped > LAB_KAPPA * LAB_EPSILON else l_clamped / LAB_KAPPA
     z_r = min(f2, 1e90) ** 3 if f2 > LAB_CBRT_EPSILON else (lightness116 - b200) * (116.0 / LAB_KAPPA)
 
-    return x_r * LAB_D50[0], y_r * LAB_D50[1], z_r * LAB_D50[2]
+    return x_r * white[0], y_r * white[1], z_r * white[2]
 
 
 def _lab_to_xyz65(lightness, a_axis, b_axis, clamp_l=True):
@@ -1941,7 +1941,7 @@ def _icc_mpet_transform(tag, inputs, outputs):
     return apply
 
 
-def _icc_lut(data, tag):
+def _icc_lut(data, tag, lab_white):
     # 段6ij・6io: A2Bn。PCS（XYZ か Lab）を XYZ D50 にする。
     # 段6iu・6iv: CSS の装置成分は署名の意味（Lab・色相など）に依らず LUT の正規化値。PCS の復号とは独立。
     device = data[16:20]
@@ -1960,7 +1960,7 @@ def _icc_lut(data, tag):
             out = transform([_icc_clamp01(v) for v in values])
             if pcs == b"XYZ ":
                 return out
-            return list(_lab_to_xyz50(*out, clamp_l=False))
+            return list(_lab_to_xyz50(*out, clamp_l=False, white=lab_white))
 
         convert_mpet.channels = channels
         return convert_mpet
@@ -1973,7 +1973,7 @@ def _icc_lut(data, tag):
                 return [y * (65535 / 32768) for y in out]
             # ICC v4 PCSLAB 符号化: L* は 0〜100、a*・b* は -128〜+127（0 が 0x8080 = 128/255）。
             return list(_lab_to_xyz50(
-                out[0] * 100.0, out[1] * 255.0 - 128.0, out[2] * 255.0 - 128.0, clamp_l=False
+                out[0] * 100.0, out[1] * 255.0 - 128.0, out[2] * 255.0 - 128.0, clamp_l=False, white=lab_white
             ))
 
         convert_mab.channels = channels
@@ -1997,13 +1997,13 @@ def _icc_lut(data, tag):
             lab = raw[0] * 100 / 0xff00, raw[1] / 256 - 128, raw[2] / 256 - 128
         else:
             lab = raw[0] * 100 / 255, raw[1] - 128, raw[2] - 128
-        return list(_lab_to_xyz50(*lab, clamp_l=False))
+        return list(_lab_to_xyz50(*lab, clamp_l=False, white=lab_white))
 
     convert.channels = channels
     return convert
 
 
-def _icc_lut_inverse(data, tag, channels):
+def _icc_lut_inverse(data, tag, channels, lab_white):
     # 段6im・6ip: B2An。XYZ D50 を A2Bn と同じ PCS の符号化にして表を適用し、装置の成分を得る。
     pcs = data[20:24]
     if tag[:4] == b"mpet":
@@ -2014,7 +2014,7 @@ def _icc_lut_inverse(data, tag, channels):
                 raise ValueError
             if pcs != b"XYZ ":
                 fx, fy, fz = (_cbrt(t) if t > LAB_EPSILON else (LAB_KAPPA * t + 16.0) / 116.0
-                              for t in (v / white for v, white in zip(xyz, LAB_D50)))
+                              for t in (v / white for v, white in zip(xyz, lab_white)))
                 xyz = 116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz)
             # mpet の途中は切り詰めないので、装置の成分は他の逆変換と同じく 0〜1 に収める。
             return tuple(_icc_clamp01(v) for v in transform(xyz))
@@ -2030,7 +2030,7 @@ def _icc_lut_inverse(data, tag, channels):
                 encoded = [v * 32768 / 65535 for v in xyz]
             else:
                 fx, fy, fz = (_cbrt(t) if t > LAB_EPSILON else (LAB_KAPPA * t + 16.0) / 116.0
-                              for t in (v / white for v, white in zip(xyz, LAB_D50)))
+                              for t in (v / white for v, white in zip(xyz, lab_white)))
                 lightness, a_axis, b_axis = 116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz)
                 # ICC v4 PCSLAB 符号化の逆向き: L* は 0〜100、a*・b* は -128〜+127（0 が 128/255）。
                 encoded = [lightness / 100.0, (a_axis + 128.0) / 255.0, (b_axis + 128.0) / 255.0]
@@ -2051,7 +2051,7 @@ def _icc_lut_inverse(data, tag, channels):
             encoded = [sum(k * v for k, v in zip(row, encoded)) for row in rows]
         else:
             fx, fy, fz = (_cbrt(t) if t > LAB_EPSILON else (LAB_KAPPA * t + 16.0) / 116.0
-                          for t in (v / white for v, white in zip(xyz, LAB_D50)))
+                          for t in (v / white for v, white in zip(xyz, lab_white)))
             lightness, a_axis, b_axis = 116.0 * fy - 16.0, 500.0 * (fx - fy), 200.0 * (fy - fz)
             if wide:
                 encoded = [v / 65535 for v in (lightness * 0xff00 / 100,
@@ -2134,9 +2134,15 @@ def _icc_profile(data, intent="relative-colorimetric"):
     # iccDEV のヘッダ検証を通らず、成分数が LUT と一致しても nc として扱えない。
     if device[:2] == b"mc":
         raise ValueError
-    if (device == b"LMS " or device[:2] == b"nc") and not _icc_standard_v5(data, tags):
+    standard = _icc_standard_v5(data, tags)
+    if (device == b"LMS " or device[:2] == b"nc") and not standard:
         raise ValueError
-    convert, inverse = _icc_transforms(data, tags, intent)
+    illuminant = _icc_pcs_illuminant(data, tags) if standard else _ICC_D50
+    # 段6jp: Lab PCS の基準白色だけを切り替える。CSS と従来の接続は LAB_D50 のまま。
+    lab_white = LAB_D50
+    if standard and data[20:24] == b"Lab ":
+        lab_white = tuple(v / 65536 for v in illuminant)
+    convert, inverse = _icc_transforms(data, tags, intent, standard, lab_white)
     if intent != "absolute-colorimetric" or b"wtpt" not in tags:
         return convert, inverse
 
@@ -2146,7 +2152,6 @@ def _icc_profile(data, intent="relative-colorimetric"):
     if data[12:16] == b"mntr" and data[8:12] < b"\x04\x00\x00\x00":
         return convert, inverse
     # 段6jo: 版5・標準接続条件の分母は PCS 照明。版4以下と確認できない条件は固定 D50 のまま。
-    illuminant = _icc_pcs_illuminant(data, tags) if _icc_standard_v5(data, tags) else _ICC_D50
     scale = tuple(v / d for v, d in zip(white, illuminant))
 
     absolute = _icc_scale_output(convert, scale, operator.mul)
@@ -2155,18 +2160,18 @@ def _icc_profile(data, intent="relative-colorimetric"):
     return absolute, _icc_scale_input(inverse, scale, operator.truediv)
 
 
-def _icc_transforms(data, tags, intent):
+def _icc_transforms(data, tags, intent, standard, lab_white):
     suffix = _ICC_INTENTS[intent]
 
     def readable(tag, absolute_name):
         # 段6jc: mpet は版5・標準接続条件に限る。iccDEV は A2B3・B2A3 を absolute で、
         # また relative の代替として使うので、これらを持つ方向の mpet は接続しない。
-        return tag[:4] != b"mpet" or (absolute_name not in tags and _icc_standard_v5(data, tags))
+        return tag[:4] != b"mpet" or (absolute_name not in tags and standard)
 
     # 段6jl・6jm: 版5の iccDEV は、D2B・B2D を方向ごとに A2B・B2A より先に使う。
     # 標準接続条件を満たさないプロファイルは、従来どおりの表を使う。
     d_names = {b"D2B": None, b"B2D": None}
-    if any(name[:3] in d_names for name in tags) and _icc_standard_v5(data, tags):
+    if any(name[:3] in d_names for name in tags) and standard:
         for prefix in d_names:
             d_names[prefix] = next((prefix + n for n in _ICC_D_ORDER[prefix][intent]
                                     if prefix + n in tags), None)
@@ -2176,7 +2181,7 @@ def _icc_transforms(data, tags, intent):
     if forward is not None:
         if d2b is None and not readable(forward, b"A2B3"):
             raise ValueError
-        convert = _icc_lut(data, forward)
+        convert = _icc_lut(data, forward, lab_white)
         if d_names[b"D2B"] == b"D2B3":
             scale = _icc_absolute_d_scale(data, tags, intent)
             if scale is not None:
@@ -2186,22 +2191,22 @@ def _icc_transforms(data, tags, intent):
             reverse = tags.get(b"B2A" + suffix, tags.get(b"B2A0"))
             inverse = None
             if b2d is not None:
-                inverse = _icc_lut_inverse(data, b2d, convert.channels)
+                inverse = _icc_lut_inverse(data, b2d, convert.channels, lab_white)
                 if d_names[b"B2D"] == b"B2D3":
                     scale = _icc_absolute_d_scale(data, tags, intent)
                     if scale is not None:
                         inverse = _icc_scale_input(inverse, scale, operator.mul)
             elif reverse is not None and readable(reverse, b"B2A3"):
-                inverse = _icc_lut_inverse(data, reverse, convert.channels)
+                inverse = _icc_lut_inverse(data, reverse, convert.channels, lab_white)
         except (KeyError, ValueError, OverflowError, struct.error):
             inverse = None
         return convert, inverse
     if data[16:20] == b"GRAY":
-        return _icc_gray(data, tags), None
+        return _icc_gray(data, tags, lab_white), None
     return _icc_matrix(data, tags)
 
 
-def _icc_gray(data, tags):
+def _icc_gray(data, tags, lab_white):
     # 段6il: ICC.1 の monochrome プロファイル。kTRC の値が PCS の無彩色成分で、
     # XYZ なら D50 白色点の倍率、Lab なら L* / 100（a* = b* = 0）。逆変換は持たない。
     pcs = data[20:24]
@@ -2215,7 +2220,7 @@ def _icc_gray(data, tags):
             raise ValueError
         if pcs == b"XYZ ":
             return [gray * white for white in LAB_D50]
-        return list(_lab_to_xyz50(gray * 100, 0.0, 0.0, clamp_l=False))
+        return list(_lab_to_xyz50(gray * 100, 0.0, 0.0, clamp_l=False, white=lab_white))
 
     # 参照色が端点を使わなくても壊れた曲線は登録しない。
     convert([0])
