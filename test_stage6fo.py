@@ -51,10 +51,16 @@ class ColorXyzD65Tests(unittest.TestCase):
         runs = cell(red(0.5), "black", "black", opacity=0.5, table=table)
         self.assertEqual([f[4] for r in runs for f in r.get("fills", ())][-1], "#4000bf")
 
+    def test_undefined_custom_profile_uses_opaque_black(self):
+        value = "color(--custom 1 0 0)"
+        self.assertIsNone(css_color(value))
+        self.assertEqual(cell("white", f"#112233;color:{value}", "blue"),
+                         cell("white", "#000000", "blue"))
+
     def test_invalid_declarations(self):
         for body in [
             "xyz-d65 1 0", "xyz-d65 1 0 0 0", "xyz-d65, 1, 0, 0",
-            "from red --custom x y z", "xyz-d65 none% 0 0", "--custom 1 0 0",
+            "from red --custom x y z", "xyz-d65 none% 0 0",
             "xyz-unknown 1 0 0", "xyz-d65 1px 0 0", "xyz-d65 NaN 0 0",
             "xyz-d65 1 0 0 /", "xyz-d65 1 0 0 / none%", "xyz-d65 1 0 0 / inf",
             "xyz-d65 " + "9" * 400 + " 0 0",
