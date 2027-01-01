@@ -2106,15 +2106,23 @@ def _icc_media_white(tags):
     return white
 
 
+# 段6ir: ICC PCS D50 の s15Fixed16 値。
+_ICC_D50 = (0xf6d6, 0x10000, 0xd32d)
+
+
+def _icc_pcs_illuminant(data, tags):
+    # 段6jn・6jo: 版5・標準接続条件に限って使う。iccDEV の getNormIlluminantXYZ と同じく、
+    # 標準の svcn があれば D50、無ければヘッダの値（D50 の近似値）。
+    return _ICC_D50 if b"svcn" in tags else struct.unpack_from(">iii", data, 68)
+
+
 def _icc_absolute_d_scale(data, tags, intent):
     # 段6jn: iccDEV は番号 3 の表を、absolute では 0・1 番と同じ相対値（_icc_profile の
     # 倍率だけを使う）、他の intent が代替に使うときは絶対値として扱う。後者の
     # 絶対 = 相対 × wtpt / PCS 照明の倍率を返す。倍率が要らなければ None。
     if intent == "absolute-colorimetric" or b"wtpt" not in tags:
         return None
-    # iccDEV の getNormIlluminantXYZ: 標準の svcn があれば D50、無ければヘッダの値。
-    d50 = (0xf6d6, 0x10000, 0xd32d)
-    illuminant = d50 if b"svcn" in tags else struct.unpack_from(">iii", data, 68)
+    illuminant = _icc_pcs_illuminant(data, tags)
     scale = tuple(v / d for v, d in zip(_icc_media_white(tags), illuminant))
     return None if scale == (1, 1, 1) else scale
 
@@ -2132,12 +2140,14 @@ def _icc_profile(data, intent="relative-colorimetric"):
     if intent != "absolute-colorimetric" or b"wtpt" not in tags:
         return convert, inverse
 
-    # 段6ir: ICC PCS D50 の s15Fixed16 値。Lab も XYZ に戻した境界で補正する。
+    # 段6ir: Lab も XYZ に戻した境界で補正する。
     white = _icc_media_white(tags)
     # 段6is: 版 4 未満の表示用は wtpt に D65 等を書くものがあるため D50 とみなす（Little CMS と同じ）。
     if data[12:16] == b"mntr" and data[8:12] < b"\x04\x00\x00\x00":
         return convert, inverse
-    scale = tuple(v / d for v, d in zip(white, (0xf6d6, 0x10000, 0xd32d)))
+    # 段6jo: 版5・標準接続条件の分母は PCS 照明。版4以下と確認できない条件は固定 D50 のまま。
+    illuminant = _icc_pcs_illuminant(data, tags) if _icc_standard_v5(data, tags) else _ICC_D50
+    scale = tuple(v / d for v, d in zip(white, illuminant))
 
     absolute = _icc_scale_output(convert, scale, operator.mul)
     if inverse is None:
