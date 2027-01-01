@@ -48,7 +48,7 @@ class ComponentKeywordTests(unittest.TestCase):
             "color(from red {n} calc(r) g b)",
             "color(from red {n} R 50% none / 0)",
             "color(from red {n} b b b b b / r)",
-            "color(from red {n} calc(r * .5 + g) 0 0 / calc(alpha / 2))",
+            "color(from red {n} calc(r * .5 + g) 0 0 / calc(r / 2))",
             "color(from currentcolor {n} r)",
             "color(from color({n} 1) {n} g)",
         ], BLACK)
