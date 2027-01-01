@@ -4325,7 +4325,7 @@ def _parse_relative_color(sides, head_tokens, depth=1, current_color=None, used_
             return None
         # 段6jt: CSS Color 5 color() の <custom-params>。禁止クラス・未定義名は無効色。
         # 段6ju: 禁止クラスに components があれば、その成分名も受け付ける。
-        # 未定義名と components の無い禁止クラスは、数値・百分率・none・alpha だけ。
+        # 未定義名と components の無い禁止クラスは、数値・百分率・none だけ。
         if key in profiles:
             invalid_space = profiles[key][1] is None
         elif isinstance(profiles, ColorProfiles) and not profiles.overflow and key not in profiles.rejected:
@@ -4372,15 +4372,16 @@ def _parse_relative_color(sides, head_tokens, depth=1, current_color=None, used_
             orig = inverse([c or 0.0 for c in orig])
         except (ValueError, OverflowError):
             return None
-    allowed = (*channel_names, "alpha")
-    keywords = {**dict(zip(channel_names, orig)), "alpha": orig_alpha}
+    # 段6jv・6jw: CSS Color 5 §5.1。カスタム色空間では components の名前だけを
+    # 成分・計算式・スラッシュ後で許す。alpha を追加できるのは定義済み RGB と XYZ。
     if invalid_space:
-        # 段6jv: CSS Color 5 §5.1 は alpha を追加キーワードにするのを predefined-rgb・xyz だけとし、
-        # custom-params の成分キーワードは components 記述子の名前だけ。未定義名・禁止クラスでは
-        # alpha（成分位置・calc()・/ の後）は許されないキーワードなので宣言を無効にする。
         # 禁止クラスの成分値は決まらない。結果は黒なので、構文検証用に 1 を置く。
-        allowed = tuple(channel_names)
         keywords = dict.fromkeys(channel_names, 1.0)
+    else:
+        keywords = dict(zip(channel_names, orig))
+        if forward is None:
+            keywords["alpha"] = orig_alpha
+    allowed = tuple(keywords)
     channels = []
     for token in head_tokens[3:]:
         ok, val = _parse_relative_polar_channel(
