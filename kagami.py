@@ -2300,7 +2300,8 @@ def _profile_components(value, count=3):
         names = tuple(css_decode(name).lower() for name in names)
     except ValueError:
         return None
-    if len(set(names)) != count or {"none", "alpha"}.intersection(names):
+    # 段6jx: 記述子が禁じる名前は none だけ。alpha という名前はその成分を指す。
+    if len(set(names)) != count or "none" in names:
         return None
     return names
 

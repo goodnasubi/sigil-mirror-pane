@@ -70,7 +70,7 @@ class ComponentKeywordTests(unittest.TestCase):
         ], FALLBACK)
 
     def test_absent_or_invalid_descriptor_keeps_previous(self):
-        for components in (None, "r, r", "none, g", "alpha, g", "r g", "1, 2", "",
+        for components in (None, "r, r", "none, g", "r g", "1, 2", "",
                            ", ".join(f"c{i}" for i in range(1, 17))):
             self.check(["color(from red {n} r)", "color(from red {n} c1)"], FALLBACK, components)
             self.check(["color(from red {n} 1)"], BLACK, components)

@@ -136,8 +136,9 @@ class LutInverseTests(unittest.TestCase):
                 self.assertEqual(got[1:], [FALLBACK] * 2)
 
     def test_components_count(self):
+        # 段6jx: alpha を含む4個の名前は --c の成分数と一致するので有効（下で確認する）。
         self.check([(f"color(from red --a r)", FALLBACK), (f"color(from red --b r)", FALLBACK),
-                    (f"color(from red --c c)", FALLBACK)],
+                    (f"color(from red --c x)", FALLBACK)],
                    with_b2a("--a", b2a(), components="r, g, b, a")
                    + with_b2a("--b", b2a(4), 4, components="c, m, y")
                    + with_b2a("--c", b2a(4), 4, components="c, m, y, alpha"))
