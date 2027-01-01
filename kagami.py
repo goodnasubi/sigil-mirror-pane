@@ -2737,11 +2737,16 @@ def _parse_absolute_color(sides, profiles=None, raw_custom=False):
     space = name.lower()
     convert = None
     invalid_profile = False
-    if profiles and name.startswith("--"):
+    if profiles is not None and name.startswith("--"):
         try:
-            convert = profiles[custom_name(name)][1]
-        except (KeyError, ValueError):
+            key = custom_name(name)
+        except ValueError:
             return None
+        if key in profiles:
+            convert = profiles[key][1]
+        elif not isinstance(profiles, ColorProfiles) or profiles.overflow or key in profiles.rejected:
+            return None
+        # 段6js: 未定義名も禁止クラスと同じく、構文検証後に不透明な黒にする。
         if convert is None:
             invalid_profile = True
         else:
@@ -4459,7 +4464,7 @@ class CurrentColorMix:
 
 def declared_color(value, profiles=None):
     # 宣言の順序に依存せず、カスケード後に要素の配色で再評価する。
-    if profiles:
+    if profiles is not None and "--" in value:
         # プロファイル名は大文字・小文字を区別するので、先にカスタム色参照を解決する。
         value = _resolve_custom_colors(value, profiles)
         if value is None:
@@ -8326,7 +8331,7 @@ def parse_value(name, value, profiles=None):
                 result[name] = family.strip()
                 break
     elif match := BOX_PROPERTY.fullmatch(name):
-        words = [w if profiles and "--" in w and ("color(" in w.lower() or "color-mix(" in w.lower()) else w.lower()
+        words = [w if profiles is not None and "--" in w and ("color(" in w.lower() or "color-mix(" in w.lower()) else w.lower()
                  for w in box_words(original)]
         box_declaration(result, match, words, profiles)
     return result
@@ -9511,6 +9516,14 @@ class QueryContainer:
         return found
 
 
+class ColorProfiles(dict):
+    """登録できなかった定義と、定義のない名前を区別する。"""
+    def __init__(self):
+        super().__init__()
+        self.rejected = set()
+        self.overflow = False
+
+
 class Stylesheet:
     def __init__(self, width=0, zoom=100, scripting=False):
         self.width = width
@@ -9520,7 +9533,7 @@ class Stylesheet:
         self.available = round(width * self.scale)
         self.last_computed = [None, None]
         self.rules = []
-        self.profiles = {}
+        self.profiles = ColorProfiles()
         self.profile_count = 0
         self.ready = False
         self.queried = 0
@@ -9598,13 +9611,22 @@ class Stylesheet:
                         self.profile_count += 1
                         try:
                             name = custom_name(profile[1])
+                        except ValueError:
+                            continue
+                        try:
                             convert, inverse, components = _embedded_profile(block)
                         except (KeyError, ValueError, OverflowError, struct.error):
+                            self.profiles.rejected.add(name)
+                            self.ready = False
                             continue
                         order = layer + (LAYER_TOP,)
                         if name not in self.profiles or order >= self.profiles[name][0]:
                             self.profiles[name] = order, convert, inverse, components
                             self.ready = False
+                    else:
+                        # 上限以降の名前は収集せず、未登録名の判定を保留する。
+                        self.profiles.overflow = True
+                        self.ready = False
                     continue
                 if depth >= MEDIA_DEPTH:
                     continue

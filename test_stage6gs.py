@@ -303,7 +303,7 @@ class ColorMixMultiTests(unittest.TestCase):
 
         # 不正な宣言だけを無視し、後続の有効な宣言が効く。
         html = (
-            '<p style="color:#112233;color:color-mix(in srgb, color(--custom 1 0 0), lime, blue);'
+            '<p style="color:#112233;color:color-mix(in srgb, color(--custom 1 0 junk), lime, blue);'
             'background-color:color-mix(in srgb, red 50%)">A</p>'
         )
         ref = '<p style="color:#112233;background-color:rgba(255,0,0,0.5)">A</p>'

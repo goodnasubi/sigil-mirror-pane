@@ -185,7 +185,7 @@ class ColorMixCurrentColorTests(unittest.TestCase):
         # 不正な宣言だけを無視し、後続の有効な宣言は効く。
         html = (
             '<div style="color:#0000ff">'
-            '<p style="color:#112233;color:color-mix(in srgb, currentcolor, color(--foo 1 0 0));'
+            '<p style="color:#112233;color:color-mix(in srgb, currentcolor, color(--foo 1 0 junk));'
             'background-color:red;background-color:color-mix(in srgb, currentcolor, white)">A</p>'
             '</div>'
         )

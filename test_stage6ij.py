@@ -89,7 +89,7 @@ class LutProfileTests(unittest.TestCase):
             ("color(--test 0 0 1)", "#0000ff"), ("color(--test 1 1 1)", "#ffffff"),
             ("color(--test .5 0 0)", "#bc0000"), ("color(--test 25% 50% .125)", "#89bc63"),
             ("color(--test 150% -1 0)", "#ff0000"), ("color(--test calc(.25 * 2) none 0)", "#bc0000"),
-            ("color(--test 1 0 0 / .5)", "#ff8080"), ("color(--undefined 1 0 0)", FALLBACK),
+            ("color(--test 1 0 0 / .5)", "#ff8080"), ("color(--undefined 1 0 0)", "#000000"),
         ])
 
     def test_cmyk_grid(self):

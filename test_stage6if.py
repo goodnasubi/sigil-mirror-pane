@@ -44,15 +44,16 @@ class ProfileTests(unittest.TestCase):
         red = rule(profile())
         green = rule(profile((RGB[1], RGB[0], RGB[2])))
         external = "@color-profile --test {src:url(https://example.invalid/p.icc)}"
-        for css in ("", external, rule(b"bad"), red.replace("--test", "--test junk"),
-                    red.replace("src:", "src:broken "), red.replace("--test", "--Test"),
+        for css in ("", red.replace("--test", "--test junk"), red.replace("--test", "--Test"),
                     "@media print {" + red + "}", "@supports (unknown:test) {" + red + "}"):
             with self.subTest(css=css[:50]):
-                self.assertEqual(colors(css), ["#000080"] * 2)
-        self.assertEqual(colors(red + green + external + rule(b"bad")), ["#00ff00", "#000080"])
-        self.assertEqual(colors(red + "@layer low {" + green + "}"), ["#ff0000", "#000080"])
+                self.assertEqual(colors(css), ["#000000"] * 2)
+        for css in (external, rule(b"bad"), red.replace("src:", "src:broken ")):
+            self.assertEqual(colors(css), ["#000080", "#000000"])
+        self.assertEqual(colors(red + green + external + rule(b"bad")), ["#00ff00", "#000000"])
+        self.assertEqual(colors(red + "@layer low {" + green + "}"), ["#ff0000", "#000000"])
         self.assertEqual(colors("@media screen {@supports (color:red) {" + green + "}}"),
-                         ["#00ff00", "#000080"])
+                         ["#00ff00", "#000000"])
 
     def test_transfer(self):
         # sRGB 符号化 255 × (1.055 L^(1/2.4) - .055)。L=.5 →188、.25 →137、.125 →99。
@@ -100,8 +101,8 @@ class ProfileTests(unittest.TestCase):
         from urllib.parse import quote_from_bytes
 
         url = "data:application/vnd.iccprofile," + quote_from_bytes(profile())
-        self.assertEqual(colors(f'@color-profile --test {{src:url("{url}")}}'), ["#ff0000", "#000080"])
-        self.assertEqual(colors("@color-profile --test {src:url(data:;base64,???)}"), ["#000080"] * 2)
+        self.assertEqual(colors(f'@color-profile --test {{src:url("{url}")}}'), ["#ff0000", "#000000"])
+        self.assertEqual(colors("@color-profile --test {src:url(data:;base64,???)}"), ["#000080", "#000000"])
         bad = ["color(--test)", "color(--test 1 0 0 junk)", "color(--test 1,0,0)",
                "color(--test 1 0 0 / x)", "color(from red --test r g b)",
                "color-mix(in --test shorter hue, red, blue)"]

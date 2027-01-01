@@ -200,7 +200,7 @@ class CustomInterpolationSpaceTests(unittest.TestCase):
         ] + [
             "color-mix(in --test shorter hue, red, blue)",
             "light-dark(blue, color-mix(in --undefined, red, blue))",
-            "color-mix(in --test, red, color(--undefined 1 0 0))",
+            "color-mix(in --test, red, color(--broken 1 0 0))",
         ]
         self.assertEqual(rows(invalid_values, profiles=PROFILES + bad_profiles), [FALLBACK] * len(invalid_values))
         # 特異行列・非単調 TRC でも段6if の順方向 color() 登録は壊さない。

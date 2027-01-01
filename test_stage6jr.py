@@ -123,11 +123,11 @@ class InvalidColorBlackTests(unittest.TestCase):
         self.assertEqual(rows(["color(--p 0.5 0.5 0.5)"], good + bad), [BLACK])
         self.assertEqual(rows(["color(--p 0.5 0.5 0.5)"], bad + good), ["#bcbcbc"])
         self.assertEqual(rows(["color(--p 0.5 0.5 0.5)"], good + "@layer low{" + bad + "}"), ["#bcbcbc"])
-        # 名前は大文字小文字を区別するため、未定義名扱い（既存挙動維持）。
+        # 名前は大文字小文字を区別するため、段6js では未定義名として黒。
         self.assertEqual(rows(["color(--p 0.5 0.5 0.5)"], profile_css(with_class(profile(GRAY), b"abst"), "--P")),
-                         [FALLBACK])
+                         [BLACK])
 
-    def test_broken_undefined_external_and_limits_keep_fallback(self):
+    def test_broken_external_and_limits_keep_fallback(self):
         abst = with_class(profile(GRAY), b"abst")
         too_many_tags = with_class(
             profile(GRAY, extra=[(struct.pack(">I", i), bytes(8)) for i in range(128)]),
@@ -139,8 +139,8 @@ class InvalidColorBlackTests(unittest.TestCase):
         for data in (abst[:-1], too_many_tags, too_large, unknown_class, bad_acsp):
             with self.subTest(size=len(data), cls=data[12:16]):
                 self.assertEqual(rows(["color(--abs 0.5 0.5 0.5)"], profile_css(data)), [FALLBACK])
-        # 未定義名・外部URL・@color-profile 16件上限超は既存挙動（先行宣言維持）を固定。
-        self.assertEqual(rows(["color(--undefined 0.5 0.5 0.5)"], ""), [FALLBACK])
+        # 外部URL・@color-profile 16件上限超は既存挙動（先行宣言維持）を固定。
+        self.assertEqual(rows(["color(--undefined 0.5 0.5 0.5)"], ""), [BLACK])
         self.assertEqual(
             rows(["color(--ext 0.5 0.5 0.5)"], "@color-profile --ext{src:url(https://example.invalid/p.icc)}"),
             [FALLBACK],

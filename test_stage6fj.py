@@ -237,7 +237,7 @@ class ColorA98RgbSyntaxTests(unittest.TestCase):
             "color(xyz_d65 1 0 0)",
             "color(xyz_d50 1 0 0)",
             "color(xyz-unknown 1 0 0)",
-            "color(--custom 1 0 0)",
+            "color(--custom 1 0 junk)",
             "color(from red --custom r g b)",
             "color(from #ff0000 --custom r g b / 0.5)",
             "color(a98-rgb none% 0 0)",
