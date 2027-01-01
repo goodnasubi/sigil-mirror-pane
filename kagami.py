@@ -4309,13 +4309,28 @@ def _parse_relative_color(sides, head_tokens, depth=1, current_color=None, used_
     raw_space = head_tokens[2].lower()
     space = "xyz" if raw_space == "xyz-d65" else raw_space
     forward = None
+    invalid_space = False
     if raw_space.startswith("--"):
+        if profiles is None:
+            return None
         try:
-            _, forward, inverse, channel_names = (profiles or {})[custom_name(head_tokens[2])]
-        except (KeyError, ValueError):
+            key = custom_name(head_tokens[2])
+        except ValueError:
             return None
-        if inverse is None or channel_names is None:
+        # 段6jt: CSS Color 5 color() の <custom-params>。禁止クラス・未定義名は無効色。
+        # 成分名が分からないので、数値・百分率・none・alpha だけを安全に判定する。
+        if key in profiles:
+            invalid_space = profiles[key][1] is None
+        elif isinstance(profiles, ColorProfiles) and not profiles.overflow and key not in profiles.rejected:
+            invalid_space = True
+        else:
             return None
+        if invalid_space:
+            inverse, channel_names = "xyz-d50", ()
+        else:
+            _, forward, inverse, channel_names = profiles[key]
+            if inverse is None or channel_names is None:
+                return None
     elif len(head_tokens) != 6:
         return None
     elif space in _PREDEFINED_RGB_SPACES:
@@ -4326,7 +4341,9 @@ def _parse_relative_color(sides, head_tokens, depth=1, current_color=None, used_
         return None
     count = getattr(forward, "channels", 3)
     # 段6im・6in: 3成分以外は、基色を XYZ D50 で解析してから逆変換する（欠落は 0）。
-    if forward is None:
+    if invalid_space:
+        origin_target = inverse
+    elif forward is None:
         origin_target = space
     else:
         origin_target = inverse if count == 3 else "xyz-d50"
@@ -4368,6 +4385,9 @@ def _parse_relative_color(sides, head_tokens, depth=1, current_color=None, used_
         if not ok_alpha:
             return None
         alpha = None if alpha_val is None else max(0.0, min(1.0, alpha_val))
+    if invalid_space:
+        # 基色と全引数を検証した後、CSS Color 4 の無効色の使用値（不透明な黒）にする。
+        return "srgb", 0.0, 0.0, 0.0, 1.0
     if forward is not None:
         # §5.1: 不足分は 0、余分な値も構文検証する。段6ih と同じ逆変換を
         # target に渡し、計算後にだけ段6if の順方向変換で XYZ D50 に戻す。
