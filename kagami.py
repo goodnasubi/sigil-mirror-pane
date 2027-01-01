@@ -4375,8 +4375,12 @@ def _parse_relative_color(sides, head_tokens, depth=1, current_color=None, used_
     allowed = (*channel_names, "alpha")
     keywords = {**dict(zip(channel_names, orig)), "alpha": orig_alpha}
     if invalid_space:
+        # 段6jv: CSS Color 5 §5.1 は alpha を追加キーワードにするのを predefined-rgb・xyz だけとし、
+        # custom-params の成分キーワードは components 記述子の名前だけ。未定義名・禁止クラスでは
+        # alpha（成分位置・calc()・/ の後）は許されないキーワードなので宣言を無効にする。
         # 禁止クラスの成分値は決まらない。結果は黒なので、構文検証用に 1 を置く。
-        keywords.update(dict.fromkeys(channel_names, 1.0))
+        allowed = tuple(channel_names)
+        keywords = dict.fromkeys(channel_names, 1.0)
     channels = []
     for token in head_tokens[3:]:
         ok, val = _parse_relative_polar_channel(

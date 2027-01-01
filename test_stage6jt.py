@@ -39,7 +39,7 @@ class InvalidRelativeSpaceTests(unittest.TestCase):
             "color(from red {n} 0.5)",
             "color(from red {n} 1 2 3 4 / 0)",
             "color(from red {n} none 50% calc(.2 + .3) / none)",
-            "color(from rgb(1 2 3 / 0) {n} alpha 0 0 / alpha)",
+            "color(from rgb(1 2 3 / 0) {n} 0 0 0 / 0.5)",
             "color(from currentcolor {n} 1)",
             "color(from color(display-p3 1 0 0) {n} 1)",
             "color(from color({n} 1) {n} 1)",
