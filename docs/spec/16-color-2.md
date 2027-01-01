@@ -1305,3 +1305,13 @@
 - 重複（大文字小文字違いを含む）、`none`、成分数の不一致は従来どおり束縛しない。絶対色、未定義名、破損プロファイル・外部URL・上限超過・定義候補16件超・`@container` 内だけの定義、隔離と各上限は変えない。
 - 回帰試験は `test_stage6jx.py`。段6jw の「未対応の別件」は本段で解消した。`alpha` 名の拒否を期待していた `test_stage6ii.py`・`6im`・`6ip`・`6jw` の例と、`6ju` の無効な記述子の例（`alpha, g`。禁止クラスでは有効な2個の記述子になる）を差し替えた。
 
+
+## 段6jy　構造的に壊れた ICC プロファイルを参照する無効色
+
+- [CSS Color 5 の color()](https://drafts.csswg.org/css-color-5/#color-function)・[@color-profile](https://drafts.csswg.org/css-color-5/#at-profile) は、ICC として解析できないプロファイルや禁止3クラス（Abstract・DeviceLink・NamedColor）への参照を invalid color とする。[CSS Color 4 の color()](https://drafts.csswg.org/css-color-4/#color-function) に従い、使用値は不透明な黒。公開ページへの接続は HTTP 403 だったため、CSSWG の仕様原稿（[Color 5](https://github.com/w3c/csswg-drafts/blob/8a495ae6fa5be818ad84db3fece04effeac64e86/css-color-5/Overview.bs#L2137-L2148)・[Color 4](https://github.com/w3c/csswg-drafts/blob/8a495ae6fa5be818ad84db3fece04effeac64e86/css-color-4/Overview.bs#L4018-L4019)）で照合した。
+- 着手時の main（e530996）で段6if の行列型を使い、直前に紺を指定した。署名不正・100バイトへの切詰め・サイズ不一致・未知クラスのいずれも、絶対色 `color(--a 1 0 0)` と相対色 `color(from red --a 0.5 0.5 0.5)` は `#000080`。本段では前3例がともに `#000000` になる。有効な行列型の絶対色は `#ff0000` のまま。
+- 判定は既存の ICC 外部構造の検査に限定する。128バイトのヘッダと4バイトの件数に満たない、サイズ欄と実長が異なる、`acsp` が不正、件数分の12バイトのタグ項目が収まらない場合は解析不能。タグ署名の重複、表の末尾より前または4バイト境界外の開始位置、8バイト未満のタグ、実長外への逸脱、部分重複も同様。異なる署名による同一範囲の共有は許す。
+- 破損した定義は段6jr の禁止クラスと同様に無効色として登録する。同名は既存のレイヤー優先順位に従い、同順位では仕様の文書順で後勝ち。判定保留の候補は既存の登録を上書きしない。未定義名の判定は段6js・6jt を維持する。
+- 絶対色・相対色は構文が正しければ `/ 0` でも不透明な黒。相対色の成分名は既存の components 記述子に従う。未宣言の成分名や構文誤りは宣言自体が無効で直前の宣言を残す。黒は継承・currentcolor・背景・light-dark() の選択枝にも反映し、color-mix(in srgb, …) で白と等量混合すると `#808080`。変換できない空間を補間空間として使う機能は追加しない。
+- 判定保留（直前の宣言を維持）。仕様上の許可クラスは Input・Display・Output・Color Space だが、未知署名だけでは将来のクラスと破損を区別できない。タグ内部の解釈・変換選択の失敗も未対応機能と区別できない。外部 URL は取得せず、復号失敗、URL 32,768文字・復号後24,576バイト・タグ128件の各上限超過、定義候補16件を超えて未登録の名前、@container 内だけの定義も内容や適用を確認できないため保留する。隔離・各上限は変更しない。
+- 回帰試験は `test_stage6jy.py`。旧段の切詰め等の期待値を更新し、判定保留を検証する例には未知クラスを使用した。

@@ -5,7 +5,7 @@ import unittest
 
 from kagami import _icc_profile, _icc_tags
 from test_stage6if import profile as matrix, rule
-from test_stage6ik import FALLBACK, rows
+from test_stage6ik import rows
 from test_stage6il import gray
 from test_stage6is import ABS, WTPT
 from test_stage6ix import D50, v5
@@ -42,7 +42,7 @@ class DevicePccTests(unittest.TestCase):
         # 同一の A2B0 で XYZ = D50 / 2、線形 .5 → sRGB 188。
         for signature in (b"scnr", b"mntr", b"prtr", b"spac"):
             self.assertEqual(rendered(with_class(data, signature)), "#bcbcbc")
-        self.assertEqual(rendered(data[:-1]), FALLBACK)
+        self.assertEqual(rendered(data[:-1]), "#000000")
 
     def test_abstract_rejected_before_transform_selection(self):
         for version in (4, 5):

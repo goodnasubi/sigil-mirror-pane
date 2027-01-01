@@ -48,9 +48,9 @@ class ProfileTests(unittest.TestCase):
                     "@media print {" + red + "}", "@supports (unknown:test) {" + red + "}"):
             with self.subTest(css=css[:50]):
                 self.assertEqual(colors(css), ["#000000"] * 2)
-        for css in (external, rule(b"bad"), red.replace("src:", "src:broken ")):
+        for css in (external, rule(profile().replace(b"mntr", b"xxxx")), red.replace("src:", "src:broken ")):
             self.assertEqual(colors(css), ["#000080", "#000000"])
-        self.assertEqual(colors(red + green + external + rule(b"bad")), ["#00ff00", "#000000"])
+        self.assertEqual(colors(red + green + external + rule(profile().replace(b"mntr", b"xxxx"))), ["#00ff00", "#000000"])
         self.assertEqual(colors(red + "@layer low {" + green + "}"), ["#ff0000", "#000000"])
         self.assertEqual(colors("@media screen {@supports (color:red) {" + green + "}}"),
                          ["#00ff00", "#000000"])
@@ -82,19 +82,19 @@ class ProfileTests(unittest.TestCase):
 
     def test_invalid_and_limits(self):
         good = profile()
-        bad = [good[:-1], good.replace(b"RGB ", b"CMYK"), good.replace(b"acsp", b"oops"),
-               good.replace(b"rXYZ", b"A2B0"), good.replace(b"bTRC", b"gTRC"),
-               profile(extra=[(b"A2B0", bytes(12))]), profile(curve=b"curv" + bytes(4) + b"xxxx"),
-               profile(curve=b"para" + bytes(4) + b"xxxx"),
-               profile(extra=[(struct.pack(">I", i), bytes(8)) for i in range(123)]),
-               profile(extra=[(b"text", bytes(24576))])]
-        for offset, value in ((136, 0), (140, 0xffffffff), (128, 0xffffffff)):
-            bad.append(good[:offset] + struct.pack(">I", value) + good[offset + 4:])
+        broken = [good[:-1], good.replace(b"acsp", b"oops"), good.replace(b"bTRC", b"gTRC"),
+                  good[:136] + bytes(4) + good[140:], good[:140] + bytes([255]) * 4 + good[144:]]
+        deferred = [good.replace(b"RGB ", b"CMYK"), good.replace(b"rXYZ", b"A2B0"),
+                    profile(extra=[(b"A2B0", bytes(12))]), profile(curve=b"curv" + bytes(4) + b"xxxx"),
+                    profile(curve=b"para" + bytes(4) + b"xxxx"),
+                    profile(extra=[(struct.pack(">I", i), bytes(8)) for i in range(123)]),
+                    profile(extra=[(b"text", bytes(24576))]), good[:128] + bytes([255]) * 4 + good[132:]]
+        bad = broken + deferred
         html = "<style>" + "".join(rule(data, f"--c{i}") for i, data in enumerate(bad))
         html += "</style>" + "".join(
             f'<p style="color:blue;color:color(--c{i} 1 0 0)">{i}</p>' for i in range(len(bad)))
         self.assertEqual([r["color"] for r in layout(html.encode(), 320) if r["text"].strip()],
-                         ["#0000ff"] * len(bad))
+                         ["#000000"] * len(broken) + ["#0000ff"] * len(deferred))
         self.assertEqual(colors(rule(good, "--other") * 16 + rule(good)), ["#000080"] * 2)
 
     def test_sources_and_invalid_colors(self):

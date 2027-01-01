@@ -183,7 +183,7 @@ class CustomInterpolationSpaceTests(unittest.TestCase):
         # para 型 3 で接続点が逆転 (c=1, d=0.5 → y_lin=0.5; (a*d+b)^2 = 0.25 → y_lin > y_pow)
         para_rev = struct.pack(">4s4xH2x5i", b"para", 3, *(round(v * 65536) for v in (2.0, 1.0, 0.0, 1.0, 0.5)))
         bad_profiles = (
-            rule(b"bad", "--broken")
+            rule(profile().replace(b"mntr", b"xxxx"), "--broken")
             + rule(bytes(cmyk), "--cmyk")
             + lut
             + rule(profile() + bytes(24576), "--big")
