@@ -42,7 +42,7 @@ class CustomRelativeTests(unittest.TestCase):
         self.assertEqual(rows(["color(from black --test pi green-x 青)",
                                "color(from black --test calc(pi) calc(green-x) calc(青))"],
                               profiles=css), ["#000000", "#ff0000"])
-        for names in ("", "r g b", "r,g", "r,g,b,a", "r,R,b", "NONE,g,b", "r,alpha,b", "1,g,b"):
+        for names in ("", "r g b", "r,g", "r,g,b,a", "r,R,b", "NONE,g,b", "1,g,b"):
             with self.subTest(names=names):
                 self.assertEqual(rows(["color(from red --test 1 0 0)", "color(--test 1 0 0)"],
                                       profiles=registered(names)), [FALLBACK, "#ff0000"])

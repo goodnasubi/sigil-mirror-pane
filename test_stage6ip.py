@@ -381,7 +381,7 @@ class MbaInverseTests(unittest.TestCase):
                 self.assertEqual(got[1:], [FALLBACK, FALLBACK])
 
     def test_components_validation_and_limits(self):
-        # components の個数不一致・重複・none・alpha は相対色で無効。
+        # components の個数不一致・重複・none は相対色で無効。段6jx: alpha は成分名にできる。
         bad_comps = (
             with_components(PROF_RGB_MBA, "--a", "r, g")
             + with_components(PROF_RGB_MBA, "--b", "r, g, r")
@@ -394,7 +394,7 @@ class MbaInverseTests(unittest.TestCase):
             ("color(from red --a r g)", FALLBACK),
             ("color(from red --b r g r)", FALLBACK),
             ("color(from red --c r g none)", FALLBACK),
-            ("color(from red --d r g alpha)", FALLBACK),
+            ("color(from red --d r g b)", FALLBACK),
             ("color(from red --e c m y)", FALLBACK),
             ("color(from red --f k l)", FALLBACK),
             ("color-mix(in --undefined, red, blue)", FALLBACK),

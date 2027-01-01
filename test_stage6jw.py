@@ -47,10 +47,11 @@ class CustomAlphaTests(unittest.TestCase):
         self.assertEqual([r["color"] for r in result if r["text"].strip() == "x"], [FALLBACK])
         self.assertIn("#0000ff", [f[4] for r in result for f in r.get("fills", ())])
 
-    def test_explicit_alpha_component_remains_unsupported(self):
+    def test_explicit_alpha_component_name(self):
+        # 段6jx: 記述子で宣言した alpha は、その成分を指す。
         css = VALID.replace("components: r, g, b", "components: alpha, g, b")
         self.assertEqual(rows(["color(from red --valid alpha g b)",
-                               "color(--valid 1 0 0)"], css), [FALLBACK, "#ff0000"])
+                               "color(--valid 1 0 0)"], css), ["#ff0000", "#ff0000"])
 
     def test_other_profile_states(self):
         value = "color(from red --valid 1 0 0)"
