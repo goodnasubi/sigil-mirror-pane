@@ -158,7 +158,7 @@ class MabForwardTests(unittest.TestCase):
             ("color(--mab)", FALLBACK),
             ("color(--mab 1 0 0 junk)", FALLBACK),
             ("color(--mab / 0.5)", FALLBACK),
-            ("color(--undefined 1 0 0)", FALLBACK),
+            ("color(--undefined 1 0 0)", "#000000"),
         ])
 
     def test_all_four_allowed_stage_combinations_and_order(self):

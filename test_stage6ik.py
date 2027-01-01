@@ -49,7 +49,7 @@ class MatrixComponentCountTests(unittest.TestCase):
         self.check([(value, FALLBACK) for value in (
             "color(--g)", "color(--g / .5)", "color(--g .5 0 0 junk)",
             "color(--g .5 0 0 foo(1))", "color(--g .5 0 0 1px)", "color(--g .5 0 0 1 / x)",
-            "color(--g .5 0 0 / .5 .5)", "color(--undefined .5)",
+            "color(--g .5 0 0 / .5 .5)", "color(--undefined .5px)",
         )])
         # 定義済み色空間は従来どおり3成分ちょうど。
         self.check([("color(srgb 1)", FALLBACK), ("color(srgb 1 0 0 0)", FALLBACK)])

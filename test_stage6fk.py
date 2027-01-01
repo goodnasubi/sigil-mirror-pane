@@ -58,11 +58,16 @@ class ProPhotoTests(unittest.TestCase):
         runs = layout(html.encode(), 320, 100)
         self.assertEqual([f[4] for r in runs for f in r.get("fills", ())][-1], "#4000bf")
 
+    def test_undefined_custom_profile_uses_opaque_black(self):
+        html = b'<p style="color:#112233;color:color(--custom 1 0 0);background-color:red">A</p>'
+        self.assertEqual(layout(html, 320, 100),
+                         layout(b'<p style="color:#000000;background-color:red">A</p>', 320, 100))
+
     def test_invalid_declarations(self):
         for body in [
             "prophoto-rgb 1 0", "prophoto-rgb 1 0 0 0", "prophoto-rgb, 1, 0, 0",
             "from red --custom r g b", "prophoto-rgb none% 0 0", "prophoto-rgb 1 0 0 / none%",
-            "rec2020-linear 1 0 0", "--custom 1 0 0", "prophoto-rgb 1px 0 0",
+            "rec2020-linear 1 0 0", "prophoto-rgb 1px 0 0",
             "prophoto-rgb 1e999 0 0", "prophoto-rgb 1 0 0 / 1e999",
         ]:
             with self.subTest(body=body):

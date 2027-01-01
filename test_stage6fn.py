@@ -235,7 +235,7 @@ class ColorXyzD50SyntaxTests(unittest.TestCase):
             "color(xyz d50 1 0 0)",
             "color(xyz_d65 1 0 0)",
             "color(xyz-unknown 1 0 0)",
-            "color(--custom 1 0 0)",
+            "color(--custom 1 0 junk)",
             "color(from red xyz-d50 r g b)",
             "color(from #ff0000 xyz-d50 r g b / 0.5)",
             "color(xyz-d50 none% 0 0)",

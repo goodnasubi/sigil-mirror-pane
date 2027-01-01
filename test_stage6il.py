@@ -58,7 +58,7 @@ class GrayProfileTests(unittest.TestCase):
             ("color(--gray 150%)", "#ffffff"), ("color(--gray -1)", "#000000"),
             ("color(--gray .5 / .5)", "#dedede"), ("color(--gray 0 / none)", "#ffffff"),
             ("color(--gray)", FALLBACK), ("color(--gray / .5)", FALLBACK),
-            ("color(--gray .5 junk)", FALLBACK), ("color(--undefined .5)", FALLBACK),
+            ("color(--gray .5 junk)", FALLBACK), ("color(--undefined .5)", "#000000"),
         ])
 
     def test_composite_uses(self):

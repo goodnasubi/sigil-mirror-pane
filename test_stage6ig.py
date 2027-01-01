@@ -34,7 +34,7 @@ class CustomColorCompositeTests(unittest.TestCase):
         self.check([
             ("color-mix(in srgb, color(--test 1 0 0) 50%, rgb(0 0 255))", "#800080"),
             ("rgb(from color(--test 1 0 0) r g b)", "#ff0000"),
-            ("color-mix(in srgb, color(--undefined 1 0 0) 50%, rgb(0 0 255))", FALLBACK),
+            ("color-mix(in srgb, color(--undefined 1 0 0) 50%, rgb(0 0 255))", "#000080"),
         ])
 
     def test_color_mix(self):
@@ -83,12 +83,12 @@ class CustomColorCompositeTests(unittest.TestCase):
                   + rule(profile() + bytes(24576), "--big")
                   + "@color-profile --external {src:url(https://example.invalid/p.icc)}")
         values = [f"color-mix(in srgb, color(--{n} 1 0 0), blue)"
-                  for n in ("broken", "cmyk", "lut", "big", "external", "undefined", "TEST")]
+                  for n in ("broken", "cmyk", "lut", "big", "external")]
         values += [
-            "color-mix(in srgb, blue, color(--undefined 1 0 0) 0%)",
-            "rgb(from color(--undefined 1 0 0) r g b)",
-            "light-dark(blue, color(--undefined 1 0 0))",
-            "light-dark(color(--undefined 1 0 0), blue)",
+            "color-mix(in srgb, blue, color(--broken 1 0 0) 0%)",
+            "rgb(from color(--broken 1 0 0) r g b)",
+            "light-dark(blue, color(--broken 1 0 0))",
+            "light-dark(color(--broken 1 0 0), blue)",
             "color-mix(in srgb, color(--test color(--test 1 0 0) 0 0), blue)",
             "color-mix(in srgb, color(--test), blue)",
             # カスタム色空間への色相補間法指定と、結果がカスタム色空間の相対色（対象外）は無効。
