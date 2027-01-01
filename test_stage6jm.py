@@ -88,23 +88,15 @@ class DTransformTests(unittest.TestCase):
             self.check_vector(forward([1] * 3), [v * s for v, s in zip(self.gray(k), SCALE)])
             self.check_vector(back([.5 * s for s in SCALE]), [.5 * BACKWARD_SCALE[number]] * 3)
 
-    def test_absolute_tag_needs_unit_white(self):
-        # 3 番は、媒体白色点の倍率が 1 でなければ実行しない。
-        data = profile(GRAY, extra=[d2b(b"1"), d2b(b"3"), b2d(b"1"), b2d(b"3"), WTPT])
-        self.rejected(data, ABS)
-        forward, _ = _icc_profile(data, RELATIVE)
-        self.check_vector(forward([1] * 3), self.gray(1 / 4))
-        # 代替で 3 番に当たる場合も同じ。順方向は登録せず、逆方向は逆表なしにする。
-        only = profile(GRAY, extra=[d2b(b"3"), WTPT])
-        for intent in INTENTS:
-            self.rejected(only, intent)
-        inverse_only = profile(GRAY, extra=[b2d(b"3"), (b"B2A0", TWICE), WTPT])
-        for intent in INTENTS:
+    def test_absolute_tag_needs_valid_white(self):
+        # 媒体白色点が D50 でない場合の実行は test_stage6jn.py。壊れた wtpt は接続しない。
+        bad = b"wtpt", b"XYZ " + bytes(4)
+        self.rejected(profile(GRAY, extra=[d2b(b"3"), bad]))
+        inverse_only = profile(GRAY, extra=[b2d(b"3"), (b"B2A0", TWICE), bad])
+        for intent in (PERCEPTUAL, RELATIVE, SATURATION):
             forward, back = _icc_profile(inverse_only, intent)
             self.assertIsNone(back)
             self.assertIsNotNone(forward)
-        for bad_wtpt in (wtpt(0xf6d6, 0x10000, 0xd32b), (b"wtpt", b"XYZ " + bytes(4))):
-            self.rejected(profile(GRAY, extra=[d2b(b"3"), bad_wtpt]))
 
     def test_each_direction_and_a2b_priority(self):
         extra = [(b"A2B1", GRAY), (b"A2B3", GRAY), (b"B2A1", TWICE), (b"B2A3", TWICE), d2b(b"0"), b2d(b"0")]
