@@ -2333,7 +2333,13 @@ def _embedded_profile(block):
     except ValueError:
         if raw[12:16] in _ICC_FORBIDDEN_CLASSES:
             _icc_tags(raw, allow_forbidden=True)
-            return None, None, None
+            # 段6ju: 成分名は記述子で決まる。ICC の成分数は使わず、上限は装置色の 15。
+            names = None
+            for value in declared:
+                count = value.count(",") + 1
+                if count <= 15:
+                    names = _profile_components(value, count) or names
+            return None, None, names
         raise
     count = getattr(convert, "channels", 3)
     components = None
@@ -4318,7 +4324,8 @@ def _parse_relative_color(sides, head_tokens, depth=1, current_color=None, used_
         except ValueError:
             return None
         # 段6jt: CSS Color 5 color() の <custom-params>。禁止クラス・未定義名は無効色。
-        # 成分名が分からないので、数値・百分率・none・alpha だけを安全に判定する。
+        # 段6ju: 禁止クラスに components があれば、その成分名も受け付ける。
+        # 未定義名と components の無い禁止クラスは、数値・百分率・none・alpha だけ。
         if key in profiles:
             invalid_space = profiles[key][1] is None
         elif isinstance(profiles, ColorProfiles) and not profiles.overflow and key not in profiles.rejected:
@@ -4326,7 +4333,7 @@ def _parse_relative_color(sides, head_tokens, depth=1, current_color=None, used_
         else:
             return None
         if invalid_space:
-            inverse, channel_names = "xyz-d50", ()
+            inverse, channel_names = "xyz-d50", (profiles[key][3] or () if key in profiles else ())
         else:
             _, forward, inverse, channel_names = profiles[key]
             if inverse is None or channel_names is None:
@@ -4367,6 +4374,9 @@ def _parse_relative_color(sides, head_tokens, depth=1, current_color=None, used_
             return None
     allowed = (*channel_names, "alpha")
     keywords = {**dict(zip(channel_names, orig)), "alpha": orig_alpha}
+    if invalid_space:
+        # 禁止クラスの成分値は決まらない。結果は黒なので、構文検証用に 1 を置く。
+        keywords.update(dict.fromkeys(channel_names, 1.0))
     channels = []
     for token in head_tokens[3:]:
         ok, val = _parse_relative_polar_channel(
