@@ -1255,3 +1255,12 @@
 - `@container` 内の `@color-profile` は登録候補に数えず、名前だけを記録する。有効な同名登録がなければ判定を保留し、先行宣言を残す。
 - 既知の制限として、`MEDIA_DEPTH`（8）を超える `@media`・`@supports`・`@container` のブロックは読み飛ばす。その中だけで定義された名前は記録されず、未定義として黒になることがある。
 - 未定義名を補間空間や相対色の出力空間に指定する形は変換情報がないため従来どおり未対応。段6jr のその他の未対応事項も継続する。以上の境界を `test_stage6js.py` で検証する。
+
+## 段6jt　相対色の出力色空間にした禁止クラス・未定義名の使用値
+
+- main（`94c43ae`）で `color: rgb(0 0 128)` の後に `color: color(from red --undefined 0.5 0.5 0.5)` と `color: color-mix(in --undefined, red, blue)` を書くと、どちらも文字色は `#000080` だった。段6jt では前者が `#000000` になり、後者は変えない。
+- 相対色: [CSS Color 5 の color()](https://github.com/w3c/csswg-drafts/blob/main/css-color-5/Overview.bs) は `color([from <color>]? <colorspace-params> [/ [<alpha-value> | none]]?)`、`<custom-params>` は `<dashed-ident> [ <number> | <percentage> | none ]+`。`<dashed-ident>` が一致しない名前・無効なプロファイルを指すと invalid color になり、[CSS Color 4 の color()](https://github.com/w3c/csswg-drafts/blob/main/css-color-4/Overview.bs) は invalid color の使用値を opaque black とする。基色と全引数を検証してから不透明な黒にし、継承・`currentcolor`・背景・枠・`var()`・`color-mix()`・相対色・`light-dark()` へ反映する。
+- 成分名は定義の `components` 記述子で決まり、禁止クラスや未定義名では分からない。チャネルは数値・百分率・`none`・`alpha`（Kagami が有効なカスタム色空間の相対色で受け付けるキーワード）と、それらだけの `calc()` 等を安全に判定できる形とする。`r`・`g`・`b` などの成分名を含む形は未対応で、直前の宣言を残す。
+- 補間色空間: Color 5 の補間色空間の節は、`<dashed-ident>` が有効な `@color-profile` で宣言されていなければ `<color-interpolation-method>` 自体が無効（"otherwise the <color-interpolation-method> is invalid"）と定め、invalid color とは書いていない。宣言の無効を黒にしないため、`color-mix(in --禁止クラス名または未定義名, …)` は従来どおり直前の宣言を残す。
+- 破損プロファイル・外部URL・上限超過・定義候補16件超・`@container` 内だけの定義は、段6js と同じく判定を保留して直前の宣言を残す。`components` の無い有効な定義への相対色も変えない。隔離・取得禁止・各上限は変更しない。
+- 以上を `test_stage6jt.py` で検証する。段6jr・6js の「相対色の出力色空間」の未対応記載は本段で上記の範囲に縮小する。補間色空間の未対応記載は継続する。
