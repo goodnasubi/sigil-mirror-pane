@@ -1252,4 +1252,6 @@
 - 公開ページは接続時に 403 となったため W3C の仕様原稿を照合した。[CSS Color 5 §5](https://github.com/w3c/csswg-drafts/blob/main/css-color-5/Overview.bs) の `<custom-params>` は `<dashed-ident> [ <number> | <percentage> | none ]+`。名前は大文字・小文字を区別し、一致するプロファイル名がない色は invalid color になる。[CSS Color 4 の color()](https://github.com/w3c/csswg-drafts/blob/main/css-color-4/Overview.bs) に従い、使用値は指定アルファが 0 でも不透明な黒（`rgb(0 0 0 / 100%)`）とする。
 - 文書中で適用される定義を集めた後に名前を照合する。段6jr の禁止3クラスと同じく成分とアルファを検証してから黒に置換し、継承・`currentcolor`・背景・枠・`var()` と、混色・相対色・`light-dark()` の入力へ反映する。成分なし、カンマ区切り、不正な成分やアルファは宣言を無効とし、先行宣言を残す。
 - Color 5 は未ロードや無効なプロファイルも invalid color とするが、Kagami では破損・未対応の ICC 機能・容量上限・取得禁止の外部 URL を登録失敗だけでは区別できない。失敗した名前を記録し、有効な同名登録があればそれを使い、なければ先行宣言を残す。定義候補が16件を超えた場合は以降の名前を収集しないため、未登録名すべてで判定を保留する。隔離・取得禁止・各上限は変更しない。
+- `@container` 内の `@color-profile` は登録候補に数えず、名前だけを記録する。有効な同名登録がなければ判定を保留し、先行宣言を残す。
+- 既知の制限として、`MEDIA_DEPTH`（8）を超える `@media`・`@supports`・`@container` のブロックは読み飛ばす。その中だけで定義された名前は記録されず、未定義として黒になることがある。
 - 未定義名を補間空間や相対色の出力空間に指定する形は変換情報がないため従来どおり未対応。段6jr のその他の未対応事項も継続する。以上の境界を `test_stage6js.py` で検証する。

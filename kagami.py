@@ -9606,12 +9606,17 @@ class Stylesheet:
                 continue
             if selector.startswith("@"):
                 # 要素ごとに真偽が異なる @container 内は文書共通の定義に含めない。
-                if not queries and (profile := PROFILE_RULE.fullmatch(selector.strip())):
-                    if self.profile_count < ICC_RULE_LIMIT:
-                        self.profile_count += 1
+                if profile := PROFILE_RULE.fullmatch(selector.strip()):
+                    if queries or self.profile_count < ICC_RULE_LIMIT:
+                        if not queries:
+                            self.profile_count += 1
                         try:
                             name = custom_name(profile[1])
                         except ValueError:
+                            continue
+                        if queries:
+                            self.profiles.rejected.add(name)
+                            self.ready = False
                             continue
                         try:
                             convert, inverse, components = _embedded_profile(block)

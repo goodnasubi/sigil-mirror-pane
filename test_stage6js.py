@@ -57,6 +57,12 @@ class UndefinedProfileTests(unittest.TestCase):
             "color(from red --missing r g b)",
         ], ""), ["#808080", BLACK, BLACK, "#ff0000", FALLBACK, FALLBACK])
 
+    def test_container_profile_defers_only_its_name(self):
+        good = rule(profile(), "--p")
+        css = "@container (min-width: 1px) {" + good + "}"
+        self.assertEqual(rows(["color(--p 1 0 0)", "color(--missing 1)"], css), [FALLBACK, BLACK])
+        self.assertEqual(rows(["color(--p 1 0 0)"], good + css), ["#ff0000"])
+
     def test_unavailable_profiles_and_candidate_limit(self):
         good = rule(profile(), "--p")
         for css in (rule(profile()[:-1], "--p"), rule(profile() + bytes(24576), "--p"),
