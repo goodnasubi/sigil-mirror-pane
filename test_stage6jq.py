@@ -37,7 +37,8 @@ def rendered(data):
 class DevicePccTests(unittest.TestCase):
     def test_embedded(self):
         data = profile(GRAY, extra=[(b"dpcc", STANDARD)])
-        self.assertEqual(rendered(with_class(data, b"abst")), FALLBACK)
+        # 段6jr: 構造が妥当な abstract プロファイル参照は無効色の使用値として不透明な黒。
+        self.assertEqual(rendered(with_class(data, b"abst")), "#000000")
         # 同一の A2B0 で XYZ = D50 / 2、線形 .5 → sRGB 188。
         for signature in (b"scnr", b"mntr", b"prtr", b"spac"):
             self.assertEqual(rendered(with_class(data, signature)), "#bcbcbc")

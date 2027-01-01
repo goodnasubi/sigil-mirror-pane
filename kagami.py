@@ -1366,12 +1366,17 @@ def _icc_curve(tag):
     return piecewise, inv_piecewise
 
 
-def _icc_tags(data):
+_ICC_ALLOWED_CLASSES = (b"scnr", b"mntr", b"prtr", b"spac")
+_ICC_FORBIDDEN_CLASSES = (b"abst", b"link", b"nmcl")
+
+
+def _icc_tags(data, *, allow_forbidden=False):
     if not 132 <= len(data) <= ICC_BYTE_LIMIT or struct.unpack_from(">I", data)[0] != len(data):
         raise ValueError
-    # 段6jq: CSS Color 5 @color-profile は abstract を禁止。iccDEV が dpcc を参照する
-    # 版5以上の abstract もここで除外し、許可クラスでは dpcc を接続条件に使わない。
-    if data[36:40] != b"acsp" or data[12:16] not in (b"scnr", b"mntr", b"prtr", b"spac"):
+    # 段6jq・6jr: CSS Color 5 @color-profile は abstract・DeviceLink・NamedColor を禁止。
+    # 許可クラス以外を変換に使わず、構造が妥当な禁止クラスだけは呼び出し元で無効色として区別できる。
+    allowed = _ICC_ALLOWED_CLASSES + (_ICC_FORBIDDEN_CLASSES if allow_forbidden else ())
+    if data[36:40] != b"acsp" or data[12:16] not in allowed:
         raise ValueError
     count, = struct.unpack_from(">I", data, 128)
     end = 132 + 12 * count
@@ -2323,7 +2328,13 @@ def _embedded_profile(block):
     raw = re.sub(rb"%([0-9a-fA-F]{2})", lambda m: bytes([int(m[1], 16)]), payload.encode("ascii"))
     if header.lower().endswith(";base64"):
         raw = base64.b64decode(raw, validate=True)
-    convert, inverse = _icc_profile(raw, intent)
+    try:
+        convert, inverse = _icc_profile(raw, intent)
+    except ValueError:
+        if raw[12:16] in _ICC_FORBIDDEN_CLASSES:
+            _icc_tags(raw, allow_forbidden=True)
+            return None, None, None
+        raise
     count = getattr(convert, "channels", 3)
     components = None
     for value in declared:
@@ -2335,8 +2346,8 @@ CUSTOM_COLOR = re.compile(r"(?<![\w-])color\(\s*(?=--)", re.I)
 
 
 def _resolve_custom_colors(value, profiles):
-    # 段6ig: color(--名前 …) を同じ値の color(xyz-d50 …) に置き換え、color-mix()・相対色・
-    # light-dark() の既存経路へ渡す。解決できない参照が1つでもあれば None（宣言全体が無効）。
+    # 段6ig・6jr: color(--名前 …) を同じ値の color(xyz-d50 …) または無効色の color(srgb 0 0 0 / 1)
+    # に置き換え、color-mix()・相対色・light-dark() の既存経路へ渡す。解決できない参照が1つでもあれば None。
     parts = []
     done = 0
     for match in CUSTOM_COLOR.finditer(value):
@@ -2353,10 +2364,10 @@ def _resolve_custom_colors(value, profiles):
         parsed = _parse_absolute_color(sides, profiles) if sides else None
         if parsed is None:
             return None
-        _, channels, alpha = parsed
+        space, channels, alpha = parsed
         x, y, z = (repr(float(c or 0)) for c in channels)
         alpha = "none" if alpha is None else repr(float(alpha))
-        parts += value[done:match.start()], f"color(xyz-d50 {x} {y} {z} / {alpha})"
+        parts += value[done:match.start()], f"color({space} {x} {y} {z} / {alpha})"
         done = end + 1
     return "".join(parts) + value[done:]
 
@@ -2725,15 +2736,19 @@ def _parse_absolute_color(sides, profiles=None, raw_custom=False):
     name = tokens.pop(0)
     space = name.lower()
     convert = None
+    invalid_profile = False
     if profiles and name.startswith("--"):
         try:
             convert = profiles[custom_name(name)][1]
         except (KeyError, ValueError):
             return None
-        space = name if raw_custom else "xyz-d50"
+        if convert is None:
+            invalid_profile = True
+        else:
+            space = name if raw_custom else "xyz-d50"
     if space == "xyz-d65":
         space = "xyz"
-    if not (raw_custom and convert is not None) and space not in _ABSOLUTE_COLOR_SPACES:
+    if not invalid_profile and not (raw_custom and convert is not None) and space not in _ABSOLUTE_COLOR_SPACES:
         return None
     if len(sides) == 2:
         alpha = _split_top_level_ws(sides[1])
@@ -2743,7 +2758,7 @@ def _parse_absolute_color(sides, profiles=None, raw_custom=False):
         alpha = []
     # 段6ij・6ik: カスタム色は CSS Color 5 §5 どおり、不足した成分を 0 とし、余りは検証して無視する。
     count = len(tokens)
-    if convert is None and count != 3:
+    if convert is None and not invalid_profile and count != 3:
         return None
     tokens += alpha[:1]
 
@@ -2773,6 +2788,9 @@ def _parse_absolute_color(sides, profiles=None, raw_custom=False):
         if index == count:
             value = max(0.0, min(1.0, value))
         values.append(value)
+    if invalid_profile:
+        # 段6jr: CSS Color 4 §10.1・Color 5 §5.1/§5.3。禁止クラス参照は無効色で、使用値は不透明な黒。
+        return "srgb", [0.0, 0.0, 0.0], 1.0
     components = values[:count]
     if convert:
         channels = getattr(convert, "channels", 3)
