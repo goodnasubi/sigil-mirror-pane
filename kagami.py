@@ -1369,6 +1369,8 @@ def _icc_curve(tag):
 def _icc_tags(data):
     if not 132 <= len(data) <= ICC_BYTE_LIMIT or struct.unpack_from(">I", data)[0] != len(data):
         raise ValueError
+    # 段6jq: CSS Color 5 @color-profile は abstract を禁止。iccDEV が dpcc を参照する
+    # 版5以上の abstract もここで除外し、許可クラスでは dpcc を接続条件に使わない。
     if data[36:40] != b"acsp" or data[12:16] not in (b"scnr", b"mntr", b"prtr", b"spac"):
         raise ValueError
     count, = struct.unpack_from(">I", data, 128)

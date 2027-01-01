@@ -1229,3 +1229,10 @@
 - [CSS Color 4](https://drafts.csswg.org/css-color-4/#lab-colors) の lab()・lch() は引き続き LAB_D50。[CSS Color 5](https://drafts.csswg.org/css-color-5/#at-profile) の rendering-intent は意図を指定し、ICC 内部の白色の選択は定めない。
 - 版4以下・標準条件を確認できない場合は既存の受理条件と LAB_D50 を維持する。切り詰め等でタグ表が壊れれば登録せず、逆表だけの不備は逆変換なし。照明は D50 近似内の正値で、成分ごとの演算は定数時間。標準判定は登録ごとに一度で、恒等判定・隔離・URL 32,768 文字・復号後 24,576 バイト・候補16件・タグ128件の上限を維持する。
 - 回帰試験は test_stage6jp.py。段6jo の未対応事項（abstract・devicePccTag、型違い wtpt の代用、calc、分光・非標準条件、MCS、13色以上、厳密なガマットマッピング、背景画像、半透明祖先の厳密なグループ合成、clut・xclt を含む恒等判定）は引き続き対象外。
+
+## 段6jq　abstract と devicePccTag の適用範囲
+
+- [CSS Color 5 の @color-profile](https://drafts.csswg.org/css-color-5/#at-profile) は Input・Display・Output・ColorSpace だけを許し、Abstract・DeviceLink・NamedColor の使用を明示的に禁止する。無効なプロファイルを参照する色は invalid color になる。CSS Color 4・5 は [4 の原稿](https://github.com/w3c/csswg-drafts/blob/main/css-color-4/Overview.bs)・[5 の原稿](https://github.com/w3c/csswg-drafts/blob/main/css-color-5/Overview.bs) で照合した。[CSS Color 4 の color()](https://drafts.csswg.org/css-color-4/#color-function) は無効色の使用値を不透明な黒とするが、Kagami では従来どおり直前の有効な宣言が残る。この差は本段の対象外。
+- ICC.2:2023 本文は color.org が HTTP 403 のため、[iccDEV の getDevicePccElem と各取得関数](https://github.com/InternationalColorConsortium/iccDEV/blob/86731553a2be00eac28a16625a636d690d495e12/IccProfLib/IccProfile.cpp#L3985-L4071)、[媒体白色点](https://github.com/InternationalColorConsortium/iccDEV/blob/86731553a2be00eac28a16625a636d690d495e12/IccProfLib/IccProfile.cpp#L4245-L4255) と [署名定義](https://github.com/InternationalColorConsortium/iccDEV/blob/86731553a2be00eac28a16625a636d690d495e12/IccProfLib/icProfileHeader.h) で照合した。版5以上の abstract に限り、dpcc は同一プロファイル内の tstr 型・構造署名「pcc 」（末尾空白）で接続条件を指定する。svcn（svcn）、c2sp・s2cp（mpet）、mwpt（XYZ 型）は各取得時に該当する型のメンバーを優先し、無ければ通常のタグを参照する。別プロファイルへの参照ではない。
+- 両条件を同時に満たすクラスはない。版・標準条件の成否・XYZ/Lab PCS・全4 intent・順逆を問わず、_icc_tags は表の選択前に abst を拒否する。許可4クラスでは dpcc の内部を解釈せず、内部の型違い・切り詰めも接続に影響しない。外側のサイズ不一致やタグ範囲逸脱は従来どおり登録しない。追加の探索・再帰はなく、隔離、外部取得禁止、URL 32,768文字・復号後24,576バイト・候補16件・タグ128件の上限を維持する。
+- 回帰試験は test_stage6jq.py。埋め込み A2B0 の入力半値で XYZ は D50 の半分、許可クラスは #bcbcbc、abstract は先行宣言の #000080。Lab の順逆と absolute 補正、行列・kTRC、分光・非標準条件も確認する。段6jp の未対応事項は継続する。
