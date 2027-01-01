@@ -23,7 +23,7 @@ class CustomRelativeTests(unittest.TestCase):
             ("calc(r / 2) g 50%", "#bc00bc"), ("-1 150% none", "#00ff00"),
             ("r", "#ff0000"), ("0 0 1 0", "#0000ff"), ("r g b bad", FALLBACK),
             ("none none none", "#000000"), ("r g b / none", "#ffffff"),
-            ("r g b / calc(alpha / 2)", "#ff8080"), ("bad g b", FALLBACK),
+            ("r g b / calc(r / 2)", "#ff8080"), ("bad g b", FALLBACK),
         ]:
             with self.subTest(channels=channels):
                 self.assertEqual(rows([f"color(from red --test {channels})"], profiles=registered()), [expected])
