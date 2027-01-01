@@ -1264,3 +1264,14 @@
 - 補間色空間: Color 5 の補間色空間の節は、`<dashed-ident>` が有効な `@color-profile` で宣言されていなければ `<color-interpolation-method>` 自体が無効（"otherwise the <color-interpolation-method> is invalid"）と定め、invalid color とは書いていない。宣言の無効を黒にしないため、`color-mix(in --禁止クラス名または未定義名, …)` は従来どおり直前の宣言を残す。
 - 破損プロファイル・外部URL・上限超過・定義候補16件超・`@container` 内だけの定義は、段6js と同じく判定を保留して直前の宣言を残す。`components` の無い有効な定義への相対色も変えない。隔離・取得禁止・各上限は変更しない。
 - 以上を `test_stage6jt.py` で検証する。段6jr・6js の「相対色の出力色空間」の未対応記載は本段で上記の範囲に縮小する。補間色空間の未対応記載は継続する。
+
+## 段6ju　成分名を含む相対色の禁止クラス・未定義名の使用値
+
+- main（`ae1d8c8`）で `color: rgb(0 0 128)` の後に `color(from red --名前 r g b)`・`color(from red --名前 calc(r) g b)` を書くと、未定義名・禁止クラス（`components` の有無によらず）の全てで文字色は `#000080` だった。段6ju では、有効な `components` を持つ禁止クラスの定義だけが `#000000` になる。
+- [CSS Color 5 の相対色](https://github.com/w3c/csswg-drafts/blob/main/css-color-5/Overview.bs)（原稿を照合）は、`<custom-params>` の成分キーワードの数と名前を、対応する `@color-profile` の `components` 記述子で定め、記述子が無ければ相対色の成分操作は無効とする。名前の一致しない・有効なプロファイルでない `<dashed-ident>` は invalid color で、[CSS Color 4](https://github.com/w3c/csswg-drafts/blob/main/css-color-4/Overview.bs) の使用値は不透明な黒。
+- 禁止クラス（`abst`・`link`・`nmcl`）: 定義の `components` から名前が分かるので、その名前・`alpha`・数値・百分率・`none` と、それらの `calc()` 等を検証し、正しければ不透明な黒にする。記述子の条件は有効なプロファイルと同じ（一意の識別子、`none`・`alpha` を除く、最後の有効な記述子を採用）。無効なプロファイルには成分数が無いため記述子の個数を使い、ICC の装置色の最大である 15 個を超える記述子は採用しない。
+- 成分の値は決まらないため、構文検証では 1 を置く。この値で非有限になる `calc()` は安全に判定できない形として直前の宣言を残す。
+- 未定義名: 対応する `@color-profile` が無いので成分キーワードは定義されず、`r`・`g`・`b` などを含む値は有効な相対色と判定できない。直前の宣言を残す（Issue #590 の最小再現はこの場合で、変わらない）。`components` の無い禁止クラスの定義も同じ。数値・百分率・`none`・`alpha` だけの形は段6jt のとおり黒。
+- 破損プロファイル・外部URL・上限超過・定義候補16件超・`@container` 内だけの定義は、`components` があっても判定を保留して直前の宣言を残す。有効なプロファイル（`components` の有無を含む）、絶対 `color()`、`color-mix()` の補間色空間の扱いは変えない。隔離・取得禁止・既存の各上限は変更しない。
+- 回帰試験は `test_stage6ju.py`。段6jt の「`r`・`g`・`b` などの成分名を含む形は未対応」は、本段で上記の範囲に縮小する。
+
