@@ -91,10 +91,11 @@ class OtherDeviceLutTests(unittest.TestCase):
                     self.assertEqual(rows(["color(--x 1 0 0)"], rule(data, "--x")), [FALLBACK])
 
     def test_unsupported(self):
-        # 多色・ICC.2・非 ICC の署名と、LUT を持たない行列型は従来どおり登録しない。
-        for space in (b"1CLR", b"MCH3", b"LMS "):
+        # 1CLR（主要 CMM 受理）と LUT を持たない行列型は判定保留、規格外署名と版4の LMS は段6kb で無効色。
+        self.assertEqual(rows(["color(--x 1 0 0)"], rule(lut(space=b"1CLR"), "--x")), [FALLBACK])
+        for space in (b"MCH3", b"LMS "):
             with self.subTest(space=space):
-                self.assertEqual(rows(["color(--x 1 0 0)"], rule(lut(space=space), "--x")), [FALLBACK])
+                self.assertEqual(rows(["color(--x 1 0 0)"], rule(lut(space=space), "--x")), ["#000000"])
         for space in SPACES:
             with self.subTest(space=space, kind="matrix"):
                 data = bytearray(profile())

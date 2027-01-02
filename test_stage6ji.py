@@ -4,7 +4,7 @@ import unittest
 
 from kagami import _icc_profile, _icc_standard_v5, _icc_tags
 from test_stage6if import rule
-from test_stage6ij import FALLBACK, lut
+from test_stage6ij import lut
 from test_stage6ik import rows
 from test_stage6is import ABS, WTPT
 from test_stage6iw import b2a_table, primaries, weighted
@@ -18,7 +18,8 @@ MC3 = b"mc\x00\x03"
 
 class McDeviceTests(unittest.TestCase):
     def test_minimal_reproduction(self):
-        for space, expected in ((MC3, "#000080"), (ncsig(3), "#bbbcbc")):
+        # 段6kb: 装置色空間欄の mc は ICC.2 のデータ色空間署名ではないため無効色の黒。
+        for space, expected in ((MC3, "#000000"), (ncsig(3), "#bbbcbc")):
             data = v5(lut(space=space, nodes=primaries))
             if space == ncsig(3):
                 self.assertTrue(_icc_standard_v5(data, _icc_tags(data)))
@@ -54,4 +55,4 @@ class McDeviceTests(unittest.TestCase):
                     v5(data, illuminant=(0, 0, 0)), v5(data, version=4),
                     *(data[:16] + sig + data[20:] for sig in
                       (b"mc\0\0", b"mc\0\4", b"mc\xff\xff", b"MC\0\3", b"mc03"))):
-            self.assertEqual(rows(["color(--x 1 0 0)"], rule(bad, "--x")), [FALLBACK])
+            self.assertEqual(rows(["color(--x 1 0 0)"], rule(bad, "--x")), ["#000000"])

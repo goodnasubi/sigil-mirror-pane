@@ -148,7 +148,8 @@ class LmsLutTests(unittest.TestCase):
             with self.subTest(name=name):
                 with self.assertRaises(ValueError):
                     _icc_profile(data)
-                self.fallback(data)
+                want = "#000000" if name in ("v2", "v4") else FALLBACK
+                self.assertEqual(rows(["color(--x 1 0 0)"], rule(data, "--x")), [want])
 
     def test_unsupported_tables(self):
         matrix = (32768, *IDENTITY[1:])
@@ -164,7 +165,8 @@ class LmsLutTests(unittest.TestCase):
         }
         for name, data in cases.items():
             with self.subTest(name=name):
-                self.fallback(data)
+                want = "#000000" if name == "mcs" else FALLBACK
+                self.assertEqual(rows(["color(--x 1 0 0)"], rule(data, "--x")), [want])
 
     def test_broken_reverse_keeps_forward(self):
         forward, back = _icc_profile(lms(extra=[(b"B2A0", b2a_table(4))]))

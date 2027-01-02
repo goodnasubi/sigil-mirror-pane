@@ -186,14 +186,15 @@ class NcNChannelLutTests(unittest.TestCase):
             with self.subTest(name=name):
                 with self.assertRaises(ValueError):
                     _icc_profile(data)
-                self.fallback(data)
+                want = "#000000" if name in ("v2", "v4") else FALLBACK
+                self.assertEqual(rows(["color(--x 1 0 0)"], rule(data, "--x")), [want])
 
     def test_zero_and_over_limit_channels(self):
-        # 0 成分（nc0000）は ICC.2 表 15 の範囲外で無効。
+        # 0 成分（nc0000）は ICC.2 表 15 の範囲外で無効（段6kb で無効色の黒）。
         zero = v5(lut(channels=3, space=ncsig(0), nodes=zeros))
         with self.assertRaises(ValueError):
             _icc_profile(zero)
-        self.fallback(zero)
+        self.assertEqual(rows(["color(--x 1 0 0)"], rule(zero, "--x")), ["#000000"])
 
         # 13 成分以上は 2 点格子でも復号後上限（24,576 バイト）を超える。上限は変えず登録しない。
         self.assertGreaterEqual((1 << 13) * 3, ICC_BYTE_LIMIT)
@@ -229,9 +230,11 @@ class NcNChannelLutTests(unittest.TestCase):
             "spectral": v5(lut(space=b"rs\x00\x03", nodes=zeros)),
             "mch3": v5(lut(space=b"MCH3", nodes=zeros)),
         }
+        invalid = {"upper-NC", "mixed-Nc", "mcs", "mch3"}
         for name, data in cases.items():
             with self.subTest(name=name):
-                self.fallback(data)
+                want = "#000000" if name in invalid else FALLBACK
+                self.assertEqual(rows(["color(--x 1 0 0)"], rule(data, "--x")), [want])
 
     def test_broken_reverse_keeps_forward(self):
         for n in (1, 3, 5):
