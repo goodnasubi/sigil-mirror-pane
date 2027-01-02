@@ -202,7 +202,9 @@ class DataColorSpaceTests(unittest.TestCase):
     def test_precedence_syntax_and_composition(self):
         good = named(profile())
         bad = named(with_space(profile(), b"xxxx", 4))
-        deferred_cmyk = named(with_space(v5(profile()), b"CMYK"), "--a", "c, m, y, k")
+        # 段6ki: 版5の保留例は標準接続条件でない（D65）ものにする。
+        deferred_cmyk = named(with_space(v5(profile(), illuminant=(0xf351, 0x10000, 0x116cc)), b"CMYK"),
+                              "--a", "c, m, y, k")
         deferred_v5_rs = named(v5(lut(space=b"rs\x00\x03", nodes=zeros)))
 
         # 同名後勝ち・レイヤー優先順位・保留候補は有効な登録を上書きしない

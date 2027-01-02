@@ -52,7 +52,7 @@ class CurveSetTests(unittest.TestCase):
         self.assertEqual(back([0.5 * s for s in SCALE]), (0.25,) * 3)
 
     def test_conditions(self):
-        for name in (b"c2sp", b"s2cp", b"A2B3"):
+        for name in (b"c2sp", b"s2cp"):
             with self.subTest(name=name), self.assertRaises(ValueError):
                 _icc_profile(profile(GRAY, extra=[(name, mpet(3, 3, RGB))]))
         # 段6jj・6jl: D2B2・B2D2 は形式を確認できれば受理し、saturation では実行する。
@@ -64,7 +64,9 @@ class CurveSetTests(unittest.TestCase):
                      profile(GRAY, extra=[(b"svcn", bytes(60))])):
             with self.assertRaises(ValueError):
                 _icc_profile(data)
-        self.assertIsNone(_icc_profile(profile(GRAY, extra=[(b"B2A0", GRAY), (b"B2A3", GRAY)]))[1])
+        # 段6ki: A2B3・B2A3 を持つ mpet も接続する。
+        _icc_profile(profile(GRAY, extra=[(b"A2B3", mpet(3, 3, RGB))]))
+        self.assertIsNotNone(_icc_profile(profile(GRAY, extra=[(b"B2A0", GRAY), (b"B2A3", GRAY)]))[1])
 
     def test_damaged(self):
         def patch(pos, value):

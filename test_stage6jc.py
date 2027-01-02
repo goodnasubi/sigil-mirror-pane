@@ -120,13 +120,13 @@ class MpetMatrixTests(unittest.TestCase):
         self.check_vector(back([0.25 * s for s in SCALE]), [0.25] * 3)
 
     def test_absolute_specific_tags(self):
+        # 段6ki: A2B3・B2A3 を持つ mpet も接続する（値は test_stage6ki.py）。
         good = matf(3, 3, FORWARD)
         for intent in ("perceptual", "relative-colorimetric", "saturation", ABS):
-            self.rejected(profile(extra=[(b"A2B3", good)]), intent)
             forward, back = _icc_profile(
-                profile(extra=[(b"B2A0", good), (b"B2A3", good)]), intent)
+                profile(extra=[(b"A2B3", good), (b"B2A0", good), (b"B2A3", good)]), intent)
             self.assertIsNotNone(forward)
-            self.assertIsNone(back)
+            self.assertIsNotNone(back)
 
     def test_mixed_with_lut(self):
         # 版5の mft2 順表と mpet 逆表。版2は従来どおり順方向だけ。
