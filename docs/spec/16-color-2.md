@@ -1478,3 +1478,22 @@
 - 仕様照合: [CSS Color 5 原稿](https://github.com/w3c/csswg-drafts/blob/main/css-color-5/Overview.bs) は無効プロファイル参照を invalid color とし、[CSS Color 4 原稿](https://github.com/w3c/csswg-drafts/blob/main/css-color-4/Overview.bs) の使用値は不透明な黒。ICC.1 本文はこの環境から取得できないため、上の規定は既知の内容と既存実装の型解釈に基づく。**再検討条件**: 本文と照合して食い違いが見つかった場合。
 - 構文誤りの宣言無効、同名の後勝ち、安全上限超過・定義候補16件超・`@container` 内だけの定義の保留、隔離と各上限は変えない。
 - 回帰試験は `test_stage6kg.py`。`test_stage6ij.py`・`test_stage6io.py` の不正 LUT の例は本段の小区分に当たるものを黒に改め、`test_stage6kf.py` の保留例 `lut-bad-grid` は `lut-padding` に差し替えた。
+
+## 段6kh　rendering intent の代替
+
+着手時の main（`5e9386b`）では、直前に `rgb(0 0 128)` を置くと、下の表の「代替する」「無効色」の小区分はすべて `#000080`（判定保留）だった。
+
+版4以下（ICC.1）の順変換は、指定 intent の表（`absolute-colorimetric` は `A2B1`）→ `A2B0` → 行列型・GRAY の色材タグ、の順に使う。別の intent の `A2B` は使わない。
+
+| 小区分 | 使用値 | 根拠・再検討条件 |
+| --- | --- | --- |
+| 指定 intent の表があるか、`A2B0` がある | 従来どおり | 優先順の先頭で変換できる。`A2B0` が無くても指定 intent の表があれば変換する（必須タグの欠落だが、従来の正当な変換を黒にしない）。 |
+| どちらも無い RGB・PCS `XYZ ` と GRAY で、色材タグがそろう | 行列型・GRAY で変換 | ICC.1 の優先順の最後。別の intent の `A2B`、`B2A`、`B2D` が併存しても順方向の値は同じ。 |
+| どちらも無く、色材タグも使えない（別の intent の表だけの LUT 型、PCS `Lab ` の RGB、色材タグの欠落など） | `#000000` | 順変換が一つも定まらない。段6kfの欠落・型・長さの扱いと同じ。 |
+| 指定 intent の表も `A2B0` も無く `D2B` がある | `#000080` | `D2B` は版4でも優先される表で、版4の実行は未実装。**再検討条件**: 版4の `D2B` を実装する場合。 |
+| 版5以上 | 従来どおり | ICC.2 の表の優先順は段6jl・6jmの扱いを変えない。**再検討条件**: ICC.2 本文の代替規則を照合できた場合。 |
+
+- 逆方向（相対色の補間色空間など）は、行列型に `B2D` があれば持たない。指定 intent の `B2A` か `B2A0` があれば行列の逆より優先して読み、読めなければ持たない（版4の `mpet` は段6jcと同じく読まない）。どちらも無ければ行列の逆を使う。GRAY は従来どおり逆変換を持たない。このため `B2A`・`B2D` を持つ行列型では、`color(from …)` の指定が直前の宣言を維持することがある。
+- 仕様照合: [CSS Color 5 原稿](https://github.com/w3c/csswg-drafts/blob/main/css-color-5/Overview.bs) は無効プロファイル参照を invalid color とし、[CSS Color 4 原稿](https://github.com/w3c/csswg-drafts/blob/main/css-color-4/Overview.bs) の使用値は不透明な黒。ICC.1 本文はこの環境から取得できないため、優先順は既知の規定（ICC.1 の Precedence order of tag usage）と、指定表 → `A2B0` → 行列型という [Little CMS](https://github.com/mm2/Little-CMS/blob/master/src/cmsio1.c) の挙動を代替の照合先とした。**再検討条件**: 本文と照合して食い違いが見つかった場合。
+- 構文誤りの宣言無効、同名の後勝ち、安全上限超過・定義候補16件超・`@container` 内だけの定義の保留、隔離と各上限は変えない。
+- 回帰試験は `test_stage6kh.py`。`test_stage6kf.py` の `other-intent-only` と `test_stage6ir.py` の perceptual の例は黒に、`test_stage6il.py` の `B2A0` を持つ GRAY は `kTRC` の値に改めた。
