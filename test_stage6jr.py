@@ -134,10 +134,12 @@ class InvalidColorBlackTests(unittest.TestCase):
             b"abst",
         )
         too_large = with_class(profile(GRAY, extra=[(b"text", bytes(24576))]), b"abst")
-        unknown_class = with_class(profile(GRAY), b"xxxx")
-        for data in (too_many_tags, too_large, unknown_class):
+        for data in (too_many_tags, too_large):
             with self.subTest(size=len(data), cls=data[12:16]):
                 self.assertEqual(rows(["color(--abs 0.5 0.5 0.5)"], profile_css(data)), [FALLBACK])
+        # 段6jz: 未知のクラス署名は無効色。
+        self.assertEqual(rows(["color(--abs 0.5 0.5 0.5)"], profile_css(with_class(profile(GRAY), b"xxxx"))),
+                         [BLACK])
         # 外部URL・@color-profile 16件上限超は既存挙動（先行宣言維持）を固定。
         self.assertEqual(rows(["color(--undefined 0.5 0.5 0.5)"], ""), [BLACK])
         self.assertEqual(

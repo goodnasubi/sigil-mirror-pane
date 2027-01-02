@@ -103,7 +103,7 @@ class ComponentKeywordTests(unittest.TestCase):
 
     def test_unavailable_profiles_keep_previous(self):
         named = forbidden(b"abst", "r, g, b", "--x")
-        broken = rule(profile().replace(b"mntr", b"xxxx"), "--x").replace(
+        broken = rule(profile().replace(b"RGB ", b"CMYK"), "--x").replace(
             "rendering-intent: perceptual", "components: r, g, b; rendering-intent: perceptual")
         for css in (broken, "@color-profile --x{src:url(https://example.invalid/p.icc);"
                             "components:r,g,b}",

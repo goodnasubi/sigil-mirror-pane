@@ -48,7 +48,7 @@ class CustomRelativeTests(unittest.TestCase):
                                       profiles=registered(names)), [FALLBACK, "#ff0000"])
 
     def test_invalid_profile(self):
-        for css in ("", rule(profile()), registered(data=profile().replace(b"mntr", b"xxxx")),
+        for css in ("", rule(profile()), registered(data=profile().replace(b"RGB ", b"CMYK")),
                     registered(data=profile((RGB[0], RGB[0], RGB[2]))),
                     registered(data=profile(extra=[(b"A2B0", bytes(32))])),
                     "@color-profile --test {src:url(https://example.invalid/a);components:r,g,b}",
