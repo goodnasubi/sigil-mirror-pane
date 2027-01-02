@@ -55,7 +55,7 @@ class CustomAlphaTests(unittest.TestCase):
 
     def test_other_profile_states(self):
         value = "color(from red --valid 1 0 0)"
-        for css in (UNNAMED, rule(profile().replace(b"mntr", b"xxxx"), "--valid")):
+        for css in (UNNAMED, rule(profile().replace(b"RGB ", b"CMYK"), "--valid")):
             self.assertEqual(rows([value], css), [FALLBACK])
         self.assertEqual(rows([value], ""), ["#000000"])
 

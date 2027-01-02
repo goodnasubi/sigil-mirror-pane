@@ -1,4 +1,4 @@
-"""段6jy　ICC の構造破損と未対応機能を区別する。"""
+"""段6jy　ICC の構造破損と未対応機能を区別する（未知クラスは段6jz で無効色）。"""
 
 import base64
 import struct
@@ -55,16 +55,16 @@ class BrokenProfileTests(unittest.TestCase):
         good = rule(shared, "--a").replace("rendering-intent", "components:r,g,b; rendering-intent")
         bad = rule(BROKEN, "--a")
         unknown = rule(GOOD.replace(b"mntr", b"xxxx"), "--a")
-        for css in (good, bad + good, good + unknown, good + "@layer low{" + bad + "}"):
+        held = rule(GOOD.replace(b"RGB ", b"CMYK"), "--a")
+        for css in (good, bad + good, good + held, good + "@layer low{" + bad + "}"):
             self.assertEqual(rows(VALUES, css), ["#ff0000", "#bbbcbc"])
-        for css in ("", good + bad, bad + unknown, *(rule(GOOD.replace(b"mntr", c), "--a")
+        for css in ("", good + bad, good + unknown, bad + unknown, *(rule(GOOD.replace(b"mntr", c), "--a")
                                                      for c in (b"abst", b"link", b"nmcl"))):
             self.assertEqual(rows(VALUES, css), [BLACK, BLACK])
 
     def test_deferred(self):
         bad = rule(BROKEN, "--a")
-        for css in (rule(GOOD.replace(b"mntr", b"xxxx"), "--a"),
-                    rule(GOOD.replace(b"RGB ", b"CMYK"), "--a"),
+        for css in (rule(GOOD.replace(b"RGB ", b"CMYK"), "--a"),
                     rule(field(128, 129), "--a"),
                     rule(bytes(24576), "--a"),
                     "@color-profile --a{src:url(data:application/vnd.iccprofile)}",

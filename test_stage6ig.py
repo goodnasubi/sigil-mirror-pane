@@ -79,7 +79,7 @@ class CustomColorCompositeTests(unittest.TestCase):
         lut = rule(profile(extra=((b"A2B0", b"mft2" + bytes(12)),)), "--lut")
         cmyk = bytearray(profile())
         cmyk[16:20] = b"CMYK"
-        broken = (rule(profile().replace(b"mntr", b"xxxx"), "--broken") + rule(bytes(cmyk), "--cmyk") + lut
+        broken = (rule(profile().replace(b"RGB ", b"CMYK"), "--broken") + rule(bytes(cmyk), "--cmyk") + lut
                   + rule(profile() + bytes(24576), "--big")
                   + "@color-profile --external {src:url(https://example.invalid/p.icc)}")
         values = [f"color-mix(in srgb, color(--{n} 1 0 0), blue)"

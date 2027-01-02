@@ -1367,11 +1367,10 @@ def _icc_curve(tag):
 
 
 _ICC_ALLOWED_CLASSES = (b"scnr", b"mntr", b"prtr", b"spac")
-_ICC_FORBIDDEN_CLASSES = (b"abst", b"link", b"nmcl")
 
 
 class _InvalidICC(ValueError):
-    """構造破損または CSS 禁止クラス。未対応機能・上限超過とは区別する。"""
+    """構造破損または CSS が許可しないクラス。未対応機能・上限超過とは区別する。"""
 
 
 def _icc_tags(data):
@@ -1397,11 +1396,10 @@ def _icc_tags(data):
         if start < end:
             raise _InvalidICC
         end = stop
-    # 段6jy: 構造が正しい未知クラスは判定保留。禁止3クラスは段6jr と同じ無効色。
-    if data[12:16] in _ICC_FORBIDDEN_CLASSES:
-        raise _InvalidICC
+    # 段6jz: CSS Color 5 が有効とするのは許可4クラスだけ。禁止3クラスも未知の
+    # クラス署名も無効色にする。
     if data[12:16] not in _ICC_ALLOWED_CLASSES:
-        raise ValueError
+        raise _InvalidICC
     return tags
 
 

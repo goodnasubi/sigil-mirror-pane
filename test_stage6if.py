@@ -48,9 +48,9 @@ class ProfileTests(unittest.TestCase):
                     "@media print {" + red + "}", "@supports (unknown:test) {" + red + "}"):
             with self.subTest(css=css[:50]):
                 self.assertEqual(colors(css), ["#000000"] * 2)
-        for css in (external, rule(profile().replace(b"mntr", b"xxxx")), red.replace("src:", "src:broken ")):
+        for css in (external, rule(profile().replace(b"RGB ", b"CMYK")), red.replace("src:", "src:broken ")):
             self.assertEqual(colors(css), ["#000080", "#000000"])
-        self.assertEqual(colors(red + green + external + rule(profile().replace(b"mntr", b"xxxx"))), ["#00ff00", "#000000"])
+        self.assertEqual(colors(red + green + external + rule(profile().replace(b"RGB ", b"CMYK"))), ["#00ff00", "#000000"])
         self.assertEqual(colors(red + "@layer low {" + green + "}"), ["#ff0000", "#000000"])
         self.assertEqual(colors("@media screen {@supports (color:red) {" + green + "}}"),
                          ["#00ff00", "#000000"])
