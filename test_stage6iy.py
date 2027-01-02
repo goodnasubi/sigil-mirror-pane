@@ -230,7 +230,7 @@ class NcNChannelLutTests(unittest.TestCase):
             "spectral": v5(lut(space=b"rs\x00\x03", nodes=zeros)),
             "mch3": v5(lut(space=b"MCH3", nodes=zeros)),
         }
-        invalid = {"upper-NC", "mixed-Nc", "mcs", "mch3"}
+        invalid = {"upper-NC", "mixed-Nc", "mcs", "mch3", "pcs-nc"}
         for name, data in cases.items():
             with self.subTest(name=name):
                 want = "#000000" if name in invalid else FALLBACK

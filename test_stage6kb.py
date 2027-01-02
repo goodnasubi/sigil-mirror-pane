@@ -4,8 +4,8 @@ CSS Color 5 は「ICC プロファイルとして解析可能」かつ許可4ク
 無効なプロファイルを参照する色は invalid color（CSS Color 4 の使用値は不透明な黒）。
 ICC.1 表19・ICC.2 表15/21（拡張装置色空間改訂含む）に照らし、規格上不正なデータ色空間
 （版5以下での未知・誤記署名、ゼロ署名、MCS 署名、nc 0成分、版4以下での ICC.2 専用署名）は
-無効色 `#000000` とし、正当な ICC 署名だが Kagami 未実装のもの・1CLR・版6以上・PCS 側未対応は
-誤った黒化を避けて判定保留 `#000080` を維持する。
+無効色 `#000000` とし、正当な ICC 署名だが Kagami 未実装のもの・1CLR・版6以上は
+誤った黒化を避けて判定保留 `#000080` を維持する。PCS 側の不正は段6kc で無効色にした。
 """
 
 import unittest
@@ -35,12 +35,6 @@ def with_space(data, space, version=None):
     buf[16:20] = space
     if version is not None:
         buf[8] = version
-    return bytes(buf)
-
-
-def with_pcs(data, pcs):
-    buf = bytearray(data)
-    buf[20:24] = pcs
     return bytes(buf)
 
 
@@ -123,7 +117,7 @@ class DataColorSpaceTests(unittest.TestCase):
             "color(from red --a c m y k / 0)", "color(from red --a calc(c * 0.5) m y k)",
         ], css), [BLACK] * 4)
 
-    def test_deferred_unimplemented_data_spaces_and_pcs_unchanged(self):
+    def test_deferred_unimplemented_data_spaces_unchanged(self):
         v4_lut = lut(nodes=zeros)
         v5_lut = v5(v4_lut)
         deferred_cases = [
@@ -151,11 +145,6 @@ class DataColorSpaceTests(unittest.TestCase):
             ("v5-1CLR", with_space(v5_lut, b"1CLR")),
             ("v6-xxxx", with_space(profile(), b"xxxx", 6)),
             ("v6-mc3", with_space(v4_lut, b"mc\x00\x03", 6)),
-            # 範囲外: PCS 側のみ未対応・不正（データ色空間は正当）
-            ("v4-RGB-pcs-xxxx", with_pcs(profile(), b"xxxx")),
-            ("v4-RGB-pcs-zero", with_pcs(profile(), bytes(4))),
-            ("v5-LMS-pcs-LMS", v5(lut(space=b"LMS ", pcs=b"LMS ", nodes=zeros))),
-            ("v5-nc3-pcs-nc3", v5(lut(space=ncsig(3), pcs=ncsig(3), nodes=zeros))),
             # 範囲外: タグ内部失敗（データ色空間は正当な RGB）
             ("v4-RGB-broken-A2B0", profile(extra=[(b"A2B0", bytes(12))])),
         ]
@@ -211,13 +200,12 @@ class DataColorSpaceTests(unittest.TestCase):
         bad = named(with_space(profile(), b"xxxx", 4))
         deferred_cmyk = named(with_space(profile(), b"CMYK", 4), "--a", "c, m, y, k")
         deferred_v5_rs = named(v5(lut(space=b"rs\x00\x03", nodes=zeros)))
-        deferred_pcs = named(with_pcs(profile(), b"xxxx"))
 
         # 同名後勝ち・レイヤー優先順位・保留候補は有効な登録を上書きしない
         self.assertEqual(rows(VALUES, bad + good), GOOD_RED)
         self.assertEqual(rows(VALUES, good + bad), [BLACK, BLACK])
         self.assertEqual(rows(VALUES, good + "@layer low{" + bad + "}"), GOOD_RED)
-        for held in (deferred_cmyk, deferred_v5_rs, deferred_pcs):
+        for held in (deferred_cmyk, deferred_v5_rs):
             with self.subTest(held=held[:40]):
                 self.assertEqual(rows(VALUES, good + held), GOOD_RED)
                 self.assertEqual(rows(VALUES, held + good), GOOD_RED)
