@@ -394,8 +394,10 @@ class MabForwardTests(unittest.TestCase):
         for name, data in bad.items():
             with self.subTest(name=name):
                 # 段6kc: 不正な PCS は無効色。
-                # 段6kf: LUT のチャンネル数違いも無効色。
-                want = "#000000" if name in ("bad-pcs", "wrong-inputs", "wrong-outputs") else FALLBACK
+                # 段6kf・6kg: LUT のチャンネル数違いや内部が読めないものも無効色。
+                held = ("header-pad", "unaligned-off", "clut-unused", "clut-pad", "clut-overlap",
+                        "bad-para-domain", "too-big")
+                want = FALLBACK if name in held else "#000000"
                 self.assertEqual(rows(["color(--x 1 0 0)"], rule(data, "--x")), [want])
         self.assertEqual(
             rows(["color(--x 1 0 0)"], "@color-profile --x{src:url(https://example.invalid/p.icc)}"),

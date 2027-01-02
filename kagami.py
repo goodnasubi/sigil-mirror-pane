@@ -2241,6 +2241,61 @@ def _icc_profile(data, intent="relative-colorimetric"):
     return absolute, _icc_scale_input(inverse, scale, operator.truediv)
 
 
+def _icc_check_lut(tag, pcs):
+    # 段6kg: 順変換の LUT の内部が読めないものだけを無効色にする。予約域・詰め物・
+    # 余分な末尾・整列・重なり・未知の関数型・曲線の値は保留に残す。
+    # 入力数・出力数・固定ヘッダの長さは呼び出し側（段6kf）で確認済み。
+    inputs = tag[8]
+    if tag[:4] != b"mAB ":
+        wide = tag[:4] == b"mft2"
+        grid = tag[10]
+        if grid < 2 or (not wide and pcs == b"XYZ "):  # 8 ビットの PCSXYZ は定義が無い。
+            raise _InvalidICC
+        if wide:
+            entries, out_entries = struct.unpack_from(">HH", tag, 48)
+            if not (2 <= entries <= 4096 and 2 <= out_entries <= 4096):
+                raise _InvalidICC
+            end = 52 + (inputs * entries + grid ** inputs * 3 + 3 * out_entries) * 2
+        else:
+            end = 48 + inputs * 256 + grid ** inputs * 3 + 3 * 256
+        if len(tag) < end:
+            raise _InvalidICC
+        return
+    off_b, off_mat, off_m, off_clut, off_a = struct.unpack_from(">5I", tag, 12)
+    if (not off_b or bool(off_mat) != bool(off_m) or bool(off_a) != bool(off_clut)
+            or (not off_clut and inputs != 3)
+            or any(off and (off < 32 or off >= len(tag))
+                   for off in (off_b, off_mat, off_m, off_clut, off_a))):
+        raise _InvalidICC
+    if off_mat and off_mat + 48 > len(tag):
+        raise _InvalidICC
+    if off_clut:
+        if off_clut + 20 > len(tag):
+            raise _InvalidICC
+        grids = tag[off_clut:off_clut + inputs]
+        precision = tag[off_clut + 16]
+        if (any(g < 2 for g in grids) or precision not in (1, 2)
+                or off_clut + 20 + math.prod(grids) * 3 * precision > len(tag)):
+            raise _InvalidICC
+    for pos, count in ((off_a, inputs), (off_m, 3), (off_b, 3)):
+        for _ in range(count if pos else 0):
+            if pos + 12 > len(tag):
+                raise _InvalidICC
+            kind = tag[pos:pos + 4]
+            if kind == b"curv":
+                size = 12 + 2 * struct.unpack_from(">I", tag, pos + 8)[0]
+            elif kind == b"para":
+                func, = struct.unpack_from(">H", tag, pos + 8)
+                if func > 4:  # 長さが分からないので以降は読まない。
+                    break
+                size = 12 + 4 * (1, 3, 4, 5, 7)[func]
+            else:
+                raise _InvalidICC
+            if pos + size > len(tag):
+                raise _InvalidICC
+            pos += size + (-size) % 4
+
+
 def _icc_check_forward(data, tags, forward):
     # 段6kf: 版4以下（ICC.1）の順変換に使うタグが、規定上あり得ない形なら無効色にする。
     # 欠落・型違い・規定より短い・LUT のチャンネル数違いだけを扱う。予約域の非ゼロ・
@@ -2252,6 +2307,7 @@ def _icc_check_forward(data, tags, forward):
         if (minimum is None or len(forward) < minimum
                 or forward[8] != _icc_device_channels(data[16:20]) or forward[9] != 3):
             raise _InvalidICC
+        _icc_check_lut(forward, data[20:24])
         return
     # 指定の rendering-intent に使えない別の表があるだけなら、欠落とは扱わない。
     if any(name[:3] in (b"A2B", b"D2B") for name in tags):
