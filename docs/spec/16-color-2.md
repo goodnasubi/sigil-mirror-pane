@@ -1386,3 +1386,20 @@
 - 安全上限超過、定義候補16件超、`@container` 内だけの定義、タグ内部失敗の判定保留は変えない。PCS の変換の新規実装はせず、外部 URL を取得せず、隔離と各上限も変えない。
 - 回帰試験は `test_stage6kc.py`。不正な PCS に `#000080` を期待していた `test_stage6ij.py`・`6il`・`6in`・`6io`・`6ix`・`6iy`・`6kb` は、黒の期待値に差し替えた。
 
+## 段6kd　版5分光 PCS 署名の正否を参照する色の使用値
+
+着手時の main（`0526407`）で、直前に `rgb(0 0 128)` を置いた絶対色 `color(--a 1 0 0)` と相対色 `color(from red --a 0.5 0.5 0.5)` を小区分ごとに実測したところ、版5・PCS ゼロ・分光 PCS 非ゼロの全小区分で両使用値とも `#000080` が残った（PCS 非ゼロの行列型は `#ff0000` / `#bbbcbc`、標準 v5 必須の `LMS ` は `#000080`、版6以上は `#000080`、段6kc で確定済みの版4以下 PCS ゼロと版5 PCS・分光 PCS 両ゼロは `#000000`）。
+
+| 小区分（版 `data[8]`、PCS `data[20:24]`、分光 PCS `data[100:104]`） | 本段の両使用値 | 仕様上の位置づけと判断・再検討条件 |
+| --- | --- | --- |
+| 版5・PCS ゼロ・5種接頭辞以外の非ゼロ（未知・誤記 `xxxx`/`????`/`sp\x00\x1f`、大文字・大小混在 `RS`/`TS`/`ES`/`BS`/`SM`/`Rs`、測色 PCS・装置色空間・N チャンネル・MCS・非分光署名 `XYZ `/`Lab `/`RGB `/`CMYK`/`LMS `/`3CLR`/`nc`/`mc`/`dLab`/`dXYZ`/`nmcl`/`gamt`、上位2バイトゼロ・下位非ゼロ `00000001h` 等） | `#000000` | ICC.2 表21 が定義する分光 PCS 接頭辞は小文字 `rs`・`ts`・`es`・`bs`・`sm` の5種のみ（なしは `00000000h` のみ）。これ以外の非ゼロ値は分光接続としても解析できず無効プロファイル（invalid color）。 |
+| 版5・PCS ゼロ・5種接頭辞で 0 チャンネル（`rs\x00\x00`・`ts\x00\x00`・`es\x00\x00`・`bs\x00\x00`・`sm\x00\x00`） | `#000000` | チャンネル数 0（`0000h`）はどの分光空間でも成立しない（`rs`/`ts`/`es`/`bs` は `iccDEV` `CheckHeader` でも必ず `CriticalError`、全5種で `icGetSpaceSamples == 0` となり `ToInternalEncoding` 等が拒否し、`sm` も 0 バイトではスパース行列ヘッダを保持できない）。段6kb の `nc\x00\x00` と同じく無効プロファイル（invalid color）。 |
+| 版5・PCS ゼロ・5種接頭辞で 1 チャンネル以上（`0001h`〜`FFFFh`。`rs`/`ts`/`es`/`bs`/`sm` の通常チャンネル数および `rs`/`ts`/`es` の 1 チャンネル・`bs` の 1〜3 チャンネル等の小チャンネル数を含む） | `#000080` | 署名欄単体としては ICC.2 の分光 PCS 署名範囲（`icProfileHeader.h` の `0001`〜`FFFF`）に含まれ、分光接続自体は Kagami 未実装のため誤った黒化を避けて判定保留を維持する。`steps >= 2` や `spectralRange`/`biSpectralRange` とのチャンネル数一致は波長範囲欄（`data[104:116]`）の要件であり本段では未検証。**再検討条件**: 分光接続を実装するか、ICC.2 本文照合のうえでヘッダ波長範囲欄（`data[104:116]`）の整合検証まで判定対象に含める場合。 |
+| 版6以上（PCS ゼロ・分光 PCS 非ゼロ） | `#000080` | 将来メジャー版の分光 PCS 拡張と破損を区別できないため判定保留を維持する（段6kb・6kc と同じ）。**再検討条件**: ICC.2 を超える将来のメジャー版規格が公開された場合。 |
+| PCS 非ゼロ（`XYZ `・`Lab `）かつ分光 PCS 欄が非ゼロ（版5・版4以下） | 既存挙動維持（行列型・Lab LUT 等は有効変換、`LMS ` 等は `#000080`） | 仕様整合: `iccDEV` の `CheckHeader` では PCS 非ゼロでも不正な分光 PCS 署名は `CriticalError`、版4以下での非ゼロは `NonCompliant` だが、本段の変更対象は版5・PCS ゼロに限るため既存挙動を維持する。**再検討条件**: PCS 非ゼロ時の分光 PCS 欄や版4以下の予約域を別段で扱う場合。 |
+
+- 仕様照合: [CSS Color 5 原稿](https://github.com/w3c/csswg-drafts/blob/bb11fcf84f3678a451bab16b894540d1f76db8c4/css-color-5/Overview.bs)（`color()`・`@color-profile`）は「ICC プロファイルとして解析でき、Input・Display・Output・ColorSpace のいずれかである」ことを有効条件とし、無効プロファイル参照を invalid color とする。[CSS Color 4 原稿](https://github.com/w3c/csswg-drafts/blob/bb11fcf84f3678a451bab16b894540d1f76db8c4/css-color-4/Overview.bs) は invalid color の使用値を不透明な黒（`#000000`）とする。ICC.2:2019・2023 本文 PDF はこの環境から直接取得できないため、参照実装 [iccDEV](https://github.com/InternationalColorConsortium/iccDEV/tree/8e2fd8dfdae0befdec0313de63156b8458839f20/IccProfLib) の `icProfileHeader.h`（lines 1024-1039）・`IccProfile.cpp`（`CheckHeader` lines 2246-2345）・`IccUtil.cpp`（`IsValidSpectralSpace`・`icGetSpaceSamples`）・`IccCmm.cpp`（`IsSpaceSpectralPCS`・`icSpectralPcsMatchesRange`・`CIccPcsStepSrcSparseMatrix`・`ToInternalEncoding`）を代替の照合先とした。
+- 検査位置と既存挙動の維持: `_icc_valid_spectral_pcs` を追加し、`_icc_tags` 内で安全上限・外部構造・許可4クラス・データ色空間の検査後、`_icc_valid_pcs` の版5・PCS ゼロ分岐から判定する。正当な未対応データ色空間（行列タグのみの `CMYK`、版5分光データ空間等）でも版5・PCS ゼロ・不正分光 PCS なら無効色となる一方、安全上限超過・定義候補16件超・`@container` 内のみの定義・タグ内部失敗の判定保留は変えない。
+- 波及と構文区別: 不正な分光 PCS を持つプロファイルは段6jr〜6kc と同一の無効プロファイル経路（`_InvalidICC`）を通り、構文が正当な絶対色・相対色（`components` 成分名・`calc()`・`/ 0`・`/ none` を含む）は `#000000` となり、`color-mix()` の入力・`light-dark()`・継承・`currentcolor`・枠・背景へ波及する。構文誤り・未宣言成分名・`alpha` キーワード・`color-mix(in --a, …)` の補間色空間指定は宣言無効で直前宣言を残す。同名定義はレイヤー優先順位の下で文書順の後勝ち、判定保留候補は既存の有効登録を上書きしない。
+- 分光接続自体の変換の新規実装は行わず、外部 URL は取得せず、隔離・各上限（URL 32,768 文字・復号後 24,576 バイト・定義候補 16 件・タグ 128 件）は変更しない。
+- 回帰試験は `test_stage6kd.py`。`test_stage6kc.py` の版5分光 PCS 保留代表例（`b"rs\x00\x1f"`）は正当署名のため変更不要だった。範囲外（タグ内部失敗の invalid 化、`@container` 内定義の適用、安全上限超過の扱い変更、成分名・数値定数名の束縛変更、分光接続変換や未対応 ICC 機能の新規実装）は変更していない。
