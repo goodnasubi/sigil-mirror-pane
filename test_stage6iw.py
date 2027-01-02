@@ -209,10 +209,11 @@ class NColorLutTests(unittest.TestCase):
                     _icc_profile(icc_profile(bytes(short), sig(n)))
 
     def test_unsupported(self):
-        # 表19にない署名・非 ICC の署名・ICC.2 と、LUT を持たない行列型は登録しない。
-        for space in (b"0CLR", b"1CLR", b"GCLR", b"aCLR", b"MCH3", b"LMS "):
+        # 1CLR（主要 CMM 受理）と LUT を持たない行列型は判定保留、規格外署名と版4の LMS は段6kb で無効色。
+        self.assertEqual(rows(["color(--x 1 0 0)"], rule(lut(space=b"1CLR"), "--x")), [FALLBACK])
+        for space in (b"0CLR", b"GCLR", b"aCLR", b"MCH3", b"LMS "):
             with self.subTest(space=space):
-                self.assertEqual(rows(["color(--x 1 0 0)"], rule(lut(space=space), "--x")), [FALLBACK])
+                self.assertEqual(rows(["color(--x 1 0 0)"], rule(lut(space=space), "--x")), ["#000000"])
         data = bytearray(profile())
         data[16:20] = b"3CLR"
         self.assertEqual(rows(["color(--x 1 0 0)"], rule(bytes(data), "--x")), [FALLBACK])

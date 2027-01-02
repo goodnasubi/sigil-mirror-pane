@@ -1371,7 +1371,7 @@ _ICC_ALLOWED_CLASSES = (b"scnr", b"mntr", b"prtr", b"spac")
 
 
 class _InvalidICC(ValueError):
-    """未ロード・復号失敗・構造破損・CSS が許可しないクラス。未対応機能・上限超過とは区別する。"""
+    """未ロード・復号失敗・構造破損・CSS が許可しないクラス・不正なデータ色空間。未対応機能・上限超過とは区別する。"""
 
 
 def _icc_tags(data):
@@ -1400,6 +1400,9 @@ def _icc_tags(data):
     # 段6jz: CSS Color 5 が有効とするのは許可4クラスだけ。禁止3クラスも未知の
     # クラス署名も無効色にする。
     if data[12:16] not in _ICC_ALLOWED_CLASSES:
+        raise _InvalidICC
+    # 段6kb: 許可4クラスのデータ色空間署名が ICC.1/ICC.2 上で不正なら無効色にする。
+    if not _icc_valid_data_space(data):
         raise _InvalidICC
     return tags
 
@@ -1481,6 +1484,27 @@ def _icc_device_channels(device):
         if channels:
             return channels
     raise ValueError
+
+
+_ICC_V1_DATA_SPACES = frozenset(_ICC_DEVICE_CHANNELS) - {b"LMS "}
+_ICC_SPECTRAL_PREFIXES = (b"rs", b"ts", b"es", b"bs", b"sm")
+
+
+def _icc_valid_data_space(data):
+    # 段6kb: 許可4クラスのデータ色空間署名を ICC.1 表19・ICC.2 表15/21（改訂含む）と照合する。
+    # 1CLR（iccDEV・Little CMS が受理）と版6以上（将来版）は誤った黒化を避けて保留へ残す。
+    version = data[8]
+    device = bytes(data[16:20])
+    if version > 5:
+        return True
+    if device in _ICC_V1_DATA_SPACES or device == b"1CLR":
+        return True
+    if version == 5:
+        if device == b"LMS " or device[:2] in _ICC_SPECTRAL_PREFIXES:
+            return True
+        if device[:2] == b"nc":
+            return bool(int.from_bytes(device[2:4], "big"))
+    return False
 
 
 def _icc_standard_svcn(tag):
