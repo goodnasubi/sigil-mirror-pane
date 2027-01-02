@@ -95,7 +95,7 @@ DEFERRED = {
     "curv-trailing": matrix(rTRC=IDENT + bytes(4)),
     "para-unknown-function": matrix(rTRC=b"para" + bytes(4) + struct.pack(">HHi", 5, 0, 65536)),
     "curv-zero-gamma": matrix(rTRC=b"curv" + bytes(4) + struct.pack(">IH", 1, 0)),
-    "lut-bad-grid": a2b(LUT[:10] + b"\1" + LUT[11:]),
+    "lut-padding": a2b(LUT[:11] + b"\1" + LUT[12:]),
     "other-intent-only": a2b(LUT, space=b"CMYK", name=b"A2B2"),
     "v5-missing-rTRC": v5(matrix(drop=(b"rTRC",))),
     "v5-trc-type": v5(matrix(gTRC=XYZ)),

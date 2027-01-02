@@ -178,7 +178,10 @@ class LutProfileTests(unittest.TestCase):
         for name, data in bad.items():
             with self.subTest(name=name):
                 # 段6kf: 欠落・チャンネル数違い・規定より短いタグは無効色。
-                want = "#000000" if name in ("matrix-cmyk", "inputs", "outputs", "gray", "short-tag") else FALLBACK
+                want = "#000000" if name in (
+                    "matrix-cmyk", "inputs", "outputs", "gray", "short-tag",
+                    # 段6kg: LUT の内部が読めないものも無効色。
+                    "lut8-xyz", "mab", "grid1", "grid-huge", "entries") else FALLBACK
                 self.assertEqual(rows(["color(--x 1 0 0)"], rule(data, "--x")), [want])
         # 段6kc: 不正な PCS は無効色。
         self.assertEqual(rows(["color(--x 1 0 0)"], rule(lut(pcs=b"Luv "), "--x")), ["#000000"])
