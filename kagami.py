@@ -1510,14 +1510,21 @@ def _icc_valid_data_space(data):
     return False
 
 
+def _icc_valid_spectral_pcs(spectral):
+    # 段6kd: ICC.2 表21 の分光 PCS 署名は rs/ts/es/bs/sm の 5 種 + チャンネル数 1〜65535。
+    # 0 チャンネル（0000h）や上記以外の非ゼロ署名は不正。波長範囲（104:116）との整合は未検証。
+    return spectral[:2] in _ICC_SPECTRAL_PREFIXES and any(spectral[2:4])
+
+
 def _icc_valid_pcs(data):
-    # 段6kc: 許可4クラス（DeviceLink ではない）の PCS は ICC.1 7.2 で XYZ か Lab。
-    # ICC.2（版5）は分光 PCS（100:104）がある場合に限りゼロも認める。版6以上は保留へ残す。
+    # 段6kc・6kd: 許可4クラス（DeviceLink ではない）の PCS は ICC.1 7.2 で XYZ か Lab。
+    # ICC.2（版5）は正当な分光 PCS 署名（100:104）がある場合に限りゼロも認める。
+    # 版6以上と PCS 非ゼロ時の分光 PCS 欄は保留・既存挙動を残す。
     version = data[8]
     pcs = bytes(data[20:24])
     if version > 5 or pcs in (b"XYZ ", b"Lab "):
         return True
-    return version == 5 and pcs == bytes(4) and any(data[100:104])
+    return version == 5 and pcs == bytes(4) and _icc_valid_spectral_pcs(bytes(data[100:104]))
 
 
 def _icc_standard_svcn(tag):
