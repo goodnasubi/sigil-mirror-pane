@@ -118,7 +118,8 @@ class GrayLutTests(unittest.TestCase):
         self.check([("color(from red --z a)", FALLBACK)], gray("--z", good, components="a, b"))
 
     def test_invalid_a2b(self):
-        for name, broken in (("truncated", data(b2a())[:-4]), ("inputs", lut(3, space=b"GRAY")),
+        self.check([("color(--z .5)", "#000000")], rule(data(b2a())[:-4], "--z"))
+        for name, broken in (("inputs", lut(3, space=b"GRAY")),
                              ("pcs", data(pcs=b"Luv "))):
             with self.subTest(name=name):
                 self.check([("color(--z .5)", FALLBACK)], rule(broken, "--z"))

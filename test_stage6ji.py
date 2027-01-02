@@ -49,7 +49,8 @@ class McDeviceTests(unittest.TestCase):
         for space in (bytes(4), MC3):
             with self.assertRaises(ValueError):
                 _icc_profile(data[:16] + space + data[20:116] + MC3 + data[120:])
-        for bad in (data[:-1], mpet_profile(space=MC3), v5(data, spectral=b"rs\x00\x1f"),
+        self.assertEqual(rows(["color(--x 1 0 0)"], rule(data[:-1], "--x")), ["#000000"])
+        for bad in (mpet_profile(space=MC3), v5(data, spectral=b"rs\x00\x1f"),
                     v5(data, illuminant=(0, 0, 0)), v5(data, version=4),
                     *(data[:16] + sig + data[20:] for sig in
                       (b"mc\0\0", b"mc\0\4", b"mc\xff\xff", b"MC\0\3", b"mc03"))):

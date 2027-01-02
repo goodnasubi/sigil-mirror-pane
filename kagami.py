@@ -1370,30 +1370,38 @@ _ICC_ALLOWED_CLASSES = (b"scnr", b"mntr", b"prtr", b"spac")
 _ICC_FORBIDDEN_CLASSES = (b"abst", b"link", b"nmcl")
 
 
-def _icc_tags(data, *, allow_forbidden=False):
-    if not 132 <= len(data) <= ICC_BYTE_LIMIT or struct.unpack_from(">I", data)[0] != len(data):
+class _InvalidICC(ValueError):
+    """構造破損または CSS 禁止クラス。未対応機能・上限超過とは区別する。"""
+
+
+def _icc_tags(data):
+    if len(data) > ICC_BYTE_LIMIT:
         raise ValueError
-    # 段6jq・6jr: CSS Color 5 @color-profile は abstract・DeviceLink・NamedColor を禁止。
-    # 許可クラス以外を変換に使わず、構造が妥当な禁止クラスだけは呼び出し元で無効色として区別できる。
-    allowed = _ICC_ALLOWED_CLASSES + (_ICC_FORBIDDEN_CLASSES if allow_forbidden else ())
-    if data[36:40] != b"acsp" or data[12:16] not in allowed:
-        raise ValueError
+    if len(data) < 132 or struct.unpack_from(">I", data)[0] != len(data) or data[36:40] != b"acsp":
+        raise _InvalidICC
     count, = struct.unpack_from(">I", data, 128)
-    end = 132 + 12 * count
-    if count > ICC_TAG_LIMIT or end > len(data):
+    if count > ICC_TAG_LIMIT:
         raise ValueError
+    end = 132 + 12 * count
+    if end > len(data):
+        raise _InvalidICC
     tags = {}
     spans = set()
     for name, start, size in struct.iter_unpack(">4sII", data[132:end]):
         if (name in tags or start < end or start % 4 or size < 8 or start + size > len(data)):
-            raise ValueError
+            raise _InvalidICC
         spans.add((start, start + size))
         tags[name] = memoryview(data)[start:start + size]
     # 完全に同じ範囲の共有だけを認める。
     for start, stop in sorted(spans):
         if start < end:
-            raise ValueError
+            raise _InvalidICC
         end = stop
+    # 段6jy: 構造が正しい未知クラスは判定保留。禁止3クラスは段6jr と同じ無効色。
+    if data[12:16] in _ICC_FORBIDDEN_CLASSES:
+        raise _InvalidICC
+    if data[12:16] not in _ICC_ALLOWED_CLASSES:
+        raise ValueError
     return tags
 
 
@@ -2325,23 +2333,22 @@ def _embedded_profile(block):
                 url = next(v for v in match.groups() if v is not None)
     if not url or len(url) > ICC_URL_LIMIT or url[:5].lower() != "data:":
         raise ValueError
-    header, _, payload = url.partition(",")
+    header, separator, payload = url[5:].partition("#")[0].partition(",")
+    if not separator:
+        raise ValueError
     raw = re.sub(rb"%([0-9a-fA-F]{2})", lambda m: bytes([int(m[1], 16)]), payload.encode("ascii"))
-    if header.lower().endswith(";base64"):
+    if re.search(r"; *base64$", header.strip(" \t\n\r\f"), re.I | re.ASCII):
         raw = base64.b64decode(raw, validate=True)
     try:
         convert, inverse = _icc_profile(raw, intent)
-    except ValueError:
-        if raw[12:16] in _ICC_FORBIDDEN_CLASSES:
-            _icc_tags(raw, allow_forbidden=True)
-            # 段6ju: 成分名は記述子で決まる。ICC の成分数は使わず、上限は装置色の 15。
-            names = None
-            for value in declared:
-                count = value.count(",") + 1
-                if count <= 15:
-                    names = _profile_components(value, count) or names
-            return None, None, names
-        raise
+    except _InvalidICC:
+        # 段6ju: 成分名は記述子で決まる。ICC の成分数は使わず、上限は装置色の 15。
+        names = None
+        for value in declared:
+            count = value.count(",") + 1
+            if count <= 15:
+                names = _profile_components(value, count) or names
+        return None, None, names
     count = getattr(convert, "channels", 3)
     components = None
     for value in declared:

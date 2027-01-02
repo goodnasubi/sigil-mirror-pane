@@ -90,7 +90,7 @@ class InvalidRelativeSpaceTests(unittest.TestCase):
     def test_unavailable_profiles_keep_previous(self):
         good = rule(profile(), "--p")
         relative = "color(from red --p 1 0 0)"
-        for css in (rule(profile()[:-1], "--p"), rule(profile() + bytes(24576), "--p"),
+        for css in (rule(profile().replace(b"mntr", b"xxxx"), "--p"), rule(profile() + bytes(24576), "--p"),
                     "@color-profile --p{src:url(https://example.invalid/p.icc)}",
                     "@container (min-width: 1px) {" + good + "}"):
             self.assertEqual(rows([relative], css), [FALLBACK])

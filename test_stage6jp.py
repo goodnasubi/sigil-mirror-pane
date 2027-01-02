@@ -4,7 +4,6 @@ import unittest
 
 from kagami import LAB_D50, _icc_profile, _parse_color_to_srgb
 from test_stage6if import rule
-from test_stage6ij import FALLBACK
 from test_stage6ik import rows
 from test_stage6il import gray
 from test_stage6im import b2a
@@ -49,7 +48,7 @@ class LabWhiteTests(unittest.TestCase):
         css = rule(sample(), "--labpcs").replace("rendering-intent: perceptual", "")
         color = ["color(--labpcs 0.5 0.5 0.5)"]
         self.assertEqual(rows(color, css), ["#636363"])
-        self.assertEqual(rows(color, rule(sample()[:-1], "--labpcs")), [FALLBACK])
+        self.assertEqual(rows(color, rule(sample()[:-1], "--labpcs")), ["#000000"])
 
     def test_d_tags(self):
         for number, intent in zip(b"0123", (PERCEPTUAL, RELATIVE, SATURATION, ABS)):
