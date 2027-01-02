@@ -77,7 +77,8 @@ class OtherDeviceLutTests(unittest.TestCase):
                 values = [.125, .25, .375]
                 self.check_vector(forward(values), [v * 65535 / 32768 * k for v, k in zip(values, SCALE)])
                 self.check_vector(back(SCALE), [32768 / 65535] * 3)
-                self.assertEqual(rows(["color(--test 1 0 0)"], rule(data)), [FALLBACK])
+                # 段6kf: perceptual が選ぶ 0 番は規定より短いので無効色。
+                self.assertEqual(rows(["color(--test 1 0 0)"], rule(data)), ["#000000"])
 
     def test_broken_and_mismatched(self):
         matrix = (32768, *IDENTITY[1:])
@@ -87,11 +88,13 @@ class OtherDeviceLutTests(unittest.TestCase):
                 forward, back = _icc_profile(lut(space=space, extra=[(b"B2A0", b2a(outputs=4))]))
                 self.assertIsNone(back)
                 self.check_vector(forward([0, 0, 0]), [0, 0, 0])
-                for data in (lut(space=space, inputs=4), lut(space=space, matrix=matrix)):
-                    self.assertEqual(rows(["color(--x 1 0 0)"], rule(data, "--x")), [FALLBACK])
+                # 段6kf: 順表のチャンネル数違いは無効色。
+                self.assertEqual(rows(["color(--x 1 0 0)"], rule(lut(space=space, inputs=4), "--x")), ["#000000"])
+                self.assertEqual(rows(["color(--x 1 0 0)"], rule(lut(space=space, matrix=matrix), "--x")),
+                                 [FALLBACK])
 
     def test_unsupported(self):
-        # 1CLR（主要 CMM 受理）と LUT を持たない行列型は判定保留、規格外署名と版4の LMS は段6kb で無効色。
+        # 1CLR（主要 CMM 受理）と 規格外署名と版4の LMS は段6kb、LUT を持たない行列型は段6kf で無効色。
         self.assertEqual(rows(["color(--x 1 0 0)"], rule(lut(space=b"1CLR"), "--x")), [FALLBACK])
         for space in (b"MCH3", b"LMS "):
             with self.subTest(space=space):
@@ -100,7 +103,7 @@ class OtherDeviceLutTests(unittest.TestCase):
             with self.subTest(space=space, kind="matrix"):
                 data = bytearray(profile())
                 data[16:20] = space
-                self.assertEqual(rows(["color(--x 1 0 0)"], rule(bytes(data), "--x")), [FALLBACK])
+                self.assertEqual(rows(["color(--x 1 0 0)"], rule(bytes(data), "--x")), ["#000000"])
 
 
 if __name__ == "__main__":

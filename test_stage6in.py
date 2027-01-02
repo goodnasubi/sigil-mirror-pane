@@ -119,7 +119,8 @@ class GrayLutTests(unittest.TestCase):
 
     def test_invalid_a2b(self):
         self.check([("color(--z .5)", "#000000")], rule(data(b2a())[:-4], "--z"))
-        self.check([("color(--z .5)", FALLBACK)], rule(lut(3, space=b"GRAY"), "--z"))
+        # 段6kf: 版4以下の変換タグの不備は無効色。
+        self.check([("color(--z .5)", "#000000")], rule(lut(3, space=b"GRAY"), "--z"))
         # 段6kc: 不正な PCS は無効色。
         self.check([("color(--z .5)", "#000000")], rule(data(pcs=b"Luv "), "--z"))
 

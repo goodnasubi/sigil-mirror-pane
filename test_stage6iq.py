@@ -78,8 +78,8 @@ class IntentTests(unittest.TestCase):
         for extra, expected in [
             ([], ["#ff0000", "#0000ff"]),
             ([(b"A2B1", primary(1))], ["#00ff00", "#00ff00"]),
-            ([(b"A2B1", bytes(8))], [FALLBACK, FALLBACK]),
-            ([(b"A2B1", A2B_GRAY_MAB)], [FALLBACK, FALLBACK]),
+            ([(b"A2B1", bytes(8))], ["#000000", FALLBACK]),
+            ([(b"A2B1", A2B_GRAY_MAB)], ["#000000", FALLBACK]),
             ([(b"B2A1", bytes(8))], ["#ff0000", FALLBACK]),
             ([(b"B2A1", MBA_GRAY)], ["#ff0000", FALLBACK]),
         ]:

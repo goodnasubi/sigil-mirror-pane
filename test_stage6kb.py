@@ -117,17 +117,23 @@ class DataColorSpaceTests(unittest.TestCase):
             "color(from red --a c m y k / 0)", "color(from red --a calc(c * 0.5) m y k)",
         ], css), [BLACK] * 4)
 
-    def test_deferred_unimplemented_data_spaces_unchanged(self):
+    def test_tag_failures_are_invalid(self):
+        # 段6kf: LUT の無い非 RGB の行列型、LUT のチャンネル数違い、壊れた A2B0 は無効色。
         v4_lut = lut(nodes=zeros)
-        v5_lut = v5(v4_lut)
-        deferred_cases = [
-            # 正当な ICC.1 署名だが未対応形式（行列型タグのみ）や 13〜15 色上限
+        batch_check(self, [
             ("v4-CMYK-matrix-only", with_space(profile(), b"CMYK", 4)),
             ("v4-CMY-matrix-only", with_space(profile(), b"CMY ", 4)),
             ("v4-3CLR-matrix-only", with_space(profile(), b"3CLR", 4)),
             ("v4-DCLR-13ch", with_space(v4_lut, b"DCLR", 4)),
             ("v4-ECLR-14ch", with_space(v4_lut, b"ECLR", 4)),
             ("v4-FCLR-15ch", with_space(v4_lut, b"FCLR", 4)),
+            ("v4-RGB-broken-A2B0", profile(extra=[(b"A2B0", bytes(12))])),
+        ], BLACK)
+
+    def test_deferred_unimplemented_data_spaces_unchanged(self):
+        v4_lut = lut(nodes=zeros)
+        v5_lut = v5(v4_lut)
+        deferred_cases = [
             # 正当な ICC.2（版5）署名だが非標準接続条件・13色以上・分光装置空間
             ("v5-LMS-d65", v5(lut(space=b"LMS ", nodes=zeros), illuminant=(0xf351, 0x10000, 0x116cc))),
             ("v5-LMS-spectral-pcs", v5(lut(space=b"LMS ", nodes=zeros), spectral=b"rs\x00\x1f")),
@@ -145,8 +151,6 @@ class DataColorSpaceTests(unittest.TestCase):
             ("v5-1CLR", with_space(v5_lut, b"1CLR")),
             ("v6-xxxx", with_space(profile(), b"xxxx", 6)),
             ("v6-mc3", with_space(v4_lut, b"mc\x00\x03", 6)),
-            # 範囲外: タグ内部失敗（データ色空間は正当な RGB）
-            ("v4-RGB-broken-A2B0", profile(extra=[(b"A2B0", bytes(12))])),
         ]
         for label, data in deferred_cases:
             with self.subTest(direct=label):
@@ -198,7 +202,7 @@ class DataColorSpaceTests(unittest.TestCase):
     def test_precedence_syntax_and_composition(self):
         good = named(profile())
         bad = named(with_space(profile(), b"xxxx", 4))
-        deferred_cmyk = named(with_space(profile(), b"CMYK", 4), "--a", "c, m, y, k")
+        deferred_cmyk = named(with_space(v5(profile()), b"CMYK"), "--a", "c, m, y, k")
         deferred_v5_rs = named(v5(lut(space=b"rs\x00\x03", nodes=zeros)))
 
         # 同名後勝ち・レイヤー優先順位・保留候補は有効な登録を上書きしない

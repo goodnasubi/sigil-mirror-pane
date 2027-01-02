@@ -15,7 +15,7 @@ import struct
 import unittest
 
 from kagami import layout
-from test_stage6if import RGB, profile, rule
+from test_stage6if import RGB, profile, rule, held_profile, version5
 
 
 GAMMA2 = struct.pack(">4s4xIH", b"curv", 1, 512)
@@ -174,7 +174,7 @@ class CustomInterpolationSpaceTests(unittest.TestCase):
         self.assertEqual(fills[-1][4], "#4000bf")
 
     def test_invalid_profiles_and_non_invertible_trc(self):
-        lut = rule(profile(extra=((b"A2B0", b"mft2" + bytes(12)),)), "--lut")
+        lut = rule(version5(profile(extra=((b"A2B0", b"mft2" + bytes(12)),))), "--lut")
         cmyk = bytearray(profile())
         cmyk[16:20] = b"CMYK"
         singular = rule(profile(columns=(RGB[0], RGB[0], RGB[2])), "--singular")
@@ -183,7 +183,7 @@ class CustomInterpolationSpaceTests(unittest.TestCase):
         # para 型 3 で接続点が逆転 (c=1, d=0.5 → y_lin=0.5; (a*d+b)^2 = 0.25 → y_lin > y_pow)
         para_rev = struct.pack(">4s4xH2x5i", b"para", 3, *(round(v * 65536) for v in (2.0, 1.0, 0.0, 1.0, 0.5)))
         bad_profiles = (
-            rule(profile().replace(b"RGB ", b"CMYK"), "--broken")
+            rule(held_profile(), "--broken")
             + rule(bytes(cmyk), "--cmyk")
             + lut
             + rule(profile() + bytes(24576), "--big")
