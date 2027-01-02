@@ -1516,15 +1516,38 @@ def _icc_valid_spectral_pcs(spectral):
     return spectral[:2] in _ICC_SPECTRAL_PREFIXES and any(spectral[2:4])
 
 
+def _icc_valid_spectral_range(data):
+    # 段6ke: 分光 PCS の波長範囲（104:110）と双分光の波長範囲（110:116）。
+    # iccDEV の CheckHeader が CriticalError とする組だけを不正にする。署名は検査済み。
+    prefix = data[100:102]
+    channels = int.from_bytes(data[102:104], "big")
+
+    def read(offset):
+        start, end, steps = struct.unpack_from(">eeH", data, offset)
+        return steps, steps >= 2 and math.isfinite(start) and math.isfinite(end) and end > start
+
+    steps, ok = read(104)
+    if prefix in (b"rs", b"ts", b"es"):
+        return ok and channels == steps and not any(data[110:116])
+    bisteps, biok = read(110)
+    # sm（疎行列）の署名の数はステップ数の積と照合しない。
+    return ok and biok and (prefix == b"sm" or channels == steps * bisteps)
+
+
 def _icc_valid_pcs(data):
     # 段6kc・6kd: 許可4クラス（DeviceLink ではない）の PCS は ICC.1 7.2 で XYZ か Lab。
-    # ICC.2（版5）は正当な分光 PCS 署名（100:104）がある場合に限りゼロも認める。
-    # 版6以上と PCS 非ゼロ時の分光 PCS 欄は保留・既存挙動を残す。
+    # ICC.2（版5）は分光 PCS がある場合に限りゼロも認める。
+    # 段6ke: 版5の非ゼロの分光 PCS 欄は PCS の値によらず署名と波長範囲を照合する。
+    # 版4以下の予約域は無視し、版6以上は保留へ残す。
     version = data[8]
     pcs = bytes(data[20:24])
-    if version > 5 or pcs in (b"XYZ ", b"Lab "):
+    if version > 5:
         return True
-    return version == 5 and pcs == bytes(4) and _icc_valid_spectral_pcs(bytes(data[100:104]))
+    if version == 5 and any(data[100:104]):
+        return (pcs in (b"XYZ ", b"Lab ", bytes(4))
+                and _icc_valid_spectral_pcs(bytes(data[100:104]))
+                and _icc_valid_spectral_range(data))
+    return pcs in (b"XYZ ", b"Lab ")
 
 
 def _icc_standard_svcn(tag):

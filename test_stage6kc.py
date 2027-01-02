@@ -49,7 +49,7 @@ INVALID = {
     "v5-nc3": v5(lut(space=ncsig(3), pcs=ncsig(3), nodes=zeros)),
 }
 DEFERRED = {
-    "v5-zero-spectral": header(V5, bytes(4), spectral=b"rs\x00\x1f"),
+    "v5-zero-spectral": v5(header(V5, bytes(4)), spectral=b"rs\x00\x1f"),
     "v6-zero": header(profile(), bytes(4), 6),
     "v6-xxxx": header(profile(), b"xxxx", 6),
 }
