@@ -180,7 +180,7 @@ class LutProfileTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertEqual(rows(["color(--x 1 0 0)"], rule(data, "--x")), [FALLBACK])
         self.assertEqual(rows(["color(--x 1 0 0)"],
-                              "@color-profile --x{src:url(https://example.invalid/p.icc)}"), [FALLBACK])
+                              "@color-profile --x{src:url(https://example.invalid/p.icc)}"), ["#000000"])
 
 
 if __name__ == "__main__":

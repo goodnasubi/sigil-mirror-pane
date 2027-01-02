@@ -65,8 +65,7 @@ class UndefinedProfileTests(unittest.TestCase):
 
     def test_unavailable_profiles_and_candidate_limit(self):
         good = rule(profile(), "--p")
-        for css in (rule(profile().replace(b"RGB ", b"CMYK"), "--p"), rule(profile() + bytes(24576), "--p"),
-                    "@color-profile --p{src:url(https://example.invalid/p.icc)}"):
+        for css in (rule(profile().replace(b"RGB ", b"CMYK"), "--p"), rule(profile() + bytes(24576), "--p")):
             self.assertEqual(rows(["color(--p 1)", "color(--P 1)"], css), [FALLBACK, BLACK])
             self.assertEqual(rows(["color(--p 1 0 0)"], good + css), ["#ff0000"])
         self.assertEqual(rows(["color(--missing 1)"], good * 16), [BLACK])

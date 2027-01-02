@@ -1370,7 +1370,7 @@ _ICC_ALLOWED_CLASSES = (b"scnr", b"mntr", b"prtr", b"spac")
 
 
 class _InvalidICC(ValueError):
-    """構造破損または CSS が許可しないクラス。未対応機能・上限超過とは区別する。"""
+    """未ロード・復号失敗・構造破損・CSS が許可しないクラス。未対応機能・上限超過とは区別する。"""
 
 
 def _icc_tags(data):
@@ -2312,6 +2312,24 @@ def _profile_components(value, count=3):
     return names
 
 
+def _profile_bytes(url):
+    if not url or len(url) > ICC_URL_LIMIT:
+        raise ValueError
+    # 段6ka: 外部 URL は取得せず、未ロードとして扱う。
+    if url[:5].lower() != "data:":
+        raise _InvalidICC
+    header, separator, payload = url[5:].partition("#")[0].partition(",")
+    if not separator:
+        raise _InvalidICC
+    try:
+        raw = re.sub(rb"%([0-9a-fA-F]{2})", lambda m: bytes([int(m[1], 16)]), payload.encode("ascii"))
+        if re.search(r"; *base64$", header.strip(" \t\n\r\f"), re.I | re.ASCII):
+            raw = base64.b64decode(raw, validate=True)
+    except ValueError as error:  # 非 ASCII または不正な Base64
+        raise _InvalidICC from error
+    return raw
+
+
 def _embedded_profile(block):
     intent = "relative-colorimetric"
     declared = []
@@ -2329,16 +2347,8 @@ def _embedded_profile(block):
                                  value.strip(), re.I)
             if match:
                 url = next(v for v in match.groups() if v is not None)
-    if not url or len(url) > ICC_URL_LIMIT or url[:5].lower() != "data:":
-        raise ValueError
-    header, separator, payload = url[5:].partition("#")[0].partition(",")
-    if not separator:
-        raise ValueError
-    raw = re.sub(rb"%([0-9a-fA-F]{2})", lambda m: bytes([int(m[1], 16)]), payload.encode("ascii"))
-    if re.search(r"; *base64$", header.strip(" \t\n\r\f"), re.I | re.ASCII):
-        raw = base64.b64decode(raw, validate=True)
     try:
-        convert, inverse = _icc_profile(raw, intent)
+        convert, inverse = _icc_profile(_profile_bytes(url), intent)
     except _InvalidICC:
         # 段6ju: 成分名は記述子で決まる。ICC の成分数は使わず、上限は装置色の 15。
         names = None

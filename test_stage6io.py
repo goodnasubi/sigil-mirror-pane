@@ -396,7 +396,7 @@ class MabForwardTests(unittest.TestCase):
                 self.assertEqual(rows(["color(--x 1 0 0)"], rule(data, "--x")), [FALLBACK])
         self.assertEqual(
             rows(["color(--x 1 0 0)"], "@color-profile --x{src:url(https://example.invalid/p.icc)}"),
-            [FALLBACK],
+            ["#000000"],
         )
 
 

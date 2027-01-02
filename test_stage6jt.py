@@ -91,7 +91,6 @@ class InvalidRelativeSpaceTests(unittest.TestCase):
         good = rule(profile(), "--p")
         relative = "color(from red --p 1 0 0)"
         for css in (rule(profile().replace(b"RGB ", b"CMYK"), "--p"), rule(profile() + bytes(24576), "--p"),
-                    "@color-profile --p{src:url(https://example.invalid/p.icc)}",
                     "@container (min-width: 1px) {" + good + "}"):
             self.assertEqual(rows([relative], css), [FALLBACK])
         # 17 件目以降は名前を収集しないので、未登録名の判定を保留する。
