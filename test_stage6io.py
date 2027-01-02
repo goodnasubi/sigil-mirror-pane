@@ -393,7 +393,9 @@ class MabForwardTests(unittest.TestCase):
         self.assertGreater(len(bad["too-big"]), 24576)
         for name, data in bad.items():
             with self.subTest(name=name):
-                self.assertEqual(rows(["color(--x 1 0 0)"], rule(data, "--x")), [FALLBACK])
+                # 段6kc: 不正な PCS は無効色。
+                want = "#000000" if name == "bad-pcs" else FALLBACK
+                self.assertEqual(rows(["color(--x 1 0 0)"], rule(data, "--x")), [want])
         self.assertEqual(
             rows(["color(--x 1 0 0)"], "@color-profile --x{src:url(https://example.invalid/p.icc)}"),
             ["#000000"],

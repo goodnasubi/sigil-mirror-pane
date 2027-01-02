@@ -1371,7 +1371,7 @@ _ICC_ALLOWED_CLASSES = (b"scnr", b"mntr", b"prtr", b"spac")
 
 
 class _InvalidICC(ValueError):
-    """未ロード・復号失敗・構造破損・CSS が許可しないクラス・不正なデータ色空間。未対応機能・上限超過とは区別する。"""
+    """未ロード・復号失敗・構造破損・CSS が許可しないクラス・不正なデータ色空間・PCS。未対応機能・上限超過とは区別する。"""
 
 
 def _icc_tags(data):
@@ -1403,6 +1403,9 @@ def _icc_tags(data):
         raise _InvalidICC
     # 段6kb: 許可4クラスのデータ色空間署名が ICC.1/ICC.2 上で不正なら無効色にする。
     if not _icc_valid_data_space(data):
+        raise _InvalidICC
+    # 段6kc: 許可4クラスの PCS 署名が ICC.1/ICC.2 上で不正なら無効色にする。
+    if not _icc_valid_pcs(data):
         raise _InvalidICC
     return tags
 
@@ -1505,6 +1508,16 @@ def _icc_valid_data_space(data):
         if device[:2] == b"nc":
             return bool(int.from_bytes(device[2:4], "big"))
     return False
+
+
+def _icc_valid_pcs(data):
+    # 段6kc: 許可4クラス（DeviceLink ではない）の PCS は ICC.1 7.2 で XYZ か Lab。
+    # ICC.2（版5）は分光 PCS（100:104）がある場合に限りゼロも認める。版6以上は保留へ残す。
+    version = data[8]
+    pcs = bytes(data[20:24])
+    if version > 5 or pcs in (b"XYZ ", b"Lab "):
+        return True
+    return version == 5 and pcs == bytes(4) and any(data[100:104])
 
 
 def _icc_standard_svcn(tag):

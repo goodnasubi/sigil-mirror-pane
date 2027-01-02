@@ -170,7 +170,6 @@ class LutProfileTests(unittest.TestCase):
             "entries": lut(curve=(0,)),
             "long": lut(pad=bytes(4)),
             "gray": lut(space=b"GRAY"),
-            "pcs": lut(pcs=b"Luv "),
             "short-tag": lut(extra=[(b"A2B1", bytes(8))]).replace(b"A2B0", b"A2B9").replace(b"A2B1", b"A2B0"),
             # CMYK の lut16 は格子 9 点で 24,576 バイトを超える。
             "too-big": lut(4, cmyk, grid=9),
@@ -179,6 +178,8 @@ class LutProfileTests(unittest.TestCase):
         for name, data in bad.items():
             with self.subTest(name=name):
                 self.assertEqual(rows(["color(--x 1 0 0)"], rule(data, "--x")), [FALLBACK])
+        # 段6kc: 不正な PCS は無効色。
+        self.assertEqual(rows(["color(--x 1 0 0)"], rule(lut(pcs=b"Luv "), "--x")), ["#000000"])
         self.assertEqual(rows(["color(--x 1 0 0)"],
                               "@color-profile --x{src:url(https://example.invalid/p.icc)}"), ["#000000"])
 

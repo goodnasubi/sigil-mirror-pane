@@ -1367,3 +1367,22 @@
 - 波及と構文区別: 無効なデータ色空間の登録は段6jr〜6ka の無効プロファイルと同一経路（`_InvalidICC`）を通り、構文が正当な絶対色・相対色（`components` の成分名・`/ 0`・`/ none` を含む）は `#000000` となって `color-mix()` の入力・`light-dark()` の選択枝・継承・`currentcolor`・背景・枠へ波及する。構文誤り・未宣言成分名・`color-mix(in --a, …)` の補間色空間指定は宣言無効で直前宣言を残す。同名定義はレイヤー優先順位の下で文書順の後勝ち、判定保留候補は既存の有効登録を上書きしない。
 - 隔離・外部 URL 取得なし・各上限（URL 32,768 文字・復号後 24,576 バイト・定義候補 16 件・タグ 128 件）は変更しない。未対応色空間の変換の新規実装も行わない。
 - 回帰試験は `test_stage6kb.py`。規格外署名や版4以下の `LMS `/`nc`、装置色空間欄の `mc`、0成分 `nc` に `#000080` を期待していた既存試験（`test_stage6iv.py`・`6iw`・`6ix`・`6iy`・`6ji`）の該当期待値を `#000000` へ更新した（`1CLR`・版5分光署名・行列タグのみの CMYK 等は引き続き `#000080`）。範囲外（PCS 側未対応の扱い変更、タグ内部失敗の invalid 化、`@container` 内定義の適用、成分名・数値定数名の束縛変更、未対応 ICC 機能の新規実装）は変更していない。
+
+## 段6kc　PCS 側が未対応・不正のプロファイルを参照する色の使用値
+
+着手時の main（`e4117c9`）で、直前に `rgb(0 0 128)` を置いた `color(--a 1 0 0)` と `color(from red --a 0.5 0.5 0.5)` は、下表のどの小区分も `#000080` だった。
+
+| 小区分（版 `data[8]`、PCS `data[20:24]`） | 本段の両使用値 | 判断・再検討条件 |
+| --- | --- | --- |
+| 版4以下で `XYZ `・`Lab ` 以外（ゼロ、`xxxx`、小文字 `xyz `/`lab `、`RGB `、`Luv `、`LMS `。分光 PCS 欄が非ゼロでも同じ） | `#000000` | ICC.1:2022 7.2 は DeviceLink 以外の PCS を PCSXYZ か PCSLAB に限る。CSS が許可する4クラスはすべて DeviceLink ではないので無効。 |
+| 版5で PCS がゼロ、分光 PCS（`data[100:104]`）もゼロ | `#000000` | 接続先が無い。`iccDEV` の `CheckHeader` も拒否する。 |
+| 版5で `XYZ `・`Lab `・ゼロ以外（`xxxx`、`LMS `、`nc0003` など） | `#000000` | 許可4クラスでは ICC.2 でも PCS にできない（`iccDEV` は装置色空間の PCS を DeviceLink・MultiplexLink にだけ認める）。 |
+| 版5で PCS がゼロ、分光 PCS が非ゼロ | `#000080` | ICC.2 の分光接続として正当で、Kagami が未対応。分光 PCS 欄の値は検証しない。**再検討条件**: 分光接続を実装するか、分光 PCS 署名の正否まで判定する場合。 |
+| 版6以上 | `#000080` | 将来版の PCS は判定できない（段6kb のデータ色空間と同じ）。**再検討条件**: 将来のメジャー版の規格が公開された場合。 |
+
+- 仕様照合: [CSS Color 5 原稿](https://github.com/w3c/csswg-drafts/blob/main/css-color-5/Overview.bs) はプロファイルが有効である条件を「ICC プロファイルとして解析でき、Input・Display・Output・ColorSpace のいずれかである」とし、無効なプロファイルを参照する色は invalid color、[CSS Color 4 原稿](https://github.com/w3c/csswg-drafts/blob/main/css-color-4/Overview.bs) の使用値は不透明な黒。ICC.1・ICC.2 の本文はこの環境から直接取得できないため、ICC の参照実装 [iccDEV の CheckHeader](https://github.com/InternationalColorConsortium/iccDEV/blob/master/IccProfLib/IccProfile.cpp) を代替の照合先とした。
+- 判定は `_icc_tags` の中で、安全上限・外部構造・クラス・データ色空間の検査の後に行う。データ色空間が正当な未対応形式（行列タグだけの `CMYK` など）でも、PCS が不正なら無効色。
+- 扱いは段6jr〜6kb の無効色と同じで、絶対色・相対色が黒になり、`color-mix()` の入力・`light-dark()`・継承・`currentcolor`・背景・枠に反映する。構文の誤りと `color-mix(in --a, …)` は直前の宣言を残す。同名は後勝ち。
+- 安全上限超過、定義候補16件超、`@container` 内だけの定義、タグ内部失敗の判定保留は変えない。PCS の変換の新規実装はせず、外部 URL を取得せず、隔離と各上限も変えない。
+- 回帰試験は `test_stage6kc.py`。不正な PCS に `#000080` を期待していた `test_stage6ij.py`・`6il`・`6in`・`6io`・`6ix`・`6iy`・`6kb` は、黒の期待値に差し替えた。
+

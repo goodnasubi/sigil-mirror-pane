@@ -77,7 +77,6 @@ class GrayProfileTests(unittest.TestCase):
         bad = {
             "no-ktrc": gray(tag=b"gTRC"),
             "matrix-tags": bytes(matrix_gray),
-            "pcs": gray(pcs=b"Luv "),
             "curve": gray(b"curv" + bytes(4) + b"xxxx"),
             "range": gray(struct.pack(">4s4xHHiiii", b"para", 2, 0, 65536, 65536, 0, 65536)),
             "a2b0": gray(extra=[(b"A2B0", b"mft2" + bytes(44))]),
@@ -87,6 +86,8 @@ class GrayProfileTests(unittest.TestCase):
         for name, data in bad.items():
             with self.subTest(name=name):
                 self.check([("color(--x .5)", FALLBACK)], rule(data, "--x"))
+        # 段6kc: 不正な PCS は無効色。
+        self.check([("color(--x .5)", "#000000")], rule(gray(pcs=b"Luv "), "--x"))
 
 
 if __name__ == "__main__":

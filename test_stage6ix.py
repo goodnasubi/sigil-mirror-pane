@@ -165,7 +165,7 @@ class LmsLutTests(unittest.TestCase):
         }
         for name, data in cases.items():
             with self.subTest(name=name):
-                want = "#000000" if name == "mcs" else FALLBACK
+                want = "#000000" if name in ("mcs", "pcs-lms") else FALLBACK
                 self.assertEqual(rows(["color(--x 1 0 0)"], rule(data, "--x")), [want])
 
     def test_broken_reverse_keeps_forward(self):

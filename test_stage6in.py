@@ -119,10 +119,9 @@ class GrayLutTests(unittest.TestCase):
 
     def test_invalid_a2b(self):
         self.check([("color(--z .5)", "#000000")], rule(data(b2a())[:-4], "--z"))
-        for name, broken in (("inputs", lut(3, space=b"GRAY")),
-                             ("pcs", data(pcs=b"Luv "))):
-            with self.subTest(name=name):
-                self.check([("color(--z .5)", FALLBACK)], rule(broken, "--z"))
+        self.check([("color(--z .5)", FALLBACK)], rule(lut(3, space=b"GRAY"), "--z"))
+        # 段6kc: 不正な PCS は無効色。
+        self.check([("color(--z .5)", "#000000")], rule(data(pcs=b"Luv "), "--z"))
 
     def test_direct_css_color_with_one_component(self):
         # PR #521 の所見1: 内部の色解析へ直接渡しても ValueError にしない。
