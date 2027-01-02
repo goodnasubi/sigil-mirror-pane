@@ -1250,6 +1250,7 @@ def oklab_to_rgb(lightness, a_axis, b_axis):
 
 # 段6if。文書上限とは独立に、復号・タグ検査に使う作業量を制限する。
 ICC_URL_LIMIT = 32768
+_URL_TRIM = "".join(map(chr, range(0x21)))
 ICC_BYTE_LIMIT = 24576
 ICC_RULE_LIMIT = 16
 ICC_TAG_LIMIT = 128
@@ -2315,6 +2316,7 @@ def _profile_components(value, count=3):
 def _profile_bytes(url):
     if not url or len(url) > ICC_URL_LIMIT:
         raise ValueError
+    url = url.strip(_URL_TRIM).replace("\t", "").replace("\n", "").replace("\r", "")
     # 段6ka: 外部 URL は取得せず、未ロードとして扱う。
     if url[:5].lower() != "data:":
         raise _InvalidICC
@@ -2324,7 +2326,13 @@ def _profile_bytes(url):
     try:
         raw = re.sub(rb"%([0-9a-fA-F]{2})", lambda m: bytes([int(m[1], 16)]), payload.encode("ascii"))
         if re.search(r"; *base64$", header.strip(" \t\n\r\f"), re.I | re.ASCII):
-            raw = base64.b64decode(raw, validate=True)
+            # Fetch の forgiving-base64。余分な = や途中の = は許さない。
+            raw = raw.translate(None, b" \t\n\f\r")
+            if len(raw) % 4 == 0:
+                raw = raw.removesuffix(b"=").removesuffix(b"=")
+            if len(raw) % 4 == 1 or b"=" in raw:
+                raise ValueError
+            raw = base64.b64decode(raw + b"=" * (-len(raw) % 4), validate=True)
     except ValueError as error:  # 非 ASCII または不正な Base64
         raise _InvalidICC from error
     return raw

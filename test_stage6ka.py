@@ -1,5 +1,6 @@
 """段6ka　未ロードと復号失敗は無効色。安全上限による検査打ち切りは保留。"""
 
+import base64
 import unittest
 from unittest.mock import patch
 
@@ -31,6 +32,18 @@ LIMITS = {
 
 
 class ProfileSourceTests(unittest.TestCase):
+    def test_forgiving_data_url(self):
+        data = profile(extra=[(b"test", bytes(8))])
+        payload = base64.b64encode(data).decode("ascii")
+        self.assertTrue(payload.endswith("="))
+        prefix = "data:;base64,"
+        for url in (prefix + payload.rstrip("="), prefix + payload[:5] + "%20%0A" + payload[5:],
+                    " " + prefix + payload + " ", "da\tta:;base64," + payload):
+            with self.subTest(url=url[:24]):
+                self.assertEqual(rows(VALUES, source(url)), RED)
+        for invalid in (payload + "=", payload[:5] + "%0B" + payload[5:]):
+            self.assertEqual(rows(VALUES, source(prefix + invalid)), [BLACK] * 2)
+
     def test_unloaded(self):
         with patch("socket.getaddrinfo") as dns, patch("socket.socket.connect") as connect:
             for css in (EXTERNAL, DECODE, source("data:no-comma"), source("data:,é")):
