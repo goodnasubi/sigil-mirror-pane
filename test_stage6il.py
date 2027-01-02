@@ -80,7 +80,6 @@ class GrayProfileTests(unittest.TestCase):
             "curve": gray(b"curv" + bytes(4) + b"xxxx"),
             "range": gray(struct.pack(">4s4xHHiiii", b"para", 2, 0, 65536, 65536, 0, 65536)),
             "a2b0": gray(extra=[(b"A2B0", b"mft2" + bytes(44))]),
-            "b2a0": gray(extra=[(b"B2A0", bytes(12))]),
             "big": gray() + bytes(24576),
         }
         for name, data in bad.items():
@@ -88,6 +87,10 @@ class GrayProfileTests(unittest.TestCase):
                 # 段6kf: 欠落・チャンネル数違い・規定より短いタグは無効色。
                 want = "#000000" if name in ("no-ktrc", "matrix-tags", "curve", "a2b0") else FALLBACK
                 self.check([("color(--x .5)", want)], rule(data, "--x"))
+        # 段6kh: 逆方向の表だけなら順変換は kTRC を使う。
+        value = "color(--x .5)"
+        self.assertEqual(rows([value], rule(gray(extra=[(b"B2A0", bytes(12))]), "--x")),
+                         rows([value], rule(gray(), "--x")))
         # 段6kc: 不正な PCS は無効色。
         self.check([("color(--x .5)", "#000000")], rule(gray(pcs=b"Luv "), "--x"))
 

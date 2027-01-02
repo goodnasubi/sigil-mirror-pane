@@ -86,6 +86,8 @@ INVALID = {
     "lut-inputs": a2b(lut_tag(inputs=4)),
     "lut-outputs": a2b(lut_tag(outputs=4)),
     "lut-rgb-as-cmyk": a2b(LUT, space=b"CMYK"),
+    # 段6kh: 指定 intent の表も A2B0 も行列型タグも無い。
+    "other-intent-only": a2b(LUT, space=b"CMYK", name=b"A2B2"),
 }
 
 DEFERRED = {
@@ -96,7 +98,6 @@ DEFERRED = {
     "para-unknown-function": matrix(rTRC=b"para" + bytes(4) + struct.pack(">HHi", 5, 0, 65536)),
     "curv-zero-gamma": matrix(rTRC=b"curv" + bytes(4) + struct.pack(">IH", 1, 0)),
     "lut-padding": a2b(LUT[:11] + b"\1" + LUT[12:]),
-    "other-intent-only": a2b(LUT, space=b"CMYK", name=b"A2B2"),
     "v5-missing-rTRC": v5(matrix(drop=(b"rTRC",))),
     "v5-trc-type": v5(matrix(gTRC=XYZ)),
     "v6-missing-rTRC": matrix(version=6, drop=(b"rTRC",)),

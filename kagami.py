@@ -2309,8 +2309,9 @@ def _icc_check_forward(data, tags, forward):
             raise _InvalidICC
         _icc_check_lut(forward, data[20:24])
         return
-    # 指定の rendering-intent に使えない別の表があるだけなら、欠落とは扱わない。
-    if any(name[:3] in (b"A2B", b"D2B") for name in tags):
+    # 段6kh: ICC.1 の優先順は指定 intent の表 → A2B0 → 行列型・GRAY の色材タグ。
+    # 別の intent の A2B は使わない。版4の D2B は未実装なので保留する。
+    if any(name[:3] == b"D2B" for name in tags):
         return
     if data[16:20] == b"GRAY":
         columns, curves = (), (b"kTRC",)
@@ -2378,9 +2379,23 @@ def _icc_transforms(data, tags, intent, standard, lab_white):
         except (KeyError, ValueError, OverflowError, struct.error):
             inverse = None
         return convert, inverse
+    # 段6kh: 版4以下は、順方向に使わない別 intent の A2B と逆方向の表があっても
+    # 行列型・GRAY に代替する。版5以上と D2B があるものは各関数が保留する。
+    unused = (b"A2B", b"B2A", b"B2D") if data[8] <= 4 else ()
+    fallback = {name: tag for name, tag in tags.items() if name[:3] not in unused}
     if data[16:20] == b"GRAY":
-        return _icc_gray(data, tags, lab_white), None
-    return _icc_matrix(data, tags)
+        return _icc_gray(data, fallback, lab_white), None
+    convert, inverse = _icc_matrix(data, fallback)
+    # 逆方向は B2D（未実装）、B2A の順に行列の逆より優先する。
+    reverse = tags.get(b"B2A" + suffix, tags.get(b"B2A0"))
+    if any(name[:3] == b"B2D" for name in tags):
+        inverse = None
+    elif reverse is not None:
+        try:
+            inverse = _icc_lut_inverse(data, reverse, 3, lab_white)
+        except (KeyError, ValueError, OverflowError, struct.error):
+            inverse = None
+    return convert, inverse
 
 
 def _icc_gray(data, tags, lab_white):

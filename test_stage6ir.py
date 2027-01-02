@@ -91,5 +91,6 @@ class WhitePointTests(unittest.TestCase):
         data = bytearray(icc_profile(primary(1), extra=[(b"B2A1", b2a())]))
         data[132:136] = b"A2B1"
         css = rule(bytes(data), "--abs")
-        self.assertEqual(rows([WHITE], css), [FALLBACK])
+        # 段6kh: perceptual は A2B0 も行列型タグも無いので無効色。
+        self.assertEqual(rows([WHITE], css), ["#000000"])
         self.assertEqual(rows([WHITE], css.replace("perceptual", ABS)), ["#00ff00"])
