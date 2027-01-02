@@ -177,7 +177,9 @@ class LutProfileTests(unittest.TestCase):
         self.assertGreater(len(bad["too-big"]), 24576)
         for name, data in bad.items():
             with self.subTest(name=name):
-                self.assertEqual(rows(["color(--x 1 0 0)"], rule(data, "--x")), [FALLBACK])
+                # 段6kf: 欠落・チャンネル数違い・規定より短いタグは無効色。
+                want = "#000000" if name in ("matrix-cmyk", "inputs", "outputs", "gray", "short-tag") else FALLBACK
+                self.assertEqual(rows(["color(--x 1 0 0)"], rule(data, "--x")), [want])
         # 段6kc: 不正な PCS は無効色。
         self.assertEqual(rows(["color(--x 1 0 0)"], rule(lut(pcs=b"Luv "), "--x")), ["#000000"])
         self.assertEqual(rows(["color(--x 1 0 0)"],

@@ -7,7 +7,7 @@
 import unittest
 
 from kagami import layout
-from test_stage6if import profile, rule
+from test_stage6if import profile, rule, held_profile
 from test_stage6ik import FALLBACK, rows
 from test_stage6jq import with_class
 
@@ -103,7 +103,7 @@ class ComponentKeywordTests(unittest.TestCase):
 
     def test_unavailable_profiles_keep_previous(self):
         named = forbidden(b"abst", "r, g, b", "--x")
-        broken = rule(profile().replace(b"RGB ", b"CMYK"), "--x").replace(
+        broken = rule(held_profile(), "--x").replace(
             "rendering-intent: perceptual", "components: r, g, b; rendering-intent: perceptual")
         for css in (broken,
                     "@container (min-width: 1px) {" + named + "}",

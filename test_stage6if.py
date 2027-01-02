@@ -28,6 +28,15 @@ def profile(columns=RGB, curve=b"curv" + bytes(8), extra=()):
     return bytes(data)
 
 
+def version5(data):
+    # 段6kf: 版4以下の変換タグの不備は無効色。判定保留の代表例は版5にする。
+    return data[:8] + b"\x05" + data[9:]
+
+
+def held_profile():
+    return version5(profile().replace(b"RGB ", b"CMYK"))
+
+
 def rule(data, name="--test"):
     url = "data:application/vnd.iccprofile;base64," + base64.b64encode(data).decode()
     return f"@color-profile {name} {{src:url({url}); rendering-intent: perceptual}}"
@@ -48,9 +57,9 @@ class ProfileTests(unittest.TestCase):
                     "@media print {" + red + "}", "@supports (unknown:test) {" + red + "}"):
             with self.subTest(css=css[:50]):
                 self.assertEqual(colors(css), ["#000000"] * 2)
-        for css in (rule(profile().replace(b"RGB ", b"CMYK")), red.replace("src:", "src:broken ")):
+        for css in (rule(held_profile()), red.replace("src:", "src:broken ")):
             self.assertEqual(colors(css), ["#000080", "#000000"])
-        self.assertEqual(colors(red + green + external + rule(profile().replace(b"RGB ", b"CMYK"))), ["#000000", "#000000"])
+        self.assertEqual(colors(red + green + external + rule(held_profile())), ["#000000", "#000000"])
         self.assertEqual(colors(red + "@layer low {" + green + "}"), ["#ff0000", "#000000"])
         self.assertEqual(colors("@media screen {@supports (color:red) {" + green + "}}"),
                          ["#00ff00", "#000000"])
@@ -84,8 +93,9 @@ class ProfileTests(unittest.TestCase):
         good = profile()
         broken = [good[:-1], good.replace(b"acsp", b"oops"), good.replace(b"bTRC", b"gTRC"),
                   good[:136] + bytes(4) + good[140:], good[:140] + bytes([255]) * 4 + good[144:]]
-        deferred = [good.replace(b"RGB ", b"CMYK"), good.replace(b"rXYZ", b"A2B0"),
-                    profile(extra=[(b"A2B0", bytes(12))]), profile(curve=b"curv" + bytes(4) + b"xxxx"),
+        deferred = [held_profile(), version5(good.replace(b"rXYZ", b"A2B0")),
+                    version5(profile(extra=[(b"A2B0", bytes(12))])),
+                    version5(profile(curve=b"curv" + bytes(4) + b"xxxx")),
                     profile(curve=b"para" + bytes(4) + b"xxxx"),
                     profile(extra=[(struct.pack(">I", i), bytes(8)) for i in range(123)]),
                     profile(extra=[(b"text", bytes(24576))]), good[:128] + bytes([255]) * 4 + good[132:]]

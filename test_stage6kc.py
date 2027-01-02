@@ -7,7 +7,7 @@
 import unittest
 
 from kagami import _InvalidICC, _icc_profile, _icc_tags, layout
-from test_stage6if import profile, rule
+from test_stage6if import version5, profile, rule
 from test_stage6ij import lut
 from test_stage6ik import FALLBACK, rows
 from test_stage6iw import zeros
@@ -81,7 +81,7 @@ class PcsTests(unittest.TestCase):
         for css in (named(bad + bytes(24576)),
                     "@container (min-width:1px){" + named(bad) + "}",
                     rule(profile(), "--other") * 16 + named(bad),
-                    named(profile(extra=[(b"A2B0", bytes(12))]))):
+                    named(version5(profile(extra=[(b"A2B0", bytes(12))])))):
             with self.subTest(css=css[:60]):
                 self.assertEqual(rows(VALUES, css), [FALLBACK, FALLBACK])
 

@@ -2241,6 +2241,45 @@ def _icc_profile(data, intent="relative-colorimetric"):
     return absolute, _icc_scale_input(inverse, scale, operator.truediv)
 
 
+def _icc_check_forward(data, tags, forward):
+    # 段6kf: 版4以下（ICC.1）の順変換に使うタグが、規定上あり得ない形なら無効色にする。
+    # 欠落・型違い・規定より短い・LUT のチャンネル数違いだけを扱う。予約域の非ゼロ・
+    # 余分な末尾・未知の関数型・値の異常は保留に残し、版5以上は型が拡張されるので見ない。
+    if data[8] > 4:
+        return
+    if forward is not None:
+        minimum = {b"mft1": 48, b"mft2": 52, b"mAB ": 32}.get(bytes(forward[:4]))
+        if (minimum is None or len(forward) < minimum
+                or forward[8] != _icc_device_channels(data[16:20]) or forward[9] != 3):
+            raise _InvalidICC
+        return
+    # 指定の rendering-intent に使えない別の表があるだけなら、欠落とは扱わない。
+    if any(name[:3] in (b"A2B", b"D2B") for name in tags):
+        return
+    if data[16:20] == b"GRAY":
+        columns, curves = (), (b"kTRC",)
+    elif data[16:24] == b"RGB XYZ ":
+        columns, curves = (b"rXYZ", b"gXYZ", b"bXYZ"), (b"rTRC", b"gTRC", b"bTRC")
+    else:
+        raise _InvalidICC
+    if any(name not in tags for name in columns + curves):
+        raise _InvalidICC
+    for name in columns:
+        if tags[name][:4] != b"XYZ " or len(tags[name]) < 20:
+            raise _InvalidICC
+    for name in curves:
+        tag = tags[name]
+        if tag[:4] not in (b"curv", b"para") or len(tag) < 12:
+            raise _InvalidICC
+        if tag[:4] == b"curv":
+            if len(tag) < 12 + 2 * struct.unpack_from(">I", tag, 8)[0]:
+                raise _InvalidICC
+        else:
+            kind, = struct.unpack_from(">H", tag, 8)
+            if kind <= 4 and len(tag) < 12 + 4 * (1, 3, 4, 5, 7)[kind]:
+                raise _InvalidICC
+
+
 def _icc_transforms(data, tags, intent, standard, lab_white):
     suffix = _ICC_INTENTS[intent]
 
@@ -2259,6 +2298,7 @@ def _icc_transforms(data, tags, intent, standard, lab_white):
     d2b, b2d = tags.get(d_names[b"D2B"]), tags.get(d_names[b"B2D"])
     # 順逆別に、指定表が欠落したときだけ perceptual に戻す。
     forward = tags.get(b"A2B" + suffix, tags.get(b"A2B0")) if d2b is None else d2b
+    _icc_check_forward(data, tags, forward)
     if forward is not None:
         if d2b is None and not readable(forward, b"A2B3"):
             raise ValueError

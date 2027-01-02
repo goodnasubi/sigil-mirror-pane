@@ -9,7 +9,7 @@ import struct
 import unittest
 
 from kagami import layout
-from test_stage6if import RGB, profile, rule
+from test_stage6if import RGB, profile, rule, held_profile, version5
 
 
 GAMMA = struct.pack(">4s4xIH", b"curv", 1, 512)
@@ -76,10 +76,10 @@ class CustomColorCompositeTests(unittest.TestCase):
         ], extra=":root{color-scheme:dark}")
 
     def test_unresolved_is_invalid(self):
-        lut = rule(profile(extra=((b"A2B0", b"mft2" + bytes(12)),)), "--lut")
+        lut = rule(version5(profile(extra=((b"A2B0", b"mft2" + bytes(12)),))), "--lut")
         cmyk = bytearray(profile())
         cmyk[16:20] = b"CMYK"
-        broken = (rule(profile().replace(b"RGB ", b"CMYK"), "--broken") + rule(bytes(cmyk), "--cmyk") + lut
+        broken = (rule(held_profile(), "--broken") + rule(bytes(cmyk), "--cmyk") + lut
                   + rule(profile() + bytes(24576), "--big")
                   + "@color-profile --external {src:url(https://example.invalid/p.icc)}")
         values = [f"color-mix(in srgb, color(--{n} 1 0 0), blue)"

@@ -4,7 +4,7 @@ import struct
 import unittest
 
 from kagami import ICC_RULE_LIMIT, ICC_URL_LIMIT, MAX_COLOR_MIX_DEPTH, layout
-from test_stage6if import RGB, profile, rule
+from test_stage6if import RGB, profile, rule, held_profile, version5
 from test_stage6ih import FALLBACK, rows
 
 
@@ -48,9 +48,9 @@ class CustomRelativeTests(unittest.TestCase):
                                       profiles=registered(names)), [FALLBACK, "#ff0000"])
 
     def test_invalid_profile(self):
-        for css in ("", rule(profile()), registered(data=profile().replace(b"RGB ", b"CMYK")),
+        for css in ("", rule(profile()), registered(data=held_profile()),
                     registered(data=profile((RGB[0], RGB[0], RGB[2]))),
-                    registered(data=profile(extra=[(b"A2B0", bytes(32))])),
+                    registered(data=version5(profile(extra=[(b"A2B0", bytes(32))]))),
                     registered().replace("base64,", "base64," + "A" * ICC_URL_LIMIT),
                     rule(profile(), "--other") * ICC_RULE_LIMIT + registered()):
             with self.subTest(css=css[:60]):

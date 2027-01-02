@@ -17,7 +17,7 @@ from kagami import (
     ICC_BYTE_LIMIT, ICC_RULE_LIMIT, ICC_TAG_LIMIT, ICC_URL_LIMIT,
     _InvalidICC, _icc_profile, _icc_tags, layout,
 )
-from test_stage6if import profile, rule
+from test_stage6if import version5, profile, rule
 from test_stage6ij import lut
 from test_stage6ik import FALLBACK, rows
 from test_stage6iw import zeros
@@ -200,7 +200,7 @@ class SpectralPcsTests(unittest.TestCase):
             ("tag-limit", named(many_tags)),
             ("container-only", "@container (min-width:1px){" + named(bad) + "}"),
             ("rule-limit", rule(profile(), "--other") * ICC_RULE_LIMIT + named(bad)),
-            ("tag-internal-fail", named(profile(extra=[(b"A2B0", bytes(12))]))),
+            ("tag-internal-fail", named(version5(profile(extra=[(b"A2B0", bytes(12))])))),
         ):
             with self.subTest(existing_deferred=label):
                 self.assertEqual(rows(VALUES, css), [FALLBACK, FALLBACK])

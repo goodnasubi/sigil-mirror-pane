@@ -5,7 +5,7 @@ import struct
 import unittest
 
 from kagami import ICC_BYTE_LIMIT, layout
-from test_stage6if import profile, rule
+from test_stage6if import profile, rule, held_profile
 from test_stage6ik import FALLBACK, rows
 from test_stage6jr import BLACK
 
@@ -55,7 +55,7 @@ class BrokenProfileTests(unittest.TestCase):
         good = rule(shared, "--a").replace("rendering-intent", "components:r,g,b; rendering-intent")
         bad = rule(BROKEN, "--a")
         unknown = rule(GOOD.replace(b"mntr", b"xxxx"), "--a")
-        held = rule(GOOD.replace(b"RGB ", b"CMYK"), "--a")
+        held = rule(held_profile(), "--a")
         for css in (good, bad + good, good + held, good + "@layer low{" + bad + "}"):
             self.assertEqual(rows(VALUES, css), ["#ff0000", "#bbbcbc"])
         for css in ("", good + bad, good + unknown, bad + unknown, *(rule(GOOD.replace(b"mntr", c), "--a")
@@ -64,7 +64,7 @@ class BrokenProfileTests(unittest.TestCase):
 
     def test_deferred(self):
         bad = rule(BROKEN, "--a")
-        for css in (rule(GOOD.replace(b"RGB ", b"CMYK"), "--a"),
+        for css in (rule(held_profile(), "--a"),
                     rule(field(128, 129), "--a"),
                     rule(bytes(24576), "--a"),
                     "@container (min-width:1px){" + bad + "}",

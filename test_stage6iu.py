@@ -60,7 +60,8 @@ class DeviceLutTests(unittest.TestCase):
                 values = [.125, .25, .375]
                 self.check_vector(forward(values), [v * 65535 / 32768 * k for v, k in zip(values, SCALE)])
                 self.check_vector(back(SCALE), [32768 / 65535] * 3)
-                self.assertEqual(rows(["color(--test 1 0 0)"], rule(data)), [FALLBACK])
+                # 段6kf: perceptual が選ぶ 0 番は規定より短いので無効色。
+                self.assertEqual(rows(["color(--test 1 0 0)"], rule(data)), ["#000000"])
 
     def test_table_matrix_and_bad_reverse(self):
         matrix = (32768, *IDENTITY[1:])

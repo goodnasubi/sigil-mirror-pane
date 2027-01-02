@@ -6,7 +6,7 @@ CSS Color 5 が有効とするのは Input・Display・Output・ColorSpace の4�
 import unittest
 
 from kagami import layout
-from test_stage6if import profile, rule
+from test_stage6if import profile, rule, held_profile
 from test_stage6ik import FALLBACK, rows
 from test_stage6jq import with_class
 
@@ -70,7 +70,7 @@ class UnknownClassTests(unittest.TestCase):
                                b"xxxx")
         for css in (rule(many_tags, "--a"),
                     rule(data + bytes(24576), "--a"),
-                    rule(profile().replace(b"RGB ", b"CMYK"), "--a"),
+                    rule(held_profile(), "--a"),
                     "@container (min-width:1px){" + unknown() + "}",
                     rule(profile(), "--other") * 16 + unknown()):
             with self.subTest(css=css[:60]):

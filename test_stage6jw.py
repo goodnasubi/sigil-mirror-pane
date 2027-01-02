@@ -3,7 +3,7 @@
 import unittest
 
 from kagami import layout
-from test_stage6if import profile, rule
+from test_stage6if import profile, rule, held_profile
 from test_stage6ik import FALLBACK, PROFILES, rows
 from test_stage6jv import ALPHA_FORMS
 
@@ -55,7 +55,7 @@ class CustomAlphaTests(unittest.TestCase):
 
     def test_other_profile_states(self):
         value = "color(from red --valid 1 0 0)"
-        for css in (UNNAMED, rule(profile().replace(b"RGB ", b"CMYK"), "--valid")):
+        for css in (UNNAMED, rule(held_profile(), "--valid")):
             self.assertEqual(rows([value], css), [FALLBACK])
         self.assertEqual(rows([value], ""), ["#000000"])
 

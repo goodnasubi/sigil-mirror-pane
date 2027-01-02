@@ -85,7 +85,9 @@ class GrayProfileTests(unittest.TestCase):
         }
         for name, data in bad.items():
             with self.subTest(name=name):
-                self.check([("color(--x .5)", FALLBACK)], rule(data, "--x"))
+                # 段6kf: 欠落・チャンネル数違い・規定より短いタグは無効色。
+                want = "#000000" if name in ("no-ktrc", "matrix-tags", "curve", "a2b0") else FALLBACK
+                self.check([("color(--x .5)", want)], rule(data, "--x"))
         # 段6kc: 不正な PCS は無効色。
         self.check([("color(--x .5)", "#000000")], rule(gray(pcs=b"Luv "), "--x"))
 
