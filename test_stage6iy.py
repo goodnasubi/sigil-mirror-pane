@@ -230,7 +230,8 @@ class NcNChannelLutTests(unittest.TestCase):
             "spectral": v5(lut(space=b"rs\x00\x03", nodes=zeros)),
             "mch3": v5(lut(space=b"MCH3", nodes=zeros)),
         }
-        invalid = {"upper-NC", "mixed-Nc", "mcs", "mch3", "pcs-nc"}
+        # 段6ki: 版5で順変換の経路が無い matrix-profile・ktrc-profile は無効色。
+        invalid = {"upper-NC", "mixed-Nc", "mcs", "mch3", "pcs-nc", "matrix-profile", "ktrc-profile"}
         for name, data in cases.items():
             with self.subTest(name=name):
                 want = "#000000" if name in invalid else FALLBACK

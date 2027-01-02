@@ -168,7 +168,8 @@ class LmsLutTests(unittest.TestCase):
         }
         for name, data in cases.items():
             with self.subTest(name=name):
-                want = "#000000" if name in ("mcs", "pcs-lms") else FALLBACK
+                # 段6ki: 版5で順変換の経路が無い matrix-profile は無効色。
+                want = "#000000" if name in ("mcs", "pcs-lms", "matrix-profile") else FALLBACK
                 self.assertEqual(rows(["color(--x 1 0 0)"], rule(data, "--x")), [want])
 
     def test_broken_reverse_keeps_forward(self):

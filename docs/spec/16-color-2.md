@@ -1497,3 +1497,32 @@
 - 仕様照合: [CSS Color 5 原稿](https://github.com/w3c/csswg-drafts/blob/main/css-color-5/Overview.bs) は無効プロファイル参照を invalid color とし、[CSS Color 4 原稿](https://github.com/w3c/csswg-drafts/blob/main/css-color-4/Overview.bs) の使用値は不透明な黒。ICC.1 本文はこの環境から取得できないため、優先順は既知の規定（ICC.1 の Precedence order of tag usage）と、指定表 → `A2B0` → 行列型という [Little CMS](https://github.com/mm2/Little-CMS/blob/master/src/cmsio1.c) の挙動を代替の照合先とした。**再検討条件**: 本文と照合して食い違いが見つかった場合。
 - 構文誤りの宣言無効、同名の後勝ち、安全上限超過・定義候補16件超・`@container` 内だけの定義の保留、隔離と各上限は変えない。
 - 回帰試験は `test_stage6kh.py`。`test_stage6kf.py` の `other-intent-only` と `test_stage6ir.py` の perceptual の例は黒に、`test_stage6il.py` の `B2A0` を持つ GRAY は `kTRC` の値に改めた。
+
+## 段6ki　版5の rendering intent の代替
+
+着手時の main（`fd84038`）では、直前に `rgb(0 0 128)` を置くと、下の表の「代替する」「無効色」の小区分は、`color(--a …)` と `color(from … --a …)` の両方が `#000080`（判定保留）だった（`A2B1` を持つ absolute など、従来の表で変換していた小区分を除く）。
+
+対象は版5で、標準接続条件（`_icc_standard_v5`。分光 PCS ゼロ、D50 近似、`svcn` 標準、`c2sp`・`s2cp` 恒等、D タグは番号 0〜3 で全て形式を確認できる）を満たすもの。順変換は `D2B` → `A2B` → 行列型・GRAY の色材タグの順に使う。`D2B` の順は段6jm のまま。`A2B` と `B2A` は次の順で、最初にある表を使う。
+
+| intent | `A2B`（順方向） | `B2A`（逆方向） |
+|---|---|---|
+| perceptual | `0`→`1`→`3` | `0`→`1`→`3` |
+| relative-colorimetric | `1`→`3`→`0` | `1`→`0`→`3` |
+| absolute-colorimetric | `3`→`1`→`0` | `3`→`1`→`0` |
+| saturation | `2`→`0`→`1`→`3` | `2`→`0`→`1`→`3` |
+
+| 小区分 | 使用値 | 根拠・再検討条件 |
+| --- | --- | --- |
+| 指定 intent の表が無く、上の順に当たる別の表がある（`A2B0` の有無を問わない） | 代替した表で変換 | iccDEV の `CIccXform::Create` の選択順。2番は他の intent の代替にならない。 |
+| `A2B3`・`B2A3` が併存する | absolute は3番を使う。relative は `A2B1`（逆は `B2A1`→`B2A0`）が無ければ3番 | 同上。relative は順方向で `A2B3` が `A2B0` より先。absolute 以外が3番を使うときは絶対値として相対値に直し（段6jn の `D2B3` と同じ）、absolute は0・1番と同じ相対値として読む。`A2B3` を持つ `mpet` も接続する。 |
+| 上の順に当たる表が無く、色材タグがそろう RGB・PCS `XYZ ` と GRAY（別の intent の表、逆変換表だけが併存する場合を含む） | 行列型・GRAY で変換 | 同上（表が無ければ MatrixTRC・Monochrome）。逆方向は順に当たる `B2D`・`B2A`、無ければ行列の逆。GRAY は逆変換を持たない。 |
+| 順方向の経路が一つも無い（別の intent の表や逆変換表だけの非行列型、色材タグの欠落、PCS `Lab ` の RGB、装置色空間が RGB・GRAY でない行列型タグ、タグ無し） | `#000000` | iccDEV は変換を作れない。段6kf の欠落・段6kh の代替不能と同じ扱い。段6kf で版5の保留例だった「色材タグの欠落」「CMYK の行列型タグだけ」はこの小区分として改めた。**再検討条件**: ICC.2 本文で別の順変換経路を確認した場合。 |
+| 選んだ表（指定・代替とも）の内部不備（型署名違い、長さ不足、入出力数違い、未対応要素など） | `#000080` | 次の表や行列型へは飛ばさない。iccDEV は読めないタグを飛ばすことがあり、ICC.2 の型の規定を確認できないので確定しない。段6kf の版5の扱いと同じ。**再検討条件**: ICC.2 本文の型の規定を照合できた場合。 |
+| 3番を代替に使うが `wtpt` が読めない | `#000080` | 絶対値を相対値に直せない。段6jn と同じ。 |
+| 標準接続条件を満たさない版5（分光 PCS、非 D50、非標準の `svcn`、非恒等の `c2sp`・`s2cp`、形式を確認できない D タグ） | 従来どおり | 指定 intent の表 → `A2B0` → 色材タグのまま。iccDEV は D タグや別の接続条件を使い得るので、代替の範囲を広げない。**再検討条件**: その接続条件の変換を実装する場合。 |
+| 版6以上 | 従来どおり | 将来版。**再検討条件**: 版6の仕様を照合できた場合。 |
+
+- 順方向の値を定められるときの逆変換の不備は、順方向の使用値を変えない。順に当たる逆表が読めなければ逆変換を持たない（相対色の指定は直前の宣言を維持する）。
+- 仕様照合: CSS Color 5 §5.3 は `rendering-intent` を定めるが、表の優先順は定めない。ICC.2 本文はこの環境から取得できない（`www.color.org` への接続が拒否される）ため、[iccDEV](https://github.com/InternationalColorConsortium/iccDEV/tree/86731553a2be00eac28a16625a636d690d495e12/IccProfLib)（`8673155`）の `IccCmm.cpp`（`CIccXform::Create` の選択順、`CIccXform::Begin` の absolute 補正）を照合先にした。**再検討条件**: ICC.2 本文と照合して食い違いが見つかった場合。
+- 版4以下の扱い（段6kh）、構文誤りの宣言無効、同名の後勝ち、安全上限超過・定義候補16件超・`@container` 内だけの定義の保留、隔離と各上限は変えない。外部 URL は取得しない。
+- 回帰試験は `test_stage6ki.py`。`test_stage6kf.py`・`test_stage6kh.py`・`test_stage6kb.py` の版5の保留例、`test_stage6ix.py`・`test_stage6iy.py` の経路が無い行列型の例（黒に改めた）、`test_stage6jc.py`・`test_stage6jf.py`〜`test_stage6jh.py` の `A2B3`・`B2A3` の例（接続の確認に改めた）を差し替えた。

@@ -1,7 +1,7 @@
 """段6kh　版4以下で、指定 intent の A2B 表が無いときの代替。
 
 指定 intent の表 → A2B0 → 行列型・GRAY の色材タグの順に使う（ICC.1 の優先順）。
-どれも無ければ無効色。D2B を持つものと版5以上は判定保留のまま。
+どれも無ければ無効色。D2B を持つものは判定保留のまま。版5は段6ki（test_stage6ki.py）。
 """
 
 import unittest
@@ -123,8 +123,6 @@ class IntentFallbackTests(unittest.TestCase):
             "d2b-only": build([d2b], b"CMYK", b"Lab ", 4),
             "matrix-with-d2b": tagged(matrix(), [d2b]),
             "gray-with-d2b": gray(extra=[d2b]),
-            "v5-matrix-other-a2b": v5(tagged(matrix(), [(b"A2B2", BROKEN)])),
-            "v5-cmyk-a2b2-only": v5(lut_only(b"A2B2")),
             "v6-matrix-b2a": tagged(matrix(), [(b"B2A0", BROKEN)], version=6),
         }.items():
             with self.subTest(case=label):

@@ -2161,6 +2161,13 @@ _ICC_D_ORDER = {
              "absolute-colorimetric": (b"3", b"0", b"1"), "saturation": (b"2", b"0", b"1", b"3")},
 }
 
+# 段6ki: 版5 の A2B は D2B と同じ番号の順で探す（_ICC_D_ORDER[b"D2B"]）。
+# B2A は iccDEV の出力側の順で、absolute だけ B2D と違う。
+_ICC_B2A_ORDER = {
+    "perceptual": (b"0", b"1", b"3"), "relative-colorimetric": (b"1", b"0", b"3"),
+    "absolute-colorimetric": (b"3", b"1", b"0"), "saturation": (b"2", b"0", b"1", b"3"),
+}
+
 
 def _icc_scale_output(convert, scale, op):
     def scaled(values):
@@ -2296,13 +2303,17 @@ def _icc_check_lut(tag, pcs):
             pos += size + (-size) % 4
 
 
-def _icc_check_forward(data, tags, forward):
+def _icc_check_forward(data, tags, forward, standard):
+    # 段6ki: 版5の標準接続条件で順方向の経路が一つも無ければ無効色にする。
+    # 経路があるときの内部不備と、標準接続条件でない版5・版6以上は判定しない。
     # 段6kf: 版4以下（ICC.1）の順変換に使うタグが、規定上あり得ない形なら無効色にする。
     # 欠落・型違い・規定より短い・LUT のチャンネル数違いだけを扱う。予約域の非ゼロ・
     # 余分な末尾・未知の関数型・値の異常は保留に残し、版5以上は型が拡張されるので見ない。
-    if data[8] > 4:
+    if data[8] > 4 and not standard:
         return
     if forward is not None:
+        if standard:
+            return
         minimum = {b"mft1": 48, b"mft2": 52, b"mAB ": 32}.get(bytes(forward[:4]))
         if (minimum is None or len(forward) < minimum
                 or forward[8] != _icc_device_channels(data[16:20]) or forward[9] != 3):
@@ -2311,7 +2322,7 @@ def _icc_check_forward(data, tags, forward):
         return
     # 段6kh: ICC.1 の優先順は指定 intent の表 → A2B0 → 行列型・GRAY の色材タグ。
     # 別の intent の A2B は使わない。版4の D2B は未実装なので保留する。
-    if any(name[:3] == b"D2B" for name in tags):
+    if not standard and any(name[:3] == b"D2B" for name in tags):
         return
     if data[16:20] == b"GRAY":
         columns, curves = (), (b"kTRC",)
@@ -2321,6 +2332,8 @@ def _icc_check_forward(data, tags, forward):
         raise _InvalidICC
     if any(name not in tags for name in columns + curves):
         raise _InvalidICC
+    if standard:
+        return
     for name in columns:
         if tags[name][:4] != b"XYZ " or len(tags[name]) < 20:
             raise _InvalidICC
@@ -2340,64 +2353,74 @@ def _icc_check_forward(data, tags, forward):
 def _icc_transforms(data, tags, intent, standard, lab_white):
     suffix = _ICC_INTENTS[intent]
 
-    def readable(tag, absolute_name):
-        # 段6jc: mpet は版5・標準接続条件に限る。iccDEV は A2B3・B2A3 を absolute で、
-        # また relative の代替として使うので、これらを持つ方向の mpet は接続しない。
-        return tag[:4] != b"mpet" or (absolute_name not in tags and standard)
+    def readable(tag):
+        # 段6jc: mpet は版5・標準接続条件に限る。
+        return tag[:4] != b"mpet" or standard
+
+    def first(prefix, order):
+        return next((prefix + n for n in order if prefix + n in tags), None)
 
     # 段6jl・6jm: 版5の iccDEV は、D2B・B2D を方向ごとに A2B・B2A より先に使う。
-    # 標準接続条件を満たさないプロファイルは、従来どおりの表を使う。
-    d_names = {b"D2B": None, b"B2D": None}
-    if any(name[:3] in d_names for name in tags) and standard:
-        for prefix in d_names:
-            d_names[prefix] = next((prefix + n for n in _ICC_D_ORDER[prefix][intent]
-                                    if prefix + n in tags), None)
-    d2b, b2d = tags.get(d_names[b"D2B"]), tags.get(d_names[b"B2D"])
-    # 順逆別に、指定表が欠落したときだけ perceptual に戻す。
-    forward = tags.get(b"A2B" + suffix, tags.get(b"A2B0")) if d2b is None else d2b
-    _icc_check_forward(data, tags, forward)
+    # 段6ki: 版5の A2B・B2A も iccDEV の順で代替する（3番を含む）。
+    # 標準接続条件を満たさないプロファイルは、指定 intent の表 → 0番のまま。
+    d2b_name = b2d_name = None
+    if standard:
+        d2b_name = first(b"D2B", _ICC_D_ORDER[b"D2B"][intent])
+        b2d_name = first(b"B2D", _ICC_D_ORDER[b"B2D"][intent])
+        a2b_name = first(b"A2B", _ICC_D_ORDER[b"D2B"][intent])
+        b2a_name = first(b"B2A", _ICC_B2A_ORDER[intent])
+    else:
+        a2b_name = first(b"A2B", (suffix, b"0"))
+        b2a_name = first(b"B2A", (suffix, b"0"))
+    forward_name = d2b_name or a2b_name
+    forward = tags.get(forward_name)
+    b2d, reverse = tags.get(b2d_name), tags.get(b2a_name)
+
+    def table_inverse(channels):
+        # 逆表の不備は順方向の登録に影響させない。
+        try:
+            if b2d is not None:
+                name, tag = b2d_name, b2d
+            elif reverse is not None and readable(reverse):
+                name, tag = b2a_name, reverse
+            else:
+                return None
+            inverse = _icc_lut_inverse(data, tag, channels, lab_white)
+            if name.endswith(b"3"):
+                scale = _icc_absolute_d_scale(data, tags, intent)
+                if scale is not None:
+                    inverse = _icc_scale_input(inverse, scale, operator.mul)
+            return inverse
+        except (KeyError, ValueError, OverflowError, struct.error):
+            return None
+
+    _icc_check_forward(data, tags, forward, standard)
     if forward is not None:
-        if d2b is None and not readable(forward, b"A2B3"):
+        if not readable(forward):
             raise ValueError
         convert = _icc_lut(data, forward, lab_white)
-        if d_names[b"D2B"] == b"D2B3":
+        # 3番の表は absolute 以外では絶対値として読み、相対値に直す（段6jn）。
+        if forward_name.endswith(b"3"):
             scale = _icc_absolute_d_scale(data, tags, intent)
             if scale is not None:
                 convert = _icc_scale_output(convert, scale, operator.truediv)
-        # 逆表の不備は順方向の登録に影響させない。
-        try:
-            reverse = tags.get(b"B2A" + suffix, tags.get(b"B2A0"))
-            inverse = None
-            if b2d is not None:
-                inverse = _icc_lut_inverse(data, b2d, convert.channels, lab_white)
-                if d_names[b"B2D"] == b"B2D3":
-                    scale = _icc_absolute_d_scale(data, tags, intent)
-                    if scale is not None:
-                        inverse = _icc_scale_input(inverse, scale, operator.mul)
-            elif reverse is not None and readable(reverse, b"B2A3"):
-                inverse = _icc_lut_inverse(data, reverse, convert.channels, lab_white)
-        except (KeyError, ValueError, OverflowError, struct.error):
-            inverse = None
-        return convert, inverse
-    # 段6kh: 版4以下は、順方向に使わない別 intent の A2B と逆方向の表があっても
-    # 行列型・GRAY に代替する。版5以上と D2B があるものは各関数が保留する。
-    unused = (b"A2B", b"B2A", b"B2D") if data[8] <= 4 else ()
+        return convert, table_inverse(convert.channels)
+    # 段6kh・6ki: 版4以下は順方向に使わない別 intent の A2B と逆方向の表があっても、
+    # 版5の標準接続条件は順方向に選ばれない表があっても、行列型・GRAY に代替する。
+    # 標準接続条件でない版5と版6以上は各関数が保留する。
+    if standard:
+        unused = (b"A2B", b"B2A", b"D2B", b"B2D")
+    else:
+        unused = (b"A2B", b"B2A", b"B2D") if data[8] <= 4 else ()
     fallback = {name: tag for name, tag in tags.items() if name[:3] not in unused}
     if data[16:20] == b"GRAY":
         return _icc_gray(data, fallback, lab_white), None
     convert, inverse = _icc_matrix(data, fallback)
-    # 逆方向は B2D（未実装）、B2A の順に行列の逆より優先する。
-    reverse = tags.get(b"B2A" + suffix, tags.get(b"B2A0"))
-    if any(name[:3] == b"B2D" for name in tags):
+    # 逆方向は B2D、B2A の順に行列の逆より優先する。版4以下の B2D は未実装。
+    if not standard and any(name[:3] == b"B2D" for name in tags):
         inverse = None
-    elif reverse is not None:
-        try:
-            # 読めない表（版5の標準接続条件でない mpet）なら、逆変換を持たない。
-            inverse = None
-            if readable(reverse, b"B2A3"):
-                inverse = _icc_lut_inverse(data, reverse, 3, lab_white)
-        except (KeyError, ValueError, OverflowError, struct.error):
-            inverse = None
+    elif b2d is not None or reverse is not None:
+        inverse = table_inverse(3)
     return convert, inverse
 
 
