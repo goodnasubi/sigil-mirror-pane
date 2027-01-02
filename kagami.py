@@ -2392,7 +2392,10 @@ def _icc_transforms(data, tags, intent, standard, lab_white):
         inverse = None
     elif reverse is not None:
         try:
-            inverse = _icc_lut_inverse(data, reverse, 3, lab_white)
+            # 読めない表（版5の標準接続条件でない mpet）なら、逆変換を持たない。
+            inverse = None
+            if readable(reverse, b"B2A3"):
+                inverse = _icc_lut_inverse(data, reverse, 3, lab_white)
         except (KeyError, ValueError, OverflowError, struct.error):
             inverse = None
     return convert, inverse

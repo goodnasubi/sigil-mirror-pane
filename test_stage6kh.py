@@ -11,13 +11,13 @@ from test_stage6ij import lut
 from test_stage6ik import FALLBACK, rows
 from test_stage6il import gray
 from test_stage6iw import zeros
+from test_stage6jc import matf
 from test_stage6ix import v5
 from test_stage6jz import BLACK, VALUES, named
 from test_stage6kc import GOOD_RED
 from test_stage6kf import IDENT, build, matrix
 
 
-INTENTS = ("perceptual", "relative-colorimetric", "saturation", "absolute-colorimetric")
 BROKEN = bytes(60)
 
 
@@ -38,7 +38,7 @@ def lut_only(name, space=b"CMYK", version=2):
 
 
 def with_intent(data, intent):
-    return named(data).replace("src:", f"rendering-intent:{intent}; src:")
+    return named(data).replace("rendering-intent: perceptual", f"rendering-intent: {intent}")
 
 
 def colors(data, intent, values=VALUES):
@@ -49,7 +49,8 @@ def colors(data, intent, values=VALUES):
 INVALID = {
     "cmyk-a2b2-only": (lut_only(b"A2B2"), ("perceptual", "relative-colorimetric", "absolute-colorimetric")),
     "cmyk-a2b1-only": (lut_only(b"A2B1"), ("perceptual", "saturation")),
-    "rgb-lab-a2b2-only": (tagged(matrix(pcs=b"Lab "), [(b"A2B2", BROKEN)]), INTENTS),
+    "rgb-lab-a2b2-only": (tagged(matrix(pcs=b"Lab "), [(b"A2B2", BROKEN)]),
+                          ("perceptual", "relative-colorimetric", "absolute-colorimetric")),
     "matrix-missing-trc": (tagged(matrix(drop=(b"rTRC",)), [(b"A2B2", BROKEN)]),
                            ("perceptual", "relative-colorimetric")),
     "gray-without-ktrc": (gray(tag=b"A2B2", trc=BROKEN), ("perceptual", "relative-colorimetric")),
@@ -90,6 +91,15 @@ class IntentFallbackTests(unittest.TestCase):
                 self.assertIsNone(_icc_profile(tagged(matrix(), [(name, BROKEN)]))[1])
         # 使わない別 intent の逆表は影響しない。
         self.assertIsNotNone(_icc_profile(tagged(matrix(), [(b"B2A2", BROKEN)]))[1])
+
+    def test_fallback_inverse_rejects_mpet(self):
+        # 版4の行列型に mpet の逆表があっても、mpet は版5の標準接続条件だけなので読まない。
+        zero = matf(3, 3, [[0] * 3] * 3)
+        for name in (b"B2A0", b"B2A1"):
+            with self.subTest(name=name):
+                data = tagged(matrix(), [(name, zero)])
+                self.assertIsNone(_icc_profile(data)[1])
+                self.assertEqual(colors(data, "relative-colorimetric"), [GOOD_RED[0], FALLBACK])
 
     def test_gray_fallback_value(self):
         direct = ["color(--a .5)"]
