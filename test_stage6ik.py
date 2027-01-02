@@ -54,7 +54,7 @@ class MatrixComponentCountTests(unittest.TestCase):
         # 定義済み色空間は従来どおり3成分ちょうど。
         self.check([("color(srgb 1)", FALLBACK), ("color(srgb 1 0 0 0)", FALLBACK)])
         self.assertEqual(rows(["color(--x .5)"],
-                              "@color-profile --x{src:url(https://example.invalid/p.icc)}"), [FALLBACK])
+                              "@color-profile --x{src:url(https://example.invalid/p.icc)}"), ["#000000"])
 
     def test_composite_uses(self):
         self.check([

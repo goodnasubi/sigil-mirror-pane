@@ -51,12 +51,18 @@ class CustomRelativeTests(unittest.TestCase):
         for css in ("", rule(profile()), registered(data=profile().replace(b"RGB ", b"CMYK")),
                     registered(data=profile((RGB[0], RGB[0], RGB[2]))),
                     registered(data=profile(extra=[(b"A2B0", bytes(32))])),
-                    "@color-profile --test {src:url(https://example.invalid/a);components:r,g,b}",
                     registered().replace("base64,", "base64," + "A" * ICC_URL_LIMIT),
                     rule(profile(), "--other") * ICC_RULE_LIMIT + registered()):
             with self.subTest(css=css[:60]):
                 self.assertEqual(rows([IDENTITY, f"light-dark(lime,{IDENTITY})"], profiles=css),
                                  [FALLBACK, FALLBACK])
+
+    def test_external_profile(self):
+        # 段6ka：外部 URL は未ロード。参照色の使用値は黒だが、宣言は有効で
+        # light-dark() の明色側では未選択の参照色に影響されず lime を使う。
+        css = "@color-profile --test {src:url(https://example.invalid/a);components:r,g,b}"
+        self.assertEqual(rows([IDENTITY, f"light-dark(lime,{IDENTITY})"], profiles=css),
+                         ["#000000", "#00ff00"])
 
     def test_nested(self):
         nested = "red"

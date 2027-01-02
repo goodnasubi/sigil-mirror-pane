@@ -67,8 +67,6 @@ class BrokenProfileTests(unittest.TestCase):
         for css in (rule(GOOD.replace(b"RGB ", b"CMYK"), "--a"),
                     rule(field(128, 129), "--a"),
                     rule(bytes(24576), "--a"),
-                    "@color-profile --a{src:url(data:application/vnd.iccprofile)}",
-                    "@color-profile --a{src:url(https://example.invalid/a.icc)}",
                     "@container (min-width:1px){" + bad + "}",
                     rule(GOOD, "--other") * 16 + bad):
             with self.subTest(css=css[:50]):

@@ -127,7 +127,7 @@ class InvalidColorBlackTests(unittest.TestCase):
         self.assertEqual(rows(["color(--p 0.5 0.5 0.5)"], profile_css(with_class(profile(GRAY), b"abst"), "--P")),
                          [BLACK])
 
-    def test_unknown_external_and_limits_keep_fallback(self):
+    def test_external_and_limits(self):
         abst = with_class(profile(GRAY), b"abst")
         too_many_tags = with_class(
             profile(GRAY, extra=[(struct.pack(">I", i), bytes(8)) for i in range(128)]),
@@ -140,11 +140,11 @@ class InvalidColorBlackTests(unittest.TestCase):
         # 段6jz: 未知のクラス署名は無効色。
         self.assertEqual(rows(["color(--abs 0.5 0.5 0.5)"], profile_css(with_class(profile(GRAY), b"xxxx"))),
                          [BLACK])
-        # 外部URL・@color-profile 16件上限超は既存挙動（先行宣言維持）を固定。
+        # 外部 URL は未ロードで黒。17件目は判定保留。
         self.assertEqual(rows(["color(--undefined 0.5 0.5 0.5)"], ""), [BLACK])
         self.assertEqual(
             rows(["color(--ext 0.5 0.5 0.5)"], "@color-profile --ext{src:url(https://example.invalid/p.icc)}"),
-            [FALLBACK],
+            ["#000000"],
         )
         over_limit = profile_css(profile(GRAY), "--other") * 16 + profile_css(abst, "--abs")
         self.assertEqual(rows(["color(--abs 0.5 0.5 0.5)"], over_limit), [FALLBACK])

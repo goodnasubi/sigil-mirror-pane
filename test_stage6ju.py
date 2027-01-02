@@ -105,8 +105,7 @@ class ComponentKeywordTests(unittest.TestCase):
         named = forbidden(b"abst", "r, g, b", "--x")
         broken = rule(profile().replace(b"RGB ", b"CMYK"), "--x").replace(
             "rendering-intent: perceptual", "components: r, g, b; rendering-intent: perceptual")
-        for css in (broken, "@color-profile --x{src:url(https://example.invalid/p.icc);"
-                            "components:r,g,b}",
+        for css in (broken,
                     "@container (min-width: 1px) {" + named + "}",
                     rule(profile(), "--p") * 16 + named):
             self.assertEqual(rows(["color(from red --x r g b)"], css), [FALLBACK])

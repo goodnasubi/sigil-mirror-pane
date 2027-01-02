@@ -83,7 +83,7 @@ class CustomColorCompositeTests(unittest.TestCase):
                   + rule(profile() + bytes(24576), "--big")
                   + "@color-profile --external {src:url(https://example.invalid/p.icc)}")
         values = [f"color-mix(in srgb, color(--{n} 1 0 0), blue)"
-                  for n in ("broken", "cmyk", "lut", "big", "external")]
+                  for n in ("broken", "cmyk", "lut", "big")]
         values += [
             "color-mix(in srgb, blue, color(--broken 1 0 0) 0%)",
             "rgb(from color(--broken 1 0 0) r g b)",
@@ -96,6 +96,7 @@ class CustomColorCompositeTests(unittest.TestCase):
             "color(from red --test r g b)",
         ]
         self.assertEqual(rows(values, profiles=PROFILES + broken), [FALLBACK] * len(values))
+        self.assertEqual(rows(["color-mix(in srgb, color(--external 1 0 0), white)"], profiles=broken), ["#808080"])
 
     def test_other_properties_and_variables(self):
         html = (f"<style>{PROFILES}div{{--c:color(--Mixed 1 0 0);"

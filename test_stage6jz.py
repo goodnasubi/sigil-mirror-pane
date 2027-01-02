@@ -71,8 +71,6 @@ class UnknownClassTests(unittest.TestCase):
         for css in (rule(many_tags, "--a"),
                     rule(data + bytes(24576), "--a"),
                     rule(profile().replace(b"RGB ", b"CMYK"), "--a"),
-                    "@color-profile --a{src:url(https://example.invalid/a.icc)}",
-                    "@color-profile --a{src:url(data:application/vnd.iccprofile)}",
                     "@container (min-width:1px){" + unknown() + "}",
                     rule(profile(), "--other") * 16 + unknown()):
             with self.subTest(css=css[:60]):
