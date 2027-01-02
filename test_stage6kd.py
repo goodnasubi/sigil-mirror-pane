@@ -9,6 +9,7 @@ ICC.2 表21（参照実装 iccDEV の icProfileHeader.h / IccProfile.cpp / IccUt
 誤った黒化を避けて判定保留 `#000080` を維持する。PCS 非ゼロ時は既存挙動を維持する。
 """
 
+import struct
 import unittest
 from unittest.mock import patch
 
@@ -48,8 +49,15 @@ def batch_check(test, items, expected):
                 test.assertEqual(got[2 * i:2 * i + 2], [expected, expected])
 
 
-def v5_spectral(sig, base=V5):
-    return header(base, bytes(4), 5, sig)
+def v5_spectral(sig, base=V5, pcs=bytes(4)):
+    data = bytearray(header(base, pcs, 5, sig))
+    # 段6ke: 分光 PCS の例は署名の数に合う波長範囲も書く（bs・sm は双分光の範囲も）。
+    channels = int.from_bytes(sig[2:], "big")
+    if sig[:2] in (b"rs", b"ts", b"es"):
+        struct.pack_into(">eeH", data, 104, 380, 780, channels)
+    elif sig[:2] in (b"bs", b"sm"):
+        struct.pack_into(">eeHeeH", data, 104, 380, 780, channels // 2, 300, 700, 2)
+    return bytes(data)
 
 
 def with_space(data, space):
@@ -95,6 +103,12 @@ class SpectralPcsTests(unittest.TestCase):
             ("v5-es0", v5_spectral(b"es\x00\x00")),
             ("v5-bs0", v5_spectral(b"bs\x00\x00")),
             ("v5-sm0", v5_spectral(b"sm\x00\x00")),
+            # 段6ke: ステップ数は2以上、bs は双分光との積がチャンネル数
+            ("v5-rs1", v5_spectral(b"rs\x00\x01")),
+            ("v5-ts1", v5_spectral(b"ts\x00\x01")),
+            ("v5-es1", v5_spectral(b"es\x00\x01")),
+            ("v5-bs1", v5_spectral(b"bs\x00\x01")),
+            ("v5-bs3", v5_spectral(b"bs\x00\x03")),
             # 正当な未対応データ色空間でも分光 PCS が不正なら無効色
             ("v5-cmyk-matrix-xxxx", with_space(v5_spectral(b"xxxx", V5_MAT), b"CMYK")),
             ("v5-spectral-data-rs0", v5_spectral(b"rs\x00\x00", v5(lut(space=b"rs\x00\x03", nodes=zeros)))),
@@ -117,13 +131,7 @@ class SpectralPcsTests(unittest.TestCase):
             ("v5-bs4", v5_spectral(b"bs\x00\x04")),
             ("v5-sm768", v5_spectral(b"sm\x03\x00")),
             ("v5-rs65535", v5_spectral(b"rs\xff\xff")),
-            # 署名形式は 0001h〜FFFFh の範囲内（波長範囲 data[104:116] の最小ステップ要件は未検証のため保留）
-            ("v5-rs1", v5_spectral(b"rs\x00\x01")),
-            ("v5-ts1", v5_spectral(b"ts\x00\x01")),
-            ("v5-es1", v5_spectral(b"es\x00\x01")),
-            ("v5-bs1", v5_spectral(b"bs\x00\x01")),
-            ("v5-bs3", v5_spectral(b"bs\x00\x03")),
-            ("v5-sm1", v5_spectral(b"sm\x00\x01")),
+            ("v5-sm5", v5_spectral(b"sm\x00\x05")),
             # 将来メジャー版（版6以上）は分光 PCS 欄の値によらず保留
             ("v6-zero-xxxx", header(profile(), bytes(4), 6, b"xxxx")),
             ("v6-zero-rs0", header(profile(), bytes(4), 6, b"rs\x00\x00")),
@@ -147,28 +155,26 @@ class SpectralPcsTests(unittest.TestCase):
                 self.assertEqual(rows(VALUES, named(v5_spectral(b"rs\x00\x1f", base))), [FALLBACK, FALLBACK])
 
     def test_nonzero_pcs_and_existing_behaviors_unchanged(self):
-        # PCS 非ゼロ時は既存挙動を維持（変更対象は版5・PCSゼロに限る）
+        # 版5で分光 PCS が整合していれば測色 PCS で変換し、版4以下の予約域は無視する（段6ke）。
         for label, data in (
-            ("v5-XYZ-mat-xxxx", header(V5_MAT, b"XYZ ", spectral=b"xxxx")),
-            ("v5-XYZ-mat-rs0", header(V5_MAT, b"XYZ ", spectral=b"rs\x00\x00")),
-            ("v5-XYZ-mat-rs31", header(V5_MAT, b"XYZ ", spectral=b"rs\x00\x1f")),
+            ("v5-XYZ-mat-rs31", v5_spectral(b"rs\x00\x1f", V5_MAT, b"XYZ ")),
             ("v4-XYZ-mat-xxxx", header(profile(), b"XYZ ", 4, b"xxxx")),
         ):
             with self.subTest(nonzero_valid=label):
                 self.assertEqual(rows(VALUES, named(data)), GOOD_RED)
-        # 版5・Lab PCS の LUT 型も PCS 非ゼロ既存挙動を維持（有効色へ変換され黒化・保留にならない）
+        # 版5で不正な分光 PCS 署名は、測色 PCS があっても無効色（段6ke）。
         v5_lab_base = v5(lut(pcs=b"Lab ", nodes=zeros))
-        v5_lab_xxxx = header(v5_lab_base, b"Lab ", spectral=b"xxxx")
-        self.assertEqual(rows(["color(--a 0 0 0)"], named(v5_lab_xxxx)),
-                         rows(["color(--a 0 0 0)"], named(v5_lab_base)))
-        self.assertNotIn(rows(["color(--a 0 0 0)"], named(v5_lab_xxxx))[0], (BLACK, FALLBACK))
-        # 版5・LMS（標準 v5 必須）は PCS 非ゼロでも分光 PCS 非ゼロで保留維持
         for label, data in (
-            ("v5-XYZ-LMS-xxxx", header(V5_LMS, b"XYZ ", spectral=b"xxxx")),
-            ("v5-XYZ-LMS-rs31", header(V5_LMS, b"XYZ ", spectral=b"rs\x00\x1f")),
+            ("v5-XYZ-mat-xxxx", v5_spectral(b"xxxx", V5_MAT, b"XYZ ")),
+            ("v5-XYZ-mat-rs0", v5_spectral(b"rs\x00\x00", V5_MAT, b"XYZ ")),
+            ("v5-Lab-lut-xxxx", v5_spectral(b"xxxx", v5_lab_base, b"Lab ")),
+            ("v5-XYZ-LMS-xxxx", v5_spectral(b"xxxx", V5_LMS, b"XYZ ")),
         ):
-            with self.subTest(nonzero_lms=label):
-                self.assertEqual(rows(VALUES, named(data)), [FALLBACK, FALLBACK])
+            with self.subTest(nonzero_invalid=label):
+                self.assertEqual(rows(VALUES, named(data)), [BLACK, BLACK])
+        # 版5・LMS は分光接続を持つと非標準条件なので保留のまま。
+        held = v5_spectral(b"rs\x00\x1f", V5_LMS, b"XYZ ")
+        self.assertEqual(rows(VALUES, named(held)), [FALLBACK, FALLBACK])
 
         # 段6jr〜6kc の既存挙動維持（有効、禁止クラス、未定義、破損、未知クラス、外部URL、復号失敗、v4/v5ゼロPCS）
         self.assertEqual(rows(VALUES, named(profile())), GOOD_RED)

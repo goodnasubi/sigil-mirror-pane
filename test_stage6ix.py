@@ -28,6 +28,9 @@ def v5(data, version=5, illuminant=D50, spectral=bytes(4)):
     data[8] = version
     struct.pack_into(">iii", data, 68, *illuminant)
     data[100:104] = spectral
+    # 段6ke: 分光 PCS を持つ例は、署名の数に合う波長範囲も書く。
+    if spectral[:2] in (b"rs", b"ts", b"es"):
+        struct.pack_into(">eeH", data, 104, 380, 780, int.from_bytes(spectral[2:], "big"))
     return bytes(data)
 
 
